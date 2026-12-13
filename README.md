@@ -35,7 +35,7 @@ npm start          # baut das Spiel und startet http://localhost:8080
 | Gieren | ← / → oder A / D | Linker Stick X |
 | Rollen | Q / E | LB / RB |
 | Schub erhöhen / verringern | W / S | Rechter Stick Y |
-| Nachbrenner | Shift | A |
+| Boost (Nachbrenner) | Shift | A |
 | Bremsen | C | LT |
 | Laser | Leertaste oder J | RT |
 | Rakete | F oder K | X |
@@ -47,6 +47,19 @@ Alle Tasten und Gamepad-Tasten/-Achsen sind im **Admin-Bereich** (Hauptmenü ode
 auf eine Belegung klicken und die neue Taste drücken bzw. Gamepad-Taste/Stick bewegen. Rechtsklick löscht eine Belegung.
 Dort gibt es außerdem Empfindlichkeit, Invertierung, Totzone, Lautstärken und Grafikeinstellungen.
 Alles wird im Browser gespeichert (localStorage).
+
+## Grafik
+
+- **Schiffe nach den Vorlagen in `templates/`:** Der eigene Jäger *Falke* ist ein Jäger mit X-Flügeln, vier
+  Triebwerken an den Flügelwurzeln und Kanonen an den Flügelspitzen (weiß mit orangen und blaugrauen Markierungen).
+  Beim Boost und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
+  Die feindlichen *Krait*-Jäger haben dieselbe Bauform in dunkler Lackierung mit roten Akzenten.
+  Die Kampfkreuzer haben einen Keilrumpf mit gestuftem Aufbau, einen Brückenturm mit zwei Kuppeln und
+  drei große und vier kleine Triebwerke. Der Träger *Bastion* hat einen weißen, langgestreckten Rumpf mit
+  Fensterbändern, Gewächshaus-Verglasung, Gitter-Andockrahmen und zwei großen Triebwerksgondeln.
+- Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld, Planet mit Wolken und Atmosphäre.
+- **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
+  (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.
 
 ## Sound & Musik
 
@@ -73,8 +86,8 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `src/main.js` | Einstiegspunkt, Spielschleife |
 | `src/game.js` | Spielwelt, Kollisionen, Waffen, Kamera, Spielzustand |
 | `src/entities.js` | Spieler, Jäger, Kreuzer, Geschütztürme, Reaktor, Raketen |
-| `src/models.js` | Prozedurale Schiffsmodelle |
-| `src/effects.js` | Explosionen, Laser, Weltraumkulisse |
+| `src/models.js` | Prozedurale Schiffsmodelle (nach `templates/`) |
+| `src/effects.js` | Explosionen, Laser, Weltraumkulisse, Boost-Effekte |
 | `src/hud.js` | HUD, Radar, Zielerfassung, Menüs |
 | `src/admin.js` | Admin-Bereich (Tastenbelegung, Einstellungen) |
 | `src/input.js` | Tastatur/Gamepad, Belegungen |

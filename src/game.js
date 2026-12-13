@@ -5,9 +5,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG } from './config.js';
 import { buildCarrier, buildCruiser } from './models.js';
-import { Particles, LaserPool, buildSpace } from './effects.js';
+import { Particles, LaserPool, buildSpace, SpeedLines, ZoomBlurShader } from './effects.js';
 import { StaticHull, Player, EnemyFighter, Cruiser, Missile, segmentSphere } from './entities.js';
 
 const _v1 = new THREE.Vector3();
@@ -38,11 +40,22 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.5, 20000);
     this.sky = buildSpace(this.scene);
 
+    // Weiche Umgebungsreflexionen für metallische/lackierte Oberflächen
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.35;
+    pmrem.dispose();
+
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.85, 0.45, 0.72);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.45, 0.92);
     this.composer.addPass(this.bloom);
+    // Boost: radiale Bewegungsunschärfe – die Sterne um einen herum verschwimmen
+    this.zoomBlur = new ShaderPass(ZoomBlurShader);
+    this.composer.addPass(this.zoomBlur);
     this.composer.addPass(new OutputPass());
+    this.speedLines = new SpeedLines(this.scene);
+    this.boostFx = 0;
 
     this.effects = new Particles(this.scene);
     this.playerLasers = new LaserPool(this.scene, 0x40e0ff, 160);
@@ -417,6 +430,7 @@ export class Game {
     if (input.pressed('camera')) this.cameraMode = this.cameraMode === 'chase' ? 'cockpit' : 'chase';
 
     if (p.alive) {
+      p.inHangar = this.playerInOwnHangar;
       p.updateFlight(dt, input, this.settings);
       // Kollision mit Rümpfen
       for (const h of this.hulls) {
@@ -683,12 +697,22 @@ export class Game {
         this.camera.quaternion.slerp(tq, 1 - Math.exp(-8 * dt));
       }
       p.mesh.visible = this.cameraMode !== 'cockpit';
-      const fov = 68 + (p.speed / CONFIG.player.boostSpeed) * 10;
+      // Boost-Effekt weich ein-/ausblenden, leichtes Kamerazittern
+      this.boostFx += ((p.boosting ? 1 : 0) - this.boostFx) * Math.min(1, (p.boosting ? 3 : 2) * dt);
+      if (this.boostFx > 0.05) {
+        const sh = this.boostFx * 0.06;
+        this.camera.position.x += (Math.random() - 0.5) * sh;
+        this.camera.position.y += (Math.random() - 0.5) * sh;
+      }
+      this.speedLines.update(this.camera.position, p.vel, this.boostFx);
+      const fov = 68 + (p.speed / CONFIG.player.boostSpeed) * 10 + this.boostFx * 8;
       if (Math.abs(this.camera.fov - fov) > 0.05) {
         this.camera.fov += (fov - this.camera.fov) * Math.min(1, 3 * dt);
         this.camera.updateProjectionMatrix();
       }
     } else {
+      this.boostFx = 0;
+      this.speedLines.hide();
       // Langsam zurückweichen und auf Explosionsort schauen
       this.camera.position.addScaledVector(_v1.subVectors(this.camera.position, p.pos).normalize(), 8 * dt);
       this.camera.lookAt(p.pos);
@@ -704,7 +728,12 @@ export class Game {
 
   render() {
     this.sky.position.copy(this.camera.position);
-    if (this.settings.bloom) this.composer.render();
+    const blur = this.state === 'playing' ? this.boostFx * 0.11 : 0;
+    this.zoomBlur.uniforms.strength.value = blur;
+    this.zoomBlur.enabled = blur > 0.002;
+    if (this.state !== 'playing') this.speedLines.hide();
+    this.bloom.enabled = !!this.settings.bloom;
+    if (this.settings.bloom || this.zoomBlur.enabled) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }
 }

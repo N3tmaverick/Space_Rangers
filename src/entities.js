@@ -142,6 +142,7 @@ export class Player {
     this.throttle = 0;
     this.boost = CONFIG.player.boostMax;
     this.boosting = false;
+    this.inHangar = false;
     this.lastDamage = -99;
     this.target = null;
     this.vel.set(0, 0, 0);
@@ -192,8 +193,17 @@ export class Player {
     this.mesh.position.addScaledVector(this.vel, dt);
 
     // Triebwerksflammen
-    const f = 0.6 + (this.speed / P.boostSpeed) * 2.2 + (this.boosting ? 1 : 0);
+    const f = 0.5 + (this.speed / P.boostSpeed) * 1.6 + (this.boosting ? 0.9 : 0);
     for (const e of this.mesh.userData.engines) e.scale.setScalar(f * (0.9 + Math.random() * 0.2));
+
+    // Flügel: im Boost (Reiseflug) und im eigenen Hangar zusammengeklappt, sonst Kampfstellung
+    const foilTarget = this.boosting || this.inHangar ? 0 : 1;
+    const ud = this.mesh.userData;
+    if (ud.setFoil) {
+      const step = 1.6 * dt;
+      ud.foil += Math.max(-step, Math.min(step, foilTarget - ud.foil));
+      ud.setFoil(ud.foil * ud.foil * (3 - 2 * ud.foil));
+    }
   }
 
   muzzleWorld(i, out) {

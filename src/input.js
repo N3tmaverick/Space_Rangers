@@ -12,7 +12,7 @@ export const ACTIONS = [
   { id: 'rollRight', label: 'Rollen rechts' },
   { id: 'throttleUp', label: 'Schub erhöhen' },
   { id: 'throttleDown', label: 'Schub verringern' },
-  { id: 'boost', label: 'Nachbrenner' },
+  { id: 'boost', label: 'Boost (Nachbrenner)' },
   { id: 'brake', label: 'Bremsen' },
   { id: 'fireLaser', label: 'Laser feuern' },
   { id: 'fireMissile', label: 'Rakete abfeuern' },
