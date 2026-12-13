@@ -53,13 +53,17 @@ Alles wird im Browser gespeichert (localStorage).
 Alle Soundeffekte (Triebwerk, Laser, Raketen, Explosionen, Treffer, Warnungen) werden live mit der
 Web-Audio-API erzeugt – es werden keine Audiodateien benötigt.
 
-**Hintergrundmusik:** Dateien z.B. nach `assets/music/` legen und in `src/config.js` eintragen:
+**Hintergrundmusik:** Das Lied `music/Space Fight.mp3` läuft ab dem ersten Klick im Menü in Schleife.
+Im **Admin-Bereich** (Hauptmenü oder Pause) lassen sich *Hintergrundmusik* und *Spielsounds (Effekte)*
+getrennt regeln – so stellst du die Musik leiser oder lauter als die Spielsounds ein; *Gesamtlautstärke* wirkt auf beides.
+
+Weitere Titel nach `music/` legen und in `src/config.js` eintragen (Leerzeichen als `%20`), dann `npm run build`:
 
 ```js
-music: ['assets/music/track1.mp3', 'assets/music/track2.mp3'],
+music: ['music/Space%20Fight.mp3', 'music/track2.mp3'],
 ```
 
-Danach `npm run build` ausführen. Die Titel laufen nacheinander in Schleife; die Lautstärke ist im Admin-Bereich einstellbar.
+Mehrere Titel laufen nacheinander in Schleife.
 
 ## Projektstruktur
 

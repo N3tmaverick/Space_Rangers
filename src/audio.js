@@ -1,5 +1,5 @@
 // Soundeffekte werden mit der Web-Audio-API synthetisiert (keine Dateien nötig).
-// Hintergrundmusik: Dateiliste in CONFIG.music eintragen.
+// Hintergrundmusik: Dateiliste in CONFIG.music (HTML-Audio-Element, Lautstärke = Musik × Gesamt).
 
 import { CONFIG } from './config.js';
 
@@ -48,7 +48,11 @@ export class AudioSystem {
     this.master.gain.value = s.volumeMaster;
     this.sfx.gain.value = s.volumeSfx;
     this.musicGain.gain.value = s.volumeMusic;
-    if (this.music) this.music.volume = Math.min(1, s.volumeMusic * s.volumeMaster);
+    if (this.music) {
+      this.music.volume = Math.max(0, Math.min(1, s.volumeMusic * s.volumeMaster));
+      // Falls der Browser den Start blockiert hat: beim nächsten Regeln erneut versuchen
+      if (this.music.paused && this.music.volume > 0) this.music.play().catch(() => {});
+    }
   }
 
   buildEngine() {
@@ -286,6 +290,9 @@ export class AudioSystem {
   startMusic() {
     if (!CONFIG.music || CONFIG.music.length === 0 || this.music) return;
     this.music = new Audio();
+    this.music.preload = 'auto';
+    // Ein einzelner Titel läuft nahtlos in Schleife
+    this.music.loop = CONFIG.music.length === 1;
     this.music.addEventListener('ended', () => this.nextTrack());
     this.music.addEventListener('error', () => this.nextTrack());
     this.musicIndex = 0;

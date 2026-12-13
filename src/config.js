@@ -59,8 +59,8 @@ export const CONFIG = {
     score: 2500,
     turretScore: 150,
   },
-  // Hintergrundmusik: Dateien z.B. nach assets/music/ legen und hier eintragen,
-  // z.B. ['assets/music/track1.mp3', 'assets/music/track2.mp3'].
-  // Die Titel werden nacheinander in Schleife abgespielt.
-  music: [],
+  // Hintergrundmusik: Pfade relativ zu index.html (Leerzeichen als %20).
+  // Mehrere Titel werden nacheinander, ein einzelner Titel nahtlos in Schleife abgespielt.
+  // Lautstärke (Musik getrennt von den Effekten) im Admin-Bereich einstellbar.
+  music: ['music/Space%20Fight.mp3'],
 };
