@@ -1,0 +1,416 @@
+// HUD (Anzeigen im Flug), Radar, Zielmarkierung und Menü-Steuerung.
+
+import * as THREE from 'three';
+import { CONFIG } from './config.js';
+import { keyName, padName } from './input.js';
+
+const $ = (id) => document.getElementById(id);
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+
+export class UI {
+  constructor(settings, input, audio) {
+    this.settings = settings;
+    this.input = input;
+    this.audio = audio;
+    this.game = null;
+    this.admin = null;
+    this.messages = [];
+    this.damageFlash = 0;
+    this.adminReturn = 'main';
+
+    this.el = {
+      hud: $('hud'),
+      shield: $('bar-shield'),
+      hull: $('bar-hull'),
+      boost: $('bar-boost'),
+      heat: $('bar-heat'),
+      heatLabel: $('heat-label'),
+      speed: $('speed'),
+      throttle: $('bar-throttle'),
+      missiles: $('missiles'),
+      missileCount: $('missile-count'),
+      score: $('score'),
+      lives: $('lives'),
+      cruisers: $('cruisers-left'),
+      fightersCount: $('fighters-count'),
+      status: $('status'),
+      msgs: $('messages'),
+      target: $('target-box'),
+      targetName: $('target-name'),
+      targetDist: $('target-dist'),
+      targetHp: $('target-hp'),
+      lead: $('lead-pip'),
+      arrow: $('target-arrow'),
+      lock: $('lock-indicator'),
+      damage: $('damage-flash'),
+      radar: $('radar'),
+      mainMenu: $('main-menu'),
+      pauseMenu: $('pause-menu'),
+      endMenu: $('end-menu'),
+      adminPanel: $('admin-panel'),
+      endTitle: $('end-title'),
+      endStats: $('end-stats'),
+      padStatus: $('pad-status-menu'),
+      crosshair: $('crosshair'),
+      targetInfo: $('target-info'),
+    };
+    this.radarCtx = this.el.radar.getContext('2d');
+
+    // Raketen-Symbole
+    for (let i = 0; i < CONFIG.missile.max; i++) {
+      const d = document.createElement('div');
+      d.className = 'missile-icon';
+      this.el.missiles.appendChild(d);
+    }
+    this.missileIcons = [...this.el.missiles.children];
+
+    $('btn-start').onclick = () => this.startGame();
+    $('btn-admin-main').onclick = () => this.openAdmin('main');
+    $('btn-resume').onclick = () => this.resume();
+    $('btn-admin-pause').onclick = () => this.openAdmin('pause');
+    $('btn-quit').onclick = () => this.toMainMenu();
+    $('btn-restart').onclick = () => this.startGame();
+    $('btn-end-menu').onclick = () => this.toMainMenu();
+  }
+
+  bindingHint(action) {
+    const k = this.settings.keys[action];
+    const parts = [];
+    if (k && k[0]) parts.push(keyName(k[0]));
+    if (this.input.gamepadConnected && this.settings.pad[action]) parts.push(padName(this.settings.pad[action]));
+    return parts.join(' / ') || '—';
+  }
+
+  show(el, on) {
+    el.classList.toggle('hidden', !on);
+  }
+
+  startGame() {
+    this.audio.init();
+    this.show(this.el.mainMenu, false);
+    this.show(this.el.pauseMenu, false);
+    this.show(this.el.endMenu, false);
+    this.show(this.el.adminPanel, false);
+    this.show(this.el.hud, true);
+    this.clearMessages();
+    this.game.newGame();
+  }
+
+  showPause() {
+    this.game.state = 'paused';
+    this.audio.setEngine(false, 0, false);
+    this.show(this.el.pauseMenu, true);
+  }
+
+  resume() {
+    this.audio.init();
+    this.show(this.el.pauseMenu, false);
+    this.show(this.el.adminPanel, false);
+    this.game.state = 'playing';
+  }
+
+  toMainMenu() {
+    this.show(this.el.pauseMenu, false);
+    this.show(this.el.endMenu, false);
+    this.show(this.el.adminPanel, false);
+    this.show(this.el.hud, false);
+    this.show(this.el.mainMenu, true);
+    this.audio.setEngine(false, 0, false);
+    this.game.state = 'menu';
+    this.game.buildWorld();
+    this.game.player.mesh.visible = false;
+    this.clearMessages();
+  }
+
+  showEnd(victory, game) {
+    this.show(this.el.hud, false);
+    this.show(this.el.endMenu, true);
+    this.el.endTitle.textContent = victory ? 'SIEG! Alle Kampfkreuzer vernichtet' : 'MISSION GESCHEITERT';
+    this.el.endTitle.className = victory ? 'good' : 'alert';
+    const k = game.kills;
+    this.el.endStats.innerHTML =
+      `Punkte: <b>${game.player.score}</b><br>` +
+      `Kampfkreuzer: ${k.cruisers} · Jäger: ${k.fighters} · Geschütztürme: ${k.turrets}<br>` +
+      `Einsatzzeit: ${Math.floor(game.time / 60)}:${String(Math.floor(game.time % 60)).padStart(2, '0')}`;
+  }
+
+  openAdmin(from) {
+    this.adminReturn = from;
+    this.audio.init();
+    this.show(this.el.mainMenu, false);
+    this.show(this.el.pauseMenu, false);
+    this.admin.open();
+    this.show(this.el.adminPanel, true);
+  }
+
+  closeAdmin() {
+    this.admin.close();
+    this.show(this.el.adminPanel, false);
+    if (this.adminReturn === 'pause') this.show(this.el.pauseMenu, true);
+    else this.show(this.el.mainMenu, true);
+  }
+
+  adminOpen() {
+    return !this.el.adminPanel.classList.contains('hidden');
+  }
+
+  // Menü-Bedienung per Gamepad/Tastatur (Start-Taste)
+  updateMenus() {
+    const g = this.game;
+    if (this.adminOpen()) {
+      this.admin.tick();
+      return;
+    }
+    if (g.state === 'menu') {
+      this.el.padStatus.textContent = this.input.gamepadConnected
+        ? '🎮 Gamepad verbunden – Start/Feuer-Taste zum Starten'
+        : 'Kein Gamepad erkannt (Taste am Gamepad drücken, um es zu aktivieren)';
+      if (this.input.pressed('pause') || this.input.pressed('fireMissile')) this.startGame();
+    } else if (g.state === 'victory' || g.state === 'gameover') {
+      if (this.input.pressed('fireMissile')) this.startGame();
+      if (this.input.pressed('pause')) this.toMainMenu();
+    }
+  }
+
+  // ---------- Meldungen ----------
+  message(text, dur = 2.5, cls = '', key = null) {
+    if (key) {
+      const ex = this.messages.find((m) => m.key === key);
+      if (ex) {
+        ex.t = dur;
+        return;
+      }
+    }
+    const div = document.createElement('div');
+    div.className = 'msg ' + cls;
+    div.textContent = text;
+    this.el.msgs.appendChild(div);
+    this.messages.push({ div, t: dur, key });
+    while (this.messages.length > 5) {
+      const m = this.messages.shift();
+      m.div.remove();
+    }
+  }
+
+  clearMessages() {
+    for (const m of this.messages) m.div.remove();
+    this.messages = [];
+  }
+
+  flashDamage() {
+    this.damageFlash = 0.5;
+  }
+
+  // ---------- HUD ----------
+  update(game, dt) {
+    const p = game.player;
+    const P = CONFIG.player;
+    const e = this.el;
+
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      m.t -= dt;
+      m.div.style.opacity = Math.min(1, m.t * 2);
+      if (m.t <= 0) {
+        m.div.remove();
+        this.messages.splice(i, 1);
+      }
+    }
+
+    this.damageFlash = Math.max(0, this.damageFlash - dt);
+    e.damage.style.opacity = this.damageFlash;
+
+    e.shield.style.width = (100 * Math.max(0, p.shield)) / P.shieldMax + '%';
+    e.hull.style.width = (100 * Math.max(0, p.hull)) / P.hullMax + '%';
+    e.hull.classList.toggle('critical', p.hull < 30);
+    e.boost.style.width = (100 * p.boost) / P.boostMax + '%';
+    e.heat.style.width = p.heat + '%';
+    e.heat.classList.toggle('overheat', p.overheated);
+    e.heatLabel.textContent = p.overheated ? 'LASER ÜBERHITZT' : 'LASER-HITZE';
+    e.speed.textContent = Math.round(p.speed);
+    e.throttle.style.width = p.throttle * 100 + '%';
+    e.missileCount.textContent = p.missiles + ' / ' + CONFIG.missile.max;
+    this.missileIcons.forEach((ic, i) => ic.classList.toggle('empty', i >= p.missiles));
+    e.score.textContent = p.score;
+    e.lives.textContent = '▲'.repeat(Math.max(0, p.lives));
+    const alive = game.cruisers.filter((c) => c.alive).length;
+    e.cruisers.textContent = alive + ' / ' + game.cruisers.length;
+    e.fightersCount.textContent = game.fighters.length;
+
+    let status = '';
+    let statusCls = '';
+    if (game.playerInOwnHangar && p.alive) {
+      status = 'HANGAR · TRÄGER BASTION – Raketen & Rumpf werden aufgefüllt';
+      statusCls = 'good';
+    } else if (game.enemyHangar) {
+      status = 'FEINDLICHER HANGAR · NUR RAKETEN – Reaktor zerstören!';
+      statusCls = 'alert';
+    } else if (p.missiles === 0) {
+      status = 'RAKETEN LEER – zurück zum Hangar des Trägers';
+      statusCls = 'warn';
+    }
+    e.status.textContent = status;
+    e.status.className = statusCls;
+    e.crosshair.classList.toggle('blocked', !!game.enemyHangar);
+
+    this.updateTarget(game);
+    this.drawRadar(game);
+  }
+
+  project(worldPos, camera) {
+    _v1.copy(worldPos).project(camera);
+    const behind = _v2.copy(worldPos).applyMatrix4(camera.matrixWorldInverse).z > 0;
+    return {
+      x: (_v1.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-_v1.y * 0.5 + 0.5) * window.innerHeight,
+      ndcX: _v1.x,
+      ndcY: _v1.y,
+      behind,
+    };
+  }
+
+  updateTarget(game) {
+    const e = this.el;
+    const p = game.player;
+    const t = p.target;
+    this.show(this.el.targetInfo, !!(p.alive && t && t.alive));
+    if (!p.alive || !t || !t.alive) {
+      this.show(e.target, false);
+      this.show(e.lead, false);
+      this.show(e.arrow, false);
+      this.show(e.lock, false);
+      return;
+    }
+    const cam = game.camera;
+    const tp = t.getWorldPos(new THREE.Vector3());
+    const dist = tp.distanceTo(p.pos);
+    const s = this.project(tp, cam);
+    const onScreen = !s.behind && Math.abs(s.ndcX) < 0.95 && Math.abs(s.ndcY) < 0.95;
+    if (onScreen) {
+      this.show(e.target, true);
+      this.show(e.arrow, false);
+      const pxSize = Math.max(34, Math.min(220, (t.radius * 2 * window.innerHeight) / (dist * Math.tan((cam.fov * Math.PI) / 360) * 2) * 1.6));
+      e.target.style.transform = `translate(${s.x - pxSize / 2}px, ${s.y - pxSize / 2}px)`;
+      e.target.style.width = e.target.style.height = pxSize + 'px';
+    } else {
+      this.show(e.target, false);
+      this.show(e.arrow, true);
+      // Pfeil am Bildschirmrand
+      let dx = s.ndcX;
+      let dy = s.ndcY;
+      if (s.behind) {
+        dx = -dx;
+        dy = -dy;
+      }
+      const ang = Math.atan2(dy, dx);
+      const rx = window.innerWidth * 0.42;
+      const ry = window.innerHeight * 0.4;
+      const x = window.innerWidth / 2 + Math.cos(ang) * rx;
+      const y = window.innerHeight / 2 - Math.sin(ang) * ry;
+      e.arrow.style.transform = `translate(${x - 14}px, ${y - 14}px) rotate(${-ang}rad)`;
+    }
+    e.targetName.textContent = t.name;
+    e.targetDist.textContent = Math.round(dist) + ' m';
+    e.targetHp.style.width = Math.max(0, (100 * t.hp) / t.maxHp) + '%';
+
+    // Vorhaltepunkt für Laser
+    const lead = game.leadPoint(t);
+    if (lead && t.vel && dist < 1000) {
+      const ls = this.project(lead, cam);
+      if (!ls.behind) {
+        this.show(e.lead, true);
+        e.lead.style.transform = `translate(${ls.x - 7}px, ${ls.y - 7}px)`;
+      } else this.show(e.lead, false);
+    } else this.show(e.lead, false);
+
+    const lockable = game.isLockable(t) || t.type === 'reactor';
+    this.show(e.lock, lockable && p.missiles > 0);
+    e.target.classList.toggle('locked', lockable);
+  }
+
+  drawRadar(game) {
+    const ctx = this.radarCtx;
+    const W = this.el.radar.width;
+    const H = this.el.radar.height;
+    const cx = W / 2;
+    const cy = H / 2;
+    const R = W / 2 - 4;
+    const range = 1800;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(10,30,50,0.55)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(90,200,255,0.5)';
+    ctx.lineWidth = 1;
+    for (const f of [1, 0.66, 0.33]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * f, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - R);
+    ctx.lineTo(cx, cy + R);
+    ctx.moveTo(cx - R, cy);
+    ctx.lineTo(cx + R, cy);
+    ctx.stroke();
+
+    const p = game.player;
+    _q.copy(p.quat).invert();
+    const plot = (pos, color, size, shape = 'dot', highlight = false) => {
+      const rel = _v1.subVectors(pos, p.pos).applyQuaternion(_q);
+      let x = rel.x / range;
+      let y = rel.z / range;
+      const len = Math.hypot(x, y);
+      if (len > 1) {
+        x /= len;
+        y /= len;
+      }
+      const px = cx + x * R;
+      const py = cy + y * R;
+      ctx.globalAlpha = rel.y < -40 ? 0.5 : 1;
+      ctx.fillStyle = color;
+      if (shape === 'square') ctx.fillRect(px - size, py - size, size * 2, size * 2);
+      else {
+        ctx.beginPath();
+        ctx.arc(px, py, size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Höhenstrich: über/unter dem Spieler
+      if (Math.abs(rel.y) > 40) {
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px, py + (rel.y > 0 ? -6 : 6));
+        ctx.stroke();
+      }
+      if (highlight) {
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(px, py, size + 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    };
+
+    plot(game.carrier.center, '#4ab0ff', 6, 'square');
+    for (const c of game.cruisers) {
+      if (!c.alive) continue;
+      plot(c.center, '#ff4030', 6, 'square', p.target === c);
+      for (const t of c.turrets) if (t.alive && p.target === t) plot(t.worldPos, '#ffa040', 2.5, 'dot', true);
+    }
+    for (const f of game.fighters) if (f.alive) plot(f.pos, '#ff7070', 2.5, 'dot', p.target === f);
+    for (const m of game.missiles) if (m.alive) plot(m.mesh.position, '#ffd070', 1.5);
+
+    // Spieler
+    ctx.fillStyle = '#7fffb0';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 6);
+    ctx.lineTo(cx - 4, cy + 4);
+    ctx.lineTo(cx + 4, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+}

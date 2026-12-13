@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Space Rangers</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <div id="loading">Lade Space Rangers…</div>
+  <div id="damage-flash"></div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="crosshair"><div class="ch-dot"></div></div>
+    <div id="target-box" class="hidden"><span class="c tl"></span><span class="c tr"></span><span class="c bl"></span><span class="c br"></span></div>
+    <div id="lead-pip" class="hidden"></div>
+    <div id="target-arrow" class="hidden">➤</div>
+
+    <div id="top-bar">
+      <div>PUNKTE <b id="score">0</b></div>
+      <div>KREUZER <b id="cruisers-left">3 / 3</b></div>
+      <div>JÄGER <b id="fighters-count">0</b></div>
+      <div>LEBEN <b id="lives" class="lives"></b></div>
+    </div>
+    <div id="status"></div>
+    <div id="messages"></div>
+
+    <div id="panel-left" class="panel">
+      <div class="label">SCHILD</div><div class="bar"><div id="bar-shield" class="fill shield"></div></div>
+      <div class="label">RUMPF</div><div class="bar"><div id="bar-hull" class="fill hull"></div></div>
+      <div class="label">NACHBRENNER</div><div class="bar"><div id="bar-boost" class="fill boost"></div></div>
+      <div class="label">SCHUB · <span id="speed">0</span> m/s</div><div class="bar"><div id="bar-throttle" class="fill throttle"></div></div>
+    </div>
+
+    <div id="panel-right" class="panel">
+      <div class="label">RAKETEN <b id="missile-count">10 / 10</b></div>
+      <div id="missiles"></div>
+      <div class="label" id="heat-label">LASER-HITZE</div><div class="bar"><div id="bar-heat" class="fill heat"></div></div>
+      <div id="target-info">
+        <div class="label">ZIEL</div>
+        <div id="target-name">—</div>
+        <div id="target-dist"></div>
+        <div class="bar small"><div id="target-hp" class="fill hull"></div></div>
+        <div id="lock-indicator" class="hidden">◆ RAKETE ERFASST</div>
+      </div>
+    </div>
+
+    <canvas id="radar" width="190" height="190"></canvas>
+  </div>
+
+  <!-- Hauptmenü -->
+  <div id="main-menu" class="menu">
+    <h1>SPACE <span>RANGERS</span></h1>
+    <p class="subtitle">Starte aus dem Hangar des Trägers <i>Bastion</i>, vernichte die feindlichen Kampfjäger
+      und Kampfkreuzer. Fliege in die Hangars der Kreuzer und zerstöre ihre Reaktoren mit Raketen!</p>
+    <div class="buttons">
+      <button id="btn-start" class="primary">Einsatz starten</button>
+      <button id="btn-admin-main">Admin-Bereich (Steuerung &amp; Einstellungen)</button>
+    </div>
+    <div class="help">
+      <b>Standard-Tastatur:</b> W/S Schub · Pfeiltasten Nicken/Gieren (auch A/D) · Q/E Rollen · Shift Nachbrenner · C Bremsen ·
+      Leertaste Laser · F Rakete · T Zielwechsel · V Kamera · Esc Pause<br>
+      <b>Gamepad:</b> Linker Stick steuern · Rechter Stick Schub · LB/RB Rollen · RT Laser · X Rakete · Y Ziel · A Nachbrenner · LT Bremsen · B Kamera · Start Pause<br>
+      Raketen (max. 10) werden im Hangar des eigenen Trägers wieder aufgefüllt.
+    </div>
+    <div id="pad-status-menu" class="pad-status"></div>
+  </div>
+
+  <!-- Pausenmenü -->
+  <div id="pause-menu" class="menu hidden">
+    <h2>PAUSE</h2>
+    <div class="buttons">
+      <button id="btn-resume" class="primary">Weiter</button>
+      <button id="btn-admin-pause">Admin-Bereich</button>
+      <button id="btn-quit">Zum Hauptmenü</button>
+    </div>
+  </div>
+
+  <!-- Ende -->
+  <div id="end-menu" class="menu hidden">
+    <h2 id="end-title">ENDE</h2>
+    <p id="end-stats"></p>
+    <div class="buttons">
+      <button id="btn-restart" class="primary">Neuer Einsatz</button>
+      <button id="btn-end-menu">Hauptmenü</button>
+    </div>
+  </div>
+
+  <!-- Admin-Bereich -->
+  <div id="admin-panel" class="menu wide hidden">
+    <h2>ADMIN-BEREICH</h2>
+    <div class="admin-grid">
+      <div>
+        <h3>Steuerung</h3>
+        <table class="bind-table">
+          <thead><tr><th>Aktion</th><th>Taste 1</th><th>Taste 2</th><th>Gamepad</th></tr></thead>
+          <tbody id="bind-table-body"></tbody>
+        </table>
+        <div id="admin-notice"></div>
+        <div id="pad-status" class="pad-status"></div>
+      </div>
+      <div class="settings">
+        <h3>Einstellungen</h3>
+        <label><input type="checkbox" id="opt-invert"> Nicken invertieren</label>
+        <label>Empfindlichkeit <span id="opt-sens-val"></span><input type="range" id="opt-sens" min="0.3" max="2" step="0.05"></label>
+        <label>Gamepad-Totzone <span id="opt-deadzone-val"></span><input type="range" id="opt-deadzone" min="0" max="0.5" step="0.01"></label>
+        <h3>Audio</h3>
+        <label>Gesamtlautstärke <span id="opt-vol-master-val"></span><input type="range" id="opt-vol-master" min="0" max="1" step="0.05"></label>
+        <label>Effekte <span id="opt-vol-sfx-val"></span><input type="range" id="opt-vol-sfx" min="0" max="1" step="0.05"></label>
+        <label>Musik <span id="opt-vol-music-val"></span><input type="range" id="opt-vol-music" min="0" max="1" step="0.05"></label>
+        <h3>Grafik</h3>
+        <label><input type="checkbox" id="opt-bloom"> Leuchteffekte (Bloom)</label>
+        <div class="buttons">
+          <button id="btn-admin-reset">Standard wiederherstellen</button>
+          <button id="btn-admin-back" class="primary">Zurück</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="dist/space-rangers.js"></script>
+</body>
+</html>
