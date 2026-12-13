@@ -55,8 +55,9 @@ Alles wird im Browser gespeichert (localStorage).
   Beim Boost und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
   Die feindlichen *Krait*-Jäger haben dieselbe Bauform in dunkler Lackierung mit roten Akzenten.
   Die Kampfkreuzer haben einen Keilrumpf mit gestuftem Aufbau, einen Brückenturm mit zwei Kuppeln und
-  drei große und vier kleine Triebwerke. Der Träger *Bastion* hat einen weißen, langgestreckten Rumpf mit
-  Fensterbändern, Gewächshaus-Verglasung, Gitter-Andockrahmen und zwei großen Triebwerksgondeln.
+  drei große und vier kleine Triebwerke. Der Träger *Bastion* hat einen weißen, glatt gerundeten, langgestreckten
+  Rumpf mit abgerundetem Bug (darin der Hangar), feinen Fensterreihen, Gewächshaus-Verglasung und Glaskuppel auf dem
+  Oberdeck, Gitter-Andockrahmen und zwei großen Triebwerksgondeln an geschwungenen Auslegern.
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld, Planet mit Wolken und Atmosphäre.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.

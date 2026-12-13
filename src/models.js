@@ -562,129 +562,287 @@ export function buildEnemyFighter() {
   return g;
 }
 
+// ---------- Glatte Rumpfflächen (Träger) ----------
+// Superellipsen-Querschnitt: hw = halbe Breite, top/bot = Ober-/Unterkante, n = Rundheit (2 = Ellipse, größer = kantiger)
+const SE_SEG = 48;
+function seRing(r, t) {
+  // t: 0..1 um den Umfang, Start unten (−Y), dann +X, oben, −X
+  const a = -Math.PI / 2 + t * Math.PI * 2;
+  const c = Math.cos(a), s = Math.sin(a);
+  const e = 2 / r.n;
+  const yc = (r.top + r.bot) / 2, hh = (r.top - r.bot) / 2;
+  return [Math.sign(c) * Math.abs(c) ** e * r.hw, yc + Math.sign(s) * Math.abs(s) ** e * hh];
+}
+// Linear interpolierter Querschnitt an Position z
+function ringAt(rings, z) {
+  if (z <= rings[0].z) return rings[0];
+  for (let i = 0; i < rings.length - 1; i++) {
+    const a = rings[i], b = rings[i + 1];
+    if (z <= b.z) {
+      const t = (z - a.z) / (b.z - a.z);
+      const L = (k) => a[k] + (b[k] - a[k]) * t;
+      return { z, hw: L('hw'), top: L('top'), bot: L('bot'), n: L('n') };
+    }
+  }
+  return rings[rings.length - 1];
+}
+// Seitliche Außenkante (x) eines Querschnitts auf Höhe y
+function seSideX(r, y) {
+  const yc = (r.top + r.bot) / 2, hh = (r.top - r.bot) / 2;
+  const v = Math.min(1, Math.abs((y - yc) / hh));
+  return r.hw * Math.pow(1 - Math.pow(v, r.n), 1 / r.n);
+}
+// Glatte, indizierte Hülle mit Umfangs-UVs (u = Umfang, v = z / vUnit)
+function smoothLoft(rings, { capStart = true, capEnd = true, vUnit = 100 } = {}) {
+  const pos = [], uv = [], idx = [];
+  const M = SE_SEG;
+  for (const r of rings) {
+    for (let j = 0; j <= M; j++) {
+      const [x, y] = seRing(r, j / M);
+      pos.push(x, y, r.z);
+      uv.push(j / M, r.z / vUnit);
+    }
+  }
+  const row = M + 1;
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < M; j++) {
+      const a = i * row + j, b = a + 1, d = a + row, c = d + 1;
+      idx.push(a, b, d, b, c, d);
+    }
+  }
+  const cap = (ri, front) => {
+    const r = rings[ri];
+    const base = pos.length / 3;
+    pos.push(0, (r.top + r.bot) / 2, r.z);
+    uv.push(0.5, 0.5);
+    for (let j = 0; j <= M; j++) {
+      const [x, y] = seRing(r, j / M);
+      pos.push(x, y, r.z);
+      uv.push(x / 200 + 0.5, y / 200 + 0.5);
+    }
+    for (let j = 0; j < M; j++) {
+      if (front) idx.push(base, base + 2 + j, base + 1 + j);
+      else idx.push(base, base + 1 + j, base + 2 + j);
+    }
+  };
+  if (capStart) cap(0, true);
+  if (capEnd) cap(rings.length - 1, false);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+// Kollisionsquader innerhalb einer glatten Hülle (zwei gestufte Quader je Scheibe)
+function seColliders(rings, step, col, cavity = null) {
+  const z0 = rings[0].z, z1 = rings[rings.length - 1].z;
+  for (let z = z0; z < z1 - 0.01; z += step) {
+    const ze = Math.min(z1, z + step);
+    const ra = ringAt(rings, z), rb = ringAt(rings, ze);
+    const r = { hw: Math.min(ra.hw, rb.hw), top: Math.min(ra.top, rb.top), bot: Math.max(ra.bot, rb.bot), n: Math.min(ra.n, rb.n) };
+    const yc = (r.top + r.bot) / 2, hh = (r.top - r.bot) / 2;
+    for (const f of [0.25, 0.55, 0.92]) {
+      const hy = hh * f;
+      const hx = seSideX(r, yc + hy) * 0.97;
+      const box = [[-hx, yc - hy, z], [hx, yc + hy, ze]];
+      if (cavity) {
+        // Aussparung auf den Quader begrenzen
+        const cv = [cavity[0].map((v, k) => Math.max(v, box[0][k])), cavity[1].map((v, k) => Math.min(v, box[1][k]))];
+        if (cv[1][0] - cv[0][0] > 0 && cv[1][1] - cv[0][1] > 0) for (const [a, b] of subtractBox(box, cv)) col(a, b);
+        else col(box[0], box[1]);
+      }
+      else col(box[0], box[1]);
+    }
+  }
+}
+
+// Rumpftextur des Trägers: helle Platten, Fugen und dunkle Fensterbänder an den Seiten
+// (u = Umfang ab Unterseite: 0.25 = rechte Seite, 0.75 = linke Seite; v = 100 Einheiten Länge)
+const WINDOW_BANDS = [
+  [0.205, 0.006], [0.228, 0.009], [0.262, 0.005], [0.292, 0.006],
+];
+function carrierTextures() {
+  const W = 2048, H = 512;
+  const r = rng(5);
+  const bands = [];
+  for (const [u, w] of WINDOW_BANDS) { bands.push([u, w]); bands.push([1 - u, w]); }
+  const color = makeCanvas(W, H, (g) => {
+    g.fillStyle = '#eceef0';
+    g.fillRect(0, 0, W, H);
+    // Platten
+    for (let i = 0; i < 900; i++) {
+      const x = Math.floor(r() * W / 16) * 16, y = Math.floor(r() * H / 16) * 16;
+      const v = 222 + Math.floor(r() * 24);
+      g.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+      g.fillRect(x, y, 16 + Math.floor(r() * 6) * 16, 16 + Math.floor(r() * 3) * 16);
+    }
+    g.strokeStyle = 'rgba(120,126,136,0.45)';
+    g.lineWidth = 1;
+    for (let x = 0; x < W; x += 64) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
+    for (let y = 0; y < H; y += 128) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
+    // Dunkle Fensterbänder
+    for (const [u, w] of bands) {
+      g.fillStyle = '#262c36';
+      g.fillRect(u * W - w * W, 0, w * W * 2, H);
+      g.fillStyle = 'rgba(255,255,255,0.25)';
+      g.fillRect(u * W - w * W - 1, 0, 1, H);
+    }
+  });
+  const emissive = makeCanvas(W, H, (g) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    for (const [u, w] of bands) {
+      const x0 = u * W - w * W * 0.6, x1 = u * W + w * W * 0.6;
+      for (let y = 0; y < H; y += 6) {
+        if (r() < 0.12) { y += Math.floor(r() * 30); continue; }
+        const v = 170 + Math.floor(r() * 85);
+        g.fillStyle = `rgb(${Math.floor(v * 0.75)},${Math.floor(v * 0.9)},${v})`;
+        for (let x = x0; x < x1 - 1; x += 4) g.fillRect(x, y, 2, 3);
+      }
+    }
+  });
+  return { color, emissive };
+}
+
 // ---------- Eigener Träger „Bastion“ (Vorlage „Big_Space_ship“) ----------
-// Langgestreckter, weißer, abgerundeter Rumpf mit Fensterbändern, Gewächshaus-Verglasung,
-// Gitter-Andockrahmen unter dem Rumpf und zwei großen Triebwerksgondeln am Heck.
-// Hangar mit Öffnung nach vorn (−Z).
+// Langgestreckter, weißer, glatt gerundeter Rumpf mit abgerundetem Bug (darin der Hangar, Öffnung −Z),
+// feinen Fensterreihen, Gewächshaus-Verglasung auf dem Oberdeck, Glaskuppel, Gitter-Andockrahmen
+// unter dem Rumpf und zwei großen Triebwerksgondeln an geschwungenen Auslegern.
 export function buildCarrier() {
   const g = new THREE.Group();
-  const white = hullMaterial(0xffffff, 0xdff0ff, 0.55);
-  white.map = panelTextureSoft();
-  white.color.setRGB(1.02, 1.04, 1.08);
-  white.metalness = 0.2;
-  white.roughness = 0.45;
+  const tex = carrierTextures();
+  const white = new THREE.MeshStandardMaterial({
+    color: 0xd8dbe0, map: tex.color, emissive: 0xffffff, emissiveMap: tex.emissive, emissiveIntensity: 0.9,
+    metalness: 0.2, roughness: 0.5,
+  });
+  const plain = hullMaterial(0xd4d7dc, 0xdff0ff, 0.35);
+  plain.map = panelTextureSoft();
+  plain.metalness = 0.2;
+  plain.roughness = 0.5;
   const grey = hullMaterial(0x9aa2ac, 0xdff0ff, 0.4);
   const dark = new THREE.MeshStandardMaterial({ color: 0x2c3138, metalness: 0.7, roughness: 0.45 });
-  const windowMat = new THREE.MeshBasicMaterial({ color: 0x9fdcff });
   const greenGlass = new THREE.MeshStandardMaterial({
-    color: 0x1a3a2a, metalness: 0.9, roughness: 0.05, emissive: 0x3a8a4a, emissiveIntensity: 0.55,
+    color: 0x16302a, metalness: 0.9, roughness: 0.05, emissive: 0x3c8a4c, emissiveIntensity: 0.5,
   });
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
 
-  const cavity = [[-35, -20, -250], [35, 16, -110]];
-  const HW = 64, TOP = 44, BOT = -42, CH = 0.48;
+  const cavity = [[-35, -20, -258], [35, 16, -110]];
 
-  // Bugsektion mit Hangartunnel (Extrusion mit Aussparung)
-  const outerPts = octRing(HW, TOP, BOT, CH).map((p) => [p[0], p[1]]);
-  const hole = [[-35, -20], [35, -20], [35, 16], [-35, 16]];
-  const noseGeo = extrudeShape(outerPts, 140, 3, [hole]);
-  noseGeo.translate(0, 0, -180);
-  planarUV(noseGeo, 48);
-  const nose = new THREE.Mesh(noseGeo, white);
-  g.add(nose);
-  for (const [a, b] of subtractBox([[-HW, BOT, -250], [HW, TOP, -110]], cavity)) col(a, b);
+  // Rumpf: abgerundeter Bug (mit Hangar) → Mittelschiff → verjüngtes Heck
+  const hull = [
+    { z: -258, hw: 46, top: 30, bot: -32, n: 2.4 },
+    { z: -250, hw: 52, top: 35, bot: -36, n: 2.4 },
+    { z: -232, hw: 58, top: 40, bot: -39, n: 2.5 },
+    { z: -200, hw: 62, top: 44, bot: -41, n: 2.6 },
+    { z: -140, hw: 65, top: 47, bot: -43, n: 2.7 },
+    { z: 0, hw: 68, top: 50, bot: -44, n: 2.7 },
+    { z: 120, hw: 66, top: 49, bot: -43, n: 2.7 },
+    { z: 175, hw: 58, top: 42, bot: -38, n: 2.6 },
+    { z: 210, hw: 44, top: 32, bot: -29, n: 2.4 },
+    { z: 232, hw: 28, top: 20, bot: -18, n: 2.2 },
+    { z: 240, hw: 14, top: 10, bot: -9, n: 2.0 },
+  ];
+  g.add(new THREE.Mesh(smoothLoft(hull, { capStart: false }), white));
+  seColliders(hull.filter((r) => r.z <= -110).concat([ringAt(hull, -110)]), 37, col, cavity);
+  seColliders([ringAt(hull, -110), ...hull.filter((r) => r.z > -110)], 30, col);
 
-  // Hauptrumpf (gerundet, verjüngt sich zum Heck)
-  const hullGeo = loftGeometry([
-    { z: -110, pts: octRing(HW, TOP, BOT, CH) },
-    { z: 40, pts: octRing(HW + 3, TOP + 4, BOT - 2, CH) },
-    { z: 150, pts: octRing(HW, TOP + 2, BOT, CH) },
-    { z: 205, pts: octRing(50, 34, -32, 0.5) },
-    { z: 235, pts: octRing(30, 20, -20, 0.55) },
-  ], { unit: 48 });
-  g.add(new THREE.Mesh(hullGeo, white));
-  col([-HW + 2, BOT + 2, -110], [HW - 2, TOP, 150]);
-  col([-44, -28, 150], [44, 30, 225]);
-
-  // Oberdeck mit schräger Front
-  const deckGeo = loftGeometry([
-    { z: -235, pts: octRing(30, TOP + 2, TOP - 6, 0.4) },
-    { z: -170, pts: octRing(42, TOP + 20, TOP - 6, 0.4) },
-    { z: 90, pts: octRing(44, TOP + 24, TOP - 6, 0.4) },
-    { z: 170, pts: octRing(30, TOP + 10, TOP - 6, 0.45) },
-  ], { unit: 48 });
-  g.add(new THREE.Mesh(deckGeo, white));
-  col([-40, TOP - 2, -170], [40, TOP + 22, 90]);
-
-  // Gewächshaus-Verglasung (Vorlage: große grüne Fensterfront) und Brückenkuppel
-  for (const side of [1, -1]) {
-    for (let i = 0; i < 9; i++) {
-      const z0 = -150 + i * 24;
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.6, 10, 20), greenGlass);
-      pane.position.set(side * (42.2 + ((z0 + 10 + 170) / 260) * 2), TOP + 12, z0 + 10);
-      g.add(pane);
-    }
-    const frameBar = new THREE.Mesh(new THREE.BoxGeometry(1, 1.2, 220), grey);
-    frameBar.position.set(side * 44.4, TOP + 17.5, -45);
-    g.add(frameBar);
+  // Bugfront: Ringfläche zwischen Rumpfkontur und Hangaröffnung
+  const front = new THREE.Shape();
+  for (let j = 0; j <= SE_SEG; j++) {
+    const [x, y] = seRing(hull[0], j / SE_SEG);
+    if (j === 0) front.moveTo(x, y);
+    else front.lineTo(x, y);
   }
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(16, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), white);
-  dome.scale.set(1, 0.55, 1.4);
-  dome.position.set(0, TOP + 23, 40);
+  const hole = new THREE.Path();
+  hole.moveTo(-36, -21); hole.lineTo(36, -21); hole.lineTo(36, 17); hole.lineTo(-36, 17); hole.closePath();
+  front.holes.push(hole);
+  const frontGeo = new THREE.ShapeGeometry(front, 4);
+  frontGeo.rotateY(Math.PI);
+  const frontM = new THREE.Mesh(frontGeo, plain);
+  frontM.position.z = -258;
+  g.add(frontM);
+  // Hangartunnel-Verkleidung
+  const hangarInner = new THREE.MeshStandardMaterial({ color: 0x6a7480, metalness: 0.5, roughness: 0.6, map: panelTexture() });
+  g.add(boxMesh([-36, -21, -258], [36, -20, -110], hangarInner));
+  g.add(boxMesh([-36, 16, -258], [36, 17, -110], hangarInner));
+  g.add(boxMesh([-36, -21, -258], [-35, 17, -110], hangarInner));
+  g.add(boxMesh([35, -21, -258], [36, 17, -110], hangarInner));
+  g.add(boxMesh([-35, -20, -111], [35, 16, -110], hangarInner));
+
+  // Oberdeck: lang geschwungener Aufbau mit Gewächshaus-Verglasung
+  const deck = [
+    { z: -232, hw: 10, top: 40, bot: 32, n: 2.2 },
+    { z: -205, hw: 30, top: 58, bot: 34, n: 2.4 },
+    { z: -160, hw: 42, top: 68, bot: 34, n: 2.6 },
+    { z: 60, hw: 46, top: 74, bot: 36, n: 2.7 },
+    { z: 140, hw: 38, top: 66, bot: 34, n: 2.6 },
+    { z: 185, hw: 20, top: 50, bot: 32, n: 2.3 },
+  ];
+  g.add(new THREE.Mesh(smoothLoft(deck), plain));
+  seColliders(deck, 40, col);
+  // Glasbänder entlang der Deckseiten (Segmente folgen der Rumpfkurve)
+  const yG = 55;
+  for (const side of [1, -1]) {
+    for (let z = -175; z < 125; z += 12) {
+      const ra = ringAt(deck, z), rb = ringAt(deck, z + 11);
+      const xa = seSideX(ra, yG), xb = seSideX(rb, yG);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.8, 11, 11.2), greenGlass);
+      pane.position.set(side * ((xa + xb) / 2 + 0.25), yG, z + 5.5);
+      pane.rotation.y = Math.atan2(side * (xb - xa), 11);
+      g.add(pane);
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(1.1, 12, 0.8), plain);
+      strut.position.set(side * (xa + 0.35), yG, z);
+      g.add(strut);
+    }
+  }
+  // Glaskuppel vorn auf dem Deck (Vorlage: Kuppel oben am Bug)
+  const domeR = ringAt(deck, -150);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(18, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), greenGlass);
+  dome.scale.set(1, 0.55, 1.5);
+  dome.position.set(0, domeR.top - 3, -150);
   g.add(dome);
-  const domeGlass = new THREE.Mesh(new THREE.TorusGeometry(15.5, 1.2, 6, 32), new THREE.MeshBasicMaterial({ color: 0x9fdcff }));
-  domeGlass.rotation.x = Math.PI / 2;
-  domeGlass.scale.set(1, 1.4, 1);
-  domeGlass.position.set(0, TOP + 25, 40);
-  g.add(domeGlass);
-  // Antennen
-  for (const [x, h] of [[-10, 26], [0, 38], [10, 22]]) {
-    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, h, 6), grey);
-    ant.position.set(x, TOP + 30 + h / 2, 70);
+  const domeRing = new THREE.Mesh(new THREE.TorusGeometry(18, 1.4, 8, 40), plain);
+  domeRing.rotation.x = Math.PI / 2;
+  domeRing.scale.set(1, 1.5, 1);
+  domeRing.position.set(0, domeR.top - 3, -150);
+  g.add(domeRing);
+  // Antennen auf dem Deck
+  for (const [x, z, h] of [[-8, 90, 26], [0, 100, 38], [9, 110, 20]]) {
+    const top = ringAt(deck, z).top - 1;
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, h, 6), grey);
+    ant.position.set(x, top + h / 2, z);
     g.add(ant);
     const tipL = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff4040 }));
-    tipL.position.set(x, TOP + 30 + h, 70);
+    tipL.position.set(x, top + h, z);
     g.add(tipL);
   }
 
-  // Fensterbänder an den Seiten (Vorlage: lange, beleuchtete Fensterreihen)
-  for (const side of [1, -1]) {
-    for (const [y, z0, z1] of [[16, -246, 146], [6, -200, 120], [-6, -246, 146], [-16, -150, 100]]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.3, z1 - z0), windowMat);
-      strip.position.set(side * (HW + 0.3), y, (z0 + z1) / 2);
-      g.add(strip);
-    }
-    // dunkle Fuge mit Fensterreihe darunter
-    const groove = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.5, 380), dark);
-    groove.position.set(side * (HW + 0.1), -11, -55);
-    g.add(groove);
-  }
-
-  // Bauchsektion
-  const bellyGeo = loftGeometry([
-    { z: -90, pts: octRing(30, BOT + 4, BOT - 6, 0.4) },
-    { z: -40, pts: octRing(46, BOT + 4, BOT - 18, 0.4) },
-    { z: 120, pts: octRing(46, BOT + 4, BOT - 18, 0.4) },
-    { z: 170, pts: octRing(28, BOT + 4, BOT - 6, 0.45) },
-  ], { unit: 48 });
-  g.add(new THREE.Mesh(bellyGeo, grey));
-  col([-44, BOT - 16, -40], [44, BOT + 2, 120]);
+  // Bauchsektion (grau) mit dunkler Fensterreihe
+  const belly = [
+    { z: -110, hw: 20, top: -34, bot: -44, n: 2.2 },
+    { z: -60, hw: 46, top: -34, bot: -60, n: 2.6 },
+    { z: 120, hw: 46, top: -34, bot: -60, n: 2.6 },
+    { z: 165, hw: 22, top: -34, bot: -46, n: 2.2 },
+  ];
+  g.add(new THREE.Mesh(smoothLoft(belly), grey));
+  seColliders(belly, 40, col);
 
   // Gitter-Andockrahmen unter dem Rumpf (Vorlage: Fachwerk-Docks)
   const truss = new THREE.MeshStandardMaterial({ color: 0x5c636c, metalness: 0.8, roughness: 0.4 });
-  const beam = (a, b, t = 2.2) => {
+  const beam = (a, b, t = 2.2, m = truss) => {
     const va = new THREE.Vector3(...a);
     const vb = new THREE.Vector3(...b);
     const len = va.distanceTo(vb);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(t, t, len), truss);
-    m.position.copy(va).add(vb).multiplyScalar(0.5);
-    m.lookAt(vb);
-    g.add(m);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(t, t, len), m);
+    mesh.position.copy(va).add(vb).multiplyScalar(0.5);
+    mesh.lookAt(vb);
+    g.add(mesh);
   };
-  for (const [zc, w] of [[-10, 34], [70, 30]]) {
-    const y0 = BOT - 18, y1 = BOT - 62;
-    for (const z of [zc - 22, zc + 22]) {
+  for (const [zc, w] of [[-20, 36], [70, 32]]) {
+    const y0 = -58, y1 = -104;
+    for (const z of [zc - 24, zc + 24]) {
       beam([-w, y0, z], [-w, y1, z]);
       beam([w, y0, z], [w, y1, z]);
       beam([-w, y1, z], [w, y1, z]);
@@ -692,78 +850,82 @@ export function buildCarrier() {
       beam([w, y0, z], [-w, y1, z], 1.4);
     }
     for (const x of [-w, w]) {
-      for (const y of [y0, (y0 + y1) / 2, y1]) beam([x, y, zc - 22], [x, y, zc + 22]);
-      beam([x, y0, zc - 22], [x, y1, zc + 22], 1.4);
+      for (const y of [y0, (y0 + y1) / 2, y1]) beam([x, y, zc - 24], [x, y, zc + 24]);
+      beam([x, y0, zc - 24], [x, y1, zc + 24], 1.4);
     }
-    // Andock-Kapsel im Rahmen
-    const pod = new THREE.Mesh(new THREE.CapsuleGeometry(14, 26, 6, 16), white);
+    const pod = new THREE.Mesh(new THREE.CapsuleGeometry(15, 28, 8, 20), plain);
     pod.rotation.x = Math.PI / 2;
     pod.position.set(0, (y0 + y1) / 2, zc);
     g.add(pod);
-    col([-w, y1, zc - 22], [w, y0, zc + 22]);
+    col([-w, y1, zc - 24], [w, y0, zc + 24]);
   }
 
-  // Triebwerksgondeln am Heck (Vorlage: zwei große, runde Gondeln an Auslegern)
-  const naceProfile = [];
-  const pts = [[0, -50], [16, -48], [25, -38], [28, -20], [28, 20], [25, 34], [22, 44], [18, 48], [0, 48]];
-  for (const [r, z] of pts) naceProfile.push(new THREE.Vector2(r, z));
-  const naceGeo = new THREE.LatheGeometry(naceProfile, 28);
+  // Triebwerksgondeln (Vorlage: große, runde Gondeln mit dunklem Einlass an geschwungenen Auslegern)
+  const prof = [[0, -54], [12, -53], [22, -47], [28, -36], [31, -18], [31, 18], [29, 34], [25, 44], [20, 50], [0, 51]];
+  const naceGeo = new THREE.LatheGeometry(prof.map(([r, z]) => new THREE.Vector2(r, z)), 40);
   naceGeo.rotateX(Math.PI / 2);
   for (const side of [1, -1]) {
-    const nx = side * 105;
-    const ny = side > 0 ? 18 : -14;
-    const nz = 245;
-    const nac = new THREE.Mesh(naceGeo, white);
+    const nx = side * 112, ny = side > 0 ? 26 : -22, nz = 262;
+    const nac = new THREE.Mesh(naceGeo, plain);
     nac.position.set(nx, ny, nz);
     g.add(nac);
-    // dunkle Einlassöffnung vorn
-    const intake = new THREE.Mesh(new THREE.CircleGeometry(17, 24), dark);
-    intake.position.set(nx, ny, nz - 50.5);
+    const intake = new THREE.Mesh(new THREE.CircleGeometry(19, 32), dark);
+    intake.position.set(nx, ny, nz - 50.2);
     intake.rotation.y = Math.PI;
     g.add(intake);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(19, 2.5, 8, 28), grey);
-    ring.position.set(nx, ny, nz - 47);
-    g.add(ring);
-    // Ausleger zum Rumpf
-    beam([side * 40, ny * 0.6, 190], [nx - side * 22, ny, nz - 20], 9);
-    beam([side * 40, ny * 0.6, 225], [nx - side * 22, ny, nz + 10], 7);
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(21, 3, 10, 40), grey);
+    lip.position.set(nx, ny, nz - 49);
+    g.add(lip);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(31.6, 31.6, 6, 40, 1, true), dark);
+    band.rotation.x = Math.PI / 2;
+    band.position.set(nx, ny, nz + 6);
+    g.add(band);
+    // Geschwungene Ausleger (Röhren entlang Kurven)
+    for (const [zs, r0] of [[168, 9], [205, 7]]) {
+      const hx = seSideX(ringAt(hull, zs), ny * 0.5) - 4;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * hx, ny * 0.5, zs),
+        new THREE.Vector3(side * (hx + 22), ny * 0.85, zs + 22),
+        new THREE.Vector3(nx - side * 24, ny, nz - 18 + (zs - 168)),
+      ]);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, r0, 12), plain);
+      tube.scale.y = 1;
+      g.add(tube);
+    }
     // Abgasstrahl
-    const glow = new THREE.Mesh(new THREE.CircleGeometry(18, 24), glowMaterial(0x8fd0ff));
-    glow.position.set(nx, ny, nz + 48.5);
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(19, 32), glowMaterial(0x8fd0ff));
+    glow.position.set(nx, ny, nz + 51.2);
     g.add(glow);
-    const sp = glowSprite(0x6ab8ff, 90);
-    sp.position.set(nx, ny, nz + 62);
+    const sp = glowSprite(0x6ab8ff, 80);
+    sp.position.set(nx, ny, nz + 64);
     g.add(sp);
-    const sp2 = glowSprite(0xbfe6ff, 40);
-    sp2.position.set(nx, ny, nz + 52);
+    const sp2 = glowSprite(0xbfe6ff, 34);
+    sp2.position.set(nx, ny, nz + 54);
     g.add(sp2);
-    col([nx - 26, ny - 26, nz - 50], [nx + 26, ny + 26, nz + 48]);
+    col([nx - 28, ny - 28, nz - 52], [nx + 28, ny + 28, nz + 50]);
   }
   // Kleines Heck-Triebwerk
-  const tail = new THREE.Mesh(new THREE.CircleGeometry(16, 20), glowMaterial(0x8fd0ff));
-  tail.position.set(0, 0, 235.6);
+  const tail = new THREE.Mesh(new THREE.CircleGeometry(9, 24), glowMaterial(0x8fd0ff));
+  tail.position.set(0, 0.5, 240.3);
   g.add(tail);
-  const tailSp = glowSprite(0x6ab8ff, 50);
-  tailSp.position.set(0, 0, 245);
+  const tailSp = glowSprite(0x6ab8ff, 40);
+  tailSp.position.set(0, 0, 248);
   g.add(tailSp);
 
   // Positionslichter
   const navR = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3030 }));
-  navR.position.set(-HW - 1, 0, -240);
+  navR.position.set(-60, 0, -235);
   g.add(navR);
   const navG = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 6), new THREE.MeshBasicMaterial({ color: 0x30ff60 }));
-  navG.position.set(HW + 1, 0, -240);
+  navG.position.set(60, 0, -235);
   g.add(navG);
 
   // Hangar-Innenbeleuchtung und Landebahn-Lichter
-  const hangarInner = new THREE.MeshStandardMaterial({ color: 0x6a7480, metalness: 0.5, roughness: 0.6, map: panelTexture() });
-  const backWall = boxMesh([-35, -20, -111], [35, 16, -110], hangarInner);
-  g.add(backWall);
   const hangarLight = new THREE.PointLight(0xbfdcff, 3, 260, 1.2);
   hangarLight.position.set(0, 10, -180);
   g.add(hangarLight);
   const runway = new THREE.MeshBasicMaterial({ color: 0x66ccff });
-  for (let z = -245; z <= -115; z += 10) {
+  for (let z = -252; z <= -115; z += 10) {
     for (const x of [-28, 28]) {
       const l = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 3), runway);
       l.position.set(x, -19.6, z);
@@ -773,17 +935,17 @@ export function buildCarrier() {
   // Leuchtender Rahmen an der Hangaröffnung
   const frame = new THREE.MeshBasicMaterial({ color: 0x7fd4ff });
   const fr = [
-    [[-36, 15.5, -253.6], [36, 17, -252.5]],
-    [[-36, -21, -253.6], [36, -19.5, -252.5]],
-    [[-36.5, -21, -253.6], [-35, 17, -252.5]],
-    [[35, -21, -253.6], [36.5, 17, -252.5]],
+    [[-37, 16.5, -258.8], [37, 18, -257.7]],
+    [[-37, -22, -258.8], [37, -20.5, -257.7]],
+    [[-37.5, -22, -258.8], [-36, 18, -257.7]],
+    [[36, -22, -258.8], [37.5, 18, -257.7]],
   ];
   for (const [a, b] of fr) g.add(boxMesh(a, b, frame));
 
   g.userData.colliders = colliders;
   g.userData.hangar = { min: new THREE.Vector3(...cavity[0]), max: new THREE.Vector3(...cavity[1]) };
   g.userData.spawn = { pos: new THREE.Vector3(0, -12, -135), dir: new THREE.Vector3(0, 0, -1) };
-  g.userData.radius = 340;
+  g.userData.radius = 360;
   return g;
 }
 
