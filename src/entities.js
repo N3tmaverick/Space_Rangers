@@ -2,7 +2,8 @@
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { buildPlayerShip, buildEnemyFighter, buildTurret, buildMissile } from './models.js';
+import { buildPlayerShip, buildEnemyFighter, buildTurret, buildMissile, glowSprite } from './models.js';
+import { atmoAltitude, downDir } from './planet.js';
 
 const FWD = new THREE.Vector3(0, 0, -1);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -29,7 +30,9 @@ export class StaticHull {
     this.group = group;
     this.colliders = group.userData.colliders;
     this.hangarBox = group.userData.hangar;
-    this.radius = group.userData.radius;
+    // Gleichmäßige Skalierung der Gruppe (große Schiffe): Kollisionsquader liegen in lokalen Einheiten
+    this.scale = group.scale.x;
+    this.radius = group.userData.radius * this.scale;
     this.center = new THREE.Vector3();
     this.inv = new THREE.Matrix4();
     this.normalMat = new THREE.Matrix3();
@@ -56,6 +59,7 @@ export class StaticHull {
   pointInside(p, r = 0) {
     if (!this.near(p, r)) return false;
     const l = this.toLocal(p, _v1);
+    r /= this.scale;
     for (const c of this.colliders) {
       if (l.x > c.min.x - r && l.x < c.max.x + r && l.y > c.min.y - r && l.y < c.max.y + r && l.z > c.min.z - r && l.z < c.max.z + r) return true;
     }
@@ -66,6 +70,7 @@ export class StaticHull {
   pushOut(p, r) {
     if (!this.near(p, r + 5)) return null;
     const l = this.toLocal(p, _v2);
+    r /= this.scale;
     let hitNormal = null;
     for (let iter = 0; iter < 3; iter++) {
       let best = null;
@@ -300,7 +305,7 @@ export class EnemyFighter {
       _v3.subVectors(this.cruiser.center, this.mesh.position);
       const d = _v3.length();
       desired.copy(_v3).normalize();
-      if (d < 420) desired.cross(UP).normalize();
+      if (d < this.cruiser.hull.radius + 120) desired.cross(UP).normalize();
       this.speed += (E.speed * 0.8 - this.speed) * dt;
     } else {
       // Angriff mit Vorhalt
@@ -333,8 +338,12 @@ export class EnemyFighter {
       }
     }
 
+    // Nicht in die Atmosphäre fliegen
+    const aa = atmoAltitude(this.mesh.position);
+    if (aa < 700) desired.addScaledVector(downDir(this.mesh.position, _v1), -3 * (1 - aa / 700)).normalize();
+
     // Spielfeldgrenze
-    if (this.mesh.position.length() > 2600) desired.copy(this.mesh.position).negate().normalize();
+    if (this.mesh.position.length() > CONFIG.arenaRadius - 300) desired.copy(this.mesh.position).negate().normalize();
 
     this.steer(desired, E.turnRate * (this.state === 'evade' ? 1.3 : 1), dt);
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
@@ -350,7 +359,8 @@ export class EnemyFighter {
   }
 
   dispose() {
-    this.scene.remove(this.mesh);
+    // Als Wrack übernommen? Dann entfernt das Wrack das Modell
+    if (!this.wrecked) this.scene.remove(this.mesh);
   }
 }
 
@@ -363,8 +373,11 @@ export class Turret {
     this.mesh = buildTurret();
     this.mesh.position.set(...mount.pos);
     this.mesh.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...mount.up));
+    // Türme 1,5-mal so groß wie das Modell – unabhängig von der Skalierung des Kreuzers
+    const k = 1.5;
+    this.mesh.scale.setScalar(k / cruiser.group.scale.x);
     cruiser.group.add(this.mesh);
-    this.radius = 6;
+    this.radius = 6 * k;
     this.hp = CONFIG.cruiser.turretHp;
     this.maxHp = this.hp;
     this.alive = true;
@@ -434,7 +447,7 @@ export class Reactor {
     this.name = 'Reaktorkern';
     const r = cruiser.group.userData.reactor;
     this.data = r;
-    this.radius = r.radius;
+    this.radius = r.radius * cruiser.group.scale.x;
     this.hp = CONFIG.cruiser.reactorHp;
     this.maxHp = this.hp;
     this.alive = true;
@@ -477,7 +490,8 @@ export class Cruiser {
     scene.add(group);
     this.hull = new StaticHull(group);
     this.center = this.hull.center;
-    this.radius = 60;
+    this.radius = 60 * group.scale.x;
+    this.wreck = false;
     this.hp = CONFIG.cruiser.hullHp;
     this.maxHp = this.hp;
     this.alive = true;
@@ -521,6 +535,10 @@ export class Cruiser {
   }
 
   update(dt, game, time) {
+    if (this.wreck) {
+      this.updateWreck(dt, game);
+      return;
+    }
     if (!this.alive) return;
     this.reactor.update(dt, time);
     if (this.dying) {
@@ -543,6 +561,199 @@ export class Cruiser {
         game.spawnFighter(this);
       }
     }
+  }
+}
+
+// Manövrierunfähiges Wrack eines Kreuzers (nach Zerstörung des Reaktors): treibt, brennt, und stürzt in
+// die Atmosphäre, wenn es zu nah am Planeten ist. Sonst bricht es nach einiger Zeit auseinander.
+Cruiser.prototype.becomeWreck = function (game) {
+  this.alive = false;
+  this.dying = false;
+  this.wreck = true;
+  this.wreckTime = 0;
+  this.falling = false;
+  this.burnedUp = false;
+  this.vel = new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4);
+  this.tumble = new THREE.Vector3((Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006, (Math.random() - 0.5) * 0.01);
+  for (const t of this.turrets) t.alive = false;
+  // Lichter aus: Triebwerke, Hangarrahmen, Fenster
+  this.materials = new Set();
+  this.group.traverse((o) => {
+    if (o.isPointLight) o.visible = false;
+    if (o.isSprite) o.visible = false;
+    if (o.material && o.material.blending === THREE.AdditiveBlending) o.visible = false;
+    if (o.isMesh && o.material) this.materials.add(o.material);
+  });
+  for (const m of this.materials) {
+    if (m.isMeshBasicMaterial) m.color.multiplyScalar(0.15);
+    if (m.isMeshStandardMaterial) {
+      m.color.multiplyScalar(0.6);
+      m.emissiveIntensity = 0;
+    }
+  }
+  // Brandherde
+  this.fires = [];
+  const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
+  for (let i = 0; i < 7; i++) {
+    const sp = glowSprite(0xff7a2a, 40 + Math.random() * 50);
+    sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
+    this.group.add(sp);
+    this.fires.push(sp);
+  }
+  // Glühen beim Eintritt in die Atmosphäre (Plasmahülle)
+  this.heatGlow = glowSprite(0xff6a20, 1);
+  this.heatGlow.visible = false;
+  this.group.add(this.heatGlow);
+  this.heat = 0;
+  void game;
+};
+
+Cruiser.prototype.updateWreck = function (dt, game) {
+  const PL = CONFIG.planet;
+  this.wreckTime += dt;
+  const aa = atmoAltitude(this.center);
+  if (!this.falling && aa < PL.fallZone) {
+    this.falling = true;
+    game.hud.message(this.name + ' ist manövrierunfähig und stürzt auf den Planeten!', 3.5, 'alert');
+  }
+  if (this.falling) {
+    // Schwerkraft; in der Atmosphäre zusätzlich Bremswirkung, aber stetiges Absinken
+    const g = PL.gravity * (aa < 0 ? 2.2 : 1);
+    this.vel.addScaledVector(downDir(this.center, _v1), g * dt);
+    if (aa < 0) this.vel.multiplyScalar(1 - 0.08 * dt);
+    // Bug kippt Richtung Planet
+    this.tumble.x += (0.015 - this.tumble.x) * dt * 0.2;
+  }
+  this.group.position.addScaledVector(this.vel, dt);
+  this.group.rotateX(this.tumble.x * dt);
+  this.group.rotateY(this.tumble.y * dt);
+  this.group.rotateZ(this.tumble.z * dt);
+  this.hull.refresh();
+
+  // Brände flackern, Folgeexplosionen
+  for (const f of this.fires) f.material.opacity = 0.55 + Math.random() * 0.45;
+  if (Math.random() < dt * (this.falling && aa < 0 ? 4 : 1.4)) {
+    const p = this.randomHullPoint(new THREE.Vector3());
+    game.effects.explosion(p, 1.5 + Math.random() * 2);
+    game.audio.explosion(1.2, p.distanceTo(game.camera.position));
+  }
+
+  if (aa < 0) {
+    // Wiedereintritt: Plasmaglühen, Feuerschweif, Hülle glüht
+    this.heat = Math.min(1, -aa / 1500);
+    const s = this.group.scale.x;
+    this.heatGlow.visible = true;
+    this.heatGlow.scale.setScalar((300 + this.heat * 500) / s);
+    this.heatGlow.material.opacity = 0.35 + this.heat * 0.6;
+    this.heatGlow.position.copy(this.group.worldToLocal(_v1.copy(this.center).addScaledVector(downDir(this.center, _v2), 120)));
+    for (const m of this.materials) {
+      if (!m.isMeshStandardMaterial) continue;
+      if (m.emissiveMap) {
+        m.emissiveMap = null;
+        m.needsUpdate = true;
+      }
+      m.emissive.setRGB(1, 0.35, 0.08);
+      m.emissiveIntensity = this.heat * 1.4;
+    }
+    if (Math.random() < dt * 12) {
+      const p = this.randomHullPoint(new THREE.Vector3());
+      game.effects.explosion(p, 1 + this.heat * 1.5);
+    }
+    // Ausblenden, je tiefer es sinkt (verglüht / im Dunst verschwunden)
+    const fade = Math.max(0, Math.min(1, (-aa - 2200) / 1500));
+    if (fade > 0) {
+      for (const m of this.materials) {
+        m.transparent = true;
+        m.opacity = 1 - fade;
+      }
+      for (const f of this.fires) f.material.opacity *= 1 - fade;
+      this.heatGlow.material.opacity *= 1 - fade * 0.7;
+    }
+    if (fade >= 1) {
+      this.burnedUp = true;
+      game.onWreckGone(this, 'burned');
+    }
+  } else if (!this.falling && this.wreckTime > 30) {
+    this.burnedUp = true;
+    game.onWreckGone(this, 'breakup');
+  }
+};
+
+// Manövrierunfähiges Jäger-Wrack: trudelt, brennt und explodiert – oder stürzt nahe am Planeten ab und verglüht.
+export class Wreck {
+  constructor(scene, mesh, vel) {
+    this.scene = scene;
+    this.mesh = mesh;
+    this.vel = vel.clone();
+    this.spin = new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 6);
+    this.alive = true;
+    this.life = 2.5 + Math.random() * 2.5;
+    this.falling = false;
+    this.heat = 0;
+    for (const e of mesh.userData.engines || []) e.visible = false;
+    this.mats = new Set();
+    mesh.traverse((o) => {
+      if (o.isMesh && o.material && o.material.isMeshStandardMaterial) this.mats.add(o.material);
+    });
+    for (const m of this.mats) m.color.multiplyScalar(0.5);
+    this.fire = glowSprite(0xff7020, 6);
+    mesh.add(this.fire);
+    this.plasma = glowSprite(0xff7a30, 1);
+    this.plasma.visible = false;
+    mesh.add(this.plasma);
+  }
+
+  get pos() {
+    return this.mesh.position;
+  }
+
+  update(dt, game) {
+    const PL = CONFIG.planet;
+    const aa = atmoAltitude(this.mesh.position);
+    if (!this.falling && aa < PL.fallZone) this.falling = true;
+    if (this.falling) {
+      this.vel.addScaledVector(downDir(this.mesh.position, _v1), PL.gravity * (aa < 0 ? 3 : 1.5) * dt);
+    } else {
+      this.life -= dt;
+    }
+    this.mesh.position.addScaledVector(this.vel, dt);
+    _q1.setFromEuler(_e1.set(this.spin.x * dt, this.spin.y * dt, this.spin.z * dt));
+    this.mesh.quaternion.multiply(_q1);
+    this.fire.material.opacity = 0.5 + Math.random() * 0.5;
+    if (Math.random() < 0.7) game.effects.trail(this.mesh.position, aa < 0 ? 0xffb060 : 0x8a8a8a, aa < 0 ? 1.4 : 1.0);
+
+    if (aa < 0) {
+      this.heat = Math.min(1, -aa / 600);
+      this.plasma.visible = true;
+      this.plasma.scale.setScalar(8 + this.heat * 22);
+      this.plasma.material.opacity = 0.5 + this.heat * 0.5;
+      for (const m of this.mats) {
+        m.emissive.setRGB(1, 0.4, 0.1);
+        m.emissiveIntensity = this.heat * 1.5;
+      }
+      game.effects.trail(this.mesh.position, 0xff6020, 1.8);
+      if (aa < -1400) {
+        // verglüht
+        game.effects.explosion(this.mesh.position.clone(), 0.8);
+        this.alive = false;
+      }
+    } else if (!this.falling && this.life <= 0) {
+      game.effects.explosion(this.mesh.position.clone(), 1.4);
+      game.audio.explosion(1.1, this.mesh.position.distanceTo(game.camera.position));
+      this.alive = false;
+    }
+    // Aufprall auf große Schiffe
+    for (const h of game.hulls) {
+      if (h.pointInside(this.mesh.position, 2)) {
+        game.effects.explosion(this.mesh.position.clone(), 1.4);
+        this.alive = false;
+        break;
+      }
+    }
+  }
+
+  dispose() {
+    this.scene.remove(this.mesh);
   }
 }
 

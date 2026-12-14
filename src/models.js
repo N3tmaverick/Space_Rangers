@@ -24,89 +24,187 @@ function rng(seed) {
   };
 }
 
-// Panel-Muster (Farbe) und dazu passendes Relief (Bump) für große Schiffe
-let _panelTex = null;
-function drawPanels(g, w, h, soft = false) {
-  const forBump = false;
-  const r = rng(soft ? 21 : 7);
-  g.fillStyle = soft ? '#e6e8ea' : '#c4c6ca';
-  g.fillRect(0, 0, w, h);
-  const sizes = [16, 32, 32, 64, 96];
-  for (let i = 0; i < 520; i++) {
-    const sw = sizes[Math.floor(r() * sizes.length)];
-    const sh = sizes[Math.floor(r() * sizes.length)] / (r() < 0.5 ? 1 : 2);
-    const x = Math.floor(r() * (w / 16)) * 16;
-    const y = Math.floor(r() * (h / 16)) * 16;
-    const v = soft ? 218 + Math.floor(r() * 26) : 168 + Math.floor(r() * 62);
-    g.fillStyle = `rgb(${v},${v},${forBump ? v : v + 3})`;
-    g.fillRect(x, y, sw, sh);
-    // eingebackenes Relief: helle Ober-/linke Kante, dunkle Unter-/rechte Kante
-    g.fillStyle = 'rgba(255,255,255,0.18)';
-    g.fillRect(x, y, sw, 1);
-    g.fillRect(x, y, 1, sh);
-    g.fillStyle = 'rgba(0,0,0,0.22)';
-    g.fillRect(x, y + sh - 1, sw, 1);
-    g.fillRect(x + sw - 1, y, 1, sh);
+// ---------- Fenster ----------
+// Zeichnet ein Fenster in alle Kanäle: Farbe (Rahmen, dunkles Glas mit Spiegelung, Sprossen),
+// Leuchten (Innenlicht mit Verlauf, warm oder kühl), Relief (Rahmen erhaben, Scheibe vertieft) und Rauheit (Glas glatt).
+function drawWindow(ch, x, y, w, h, lit, r, opts = {}) {
+  const { c, e, b, ro } = ch;
+  const frame = opts.frame || '#6a707a';
+  // Rahmen
+  c.fillStyle = frame;
+  c.fillRect(x - 1, y - 1, w + 2, h + 2);
+  // Glas: dunkel mit hellem Himmelsreflex oben
+  const gr = c.createLinearGradient(x, y, x + w * 0.4, y + h);
+  gr.addColorStop(0, '#5d7088');
+  gr.addColorStop(0.35, '#18232f');
+  gr.addColorStop(1, '#0b1118');
+  c.fillStyle = gr;
+  c.fillRect(x, y, w, h);
+  // Sprossen bei größeren Fenstern
+  const mull = opts.mullions || (w >= 9 ? Math.floor(w / 6) : 0);
+  c.fillStyle = frame;
+  for (let i = 1; i <= mull; i++) c.fillRect(x + Math.round((w * i) / (mull + 1)), y, 1, h);
+  if (opts.transom && h >= 8) c.fillRect(x, y + Math.round(h * 0.38), w, 1);
+  // Relief und Rauheit
+  if (b) {
+    b.fillStyle = '#c8c8c8';
+    b.fillRect(x - 1, y - 1, w + 2, h + 2);
+    b.fillStyle = '#3a3a3a';
+    b.fillRect(x, y, w, h);
   }
-  // Fugen
-  g.strokeStyle = soft ? 'rgba(90,96,106,0.35)' : 'rgba(50,52,58,0.55)';
-  g.lineWidth = forBump ? 2 : 1;
-  for (let i = 0; i < 160; i++) {
-    const x = Math.floor(r() * (w / 16)) * 16 + 0.5;
-    const y = Math.floor(r() * (h / 16)) * 16 + 0.5;
-    g.strokeRect(x, y, sizes[Math.floor(r() * 4)], sizes[Math.floor(r() * 4)] / 2);
+  if (ro) {
+    ro.fillStyle = '#1c1c1c';
+    ro.fillRect(x, y, w, h);
   }
-  for (let x = 0; x <= w; x += 64) {
-    g.beginPath();
-    g.moveTo(x + 0.5, 0);
-    g.lineTo(x + 0.5, h);
-    g.stroke();
+  if (lit && e) {
+    const warm = r() < 0.72;
+    const k = 0.45 + r() * 0.55;
+    const col = warm ? [255, 196, 120] : [165, 205, 255];
+    const eg = e.createLinearGradient(x, y, x, y + h);
+    const rgb = (f) => `rgb(${Math.floor(col[0] * k * f)},${Math.floor(col[1] * k * f)},${Math.floor(col[2] * k * f)})`;
+    eg.addColorStop(0, rgb(0.55));
+    eg.addColorStop(1, rgb(1));
+    e.fillStyle = eg;
+    e.fillRect(x, y, w, h);
+    // Sprossen und gelegentliche Silhouetten verdecken das Licht
+    e.fillStyle = '#000';
+    for (let i = 1; i <= mull; i++) e.fillRect(x + Math.round((w * i) / (mull + 1)), y, 1, h);
+    if (opts.transom && h >= 8) e.fillRect(x, y + Math.round(h * 0.38), w, 1);
+    if (r() < 0.12) e.fillRect(x + Math.floor(r() * (w - 2)), y + Math.floor(h * 0.35), 2, h - Math.floor(h * 0.35));
   }
-  for (let y = 0; y <= h; y += 64) {
-    g.beginPath();
-    g.moveTo(0, y + 0.5);
-    g.lineTo(w, y + 0.5);
-    g.stroke();
-  }
-  // Kleine Aufbauten / Luken
-  for (let i = 0; i < 90; i++) {
-    g.fillStyle = `rgba(60,62,70,${(soft ? 0.12 : 0.3) + r() * (soft ? 0.18 : 0.4)})`;
-    g.fillRect(Math.floor(r() * w), Math.floor(r() * h), 4 + r() * 18, 2 + r() * 5);
-  }
-}
-let _panelSoft = null;
-// Helle, ruhige Variante für den weißen Träger
-export function panelTextureSoft() {
-  if (!_panelSoft) _panelSoft = makeCanvas(512, 512, (g, w, h) => drawPanels(g, w, h, true));
-  return _panelSoft;
-}
-export function panelTexture() {
-  if (!_panelTex) _panelTex = makeCanvas(512, 512, (g, w, h) => drawPanels(g, w, h));
-  return _panelTex;
 }
 
-// Kleine Fensterlichter als Emissive-Textur
-let _lightsTex = null;
-export function lightsTexture() {
-  if (_lightsTex) return _lightsTex;
-  const r = rng(99);
-  _lightsTex = makeCanvas(512, 512, (g, w, h) => {
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, w, h);
-    for (let row = 0; row < 34; row++) {
-      if (r() < 0.35) continue;
-      const y = Math.floor(r() * h);
-      const x0 = Math.floor(r() * w);
-      const n = 4 + Math.floor(r() * 18);
-      for (let i = 0; i < n; i++) {
-        if (r() < 0.15) continue;
-        const v = 180 + Math.floor(r() * 75);
-        g.fillStyle = `rgb(${v},${v},${Math.floor(v * 0.9)})`;
-        g.fillRect((x0 + i * 6) % w, y, 3, 2);
+// ---------- Rumpftexturen (Platten, Fugen, Luken, Fensterreihen) ----------
+// Liefert Farb-, Leucht-, Relief- und Rauheitstextur, die exakt zueinander passen.
+const _hullSets = {};
+function hullTextureSet(variant = 'grey') {
+  if (_hullSets[variant]) return _hullSets[variant];
+  const S = 1024;
+  const white = variant === 'white';
+  const r = rng(white ? 21 : 7);
+  const cv = () => {
+    const el = document.createElement('canvas');
+    el.width = el.height = S;
+    return el;
+  };
+  const C = cv(), E = cv(), B = cv(), R = cv();
+  const ch = { c: C.getContext('2d'), e: E.getContext('2d'), b: B.getContext('2d'), ro: R.getContext('2d') };
+  const { c, e, b, ro } = ch;
+  c.fillStyle = white ? '#e4e6e9' : '#bcbfc4';
+  c.fillRect(0, 0, S, S);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, S, S);
+  ro.fillStyle = '#909090';
+  ro.fillRect(0, 0, S, S);
+
+  // Platten unterschiedlicher Größe (auf 32er-Raster) mit leicht variierender Tönung und Rauheit
+  const sizes = [32, 64, 64, 96, 128, 192];
+  for (let i = 0; i < 700; i++) {
+    const w = sizes[Math.floor(r() * sizes.length)];
+    const h = sizes[Math.floor(r() * 4)] / (r() < 0.5 ? 1 : 2);
+    const x = Math.floor(r() * (S / 32)) * 32;
+    const y = Math.floor(r() * (S / 32)) * 32;
+    const v = white ? 218 + Math.floor(r() * 26) : 176 + Math.floor(r() * 40);
+    c.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+    c.fillRect(x, y, w, h);
+    const bv = 118 + Math.floor(r() * 20);
+    b.fillStyle = `rgb(${bv},${bv},${bv})`;
+    b.fillRect(x, y, w, h);
+    const rv = 110 + Math.floor(r() * 70);
+    ro.fillStyle = `rgb(${rv},${rv},${rv})`;
+    ro.fillRect(x, y, w, h);
+  }
+  // Plattenfugen (Farbe dunkel, Relief vertieft) entlang des 32er-Rasters, unregelmäßig
+  c.strokeStyle = white ? 'rgba(110,116,126,0.55)' : 'rgba(40,42,48,0.6)';
+  b.strokeStyle = '#3a3a3a';
+  c.lineWidth = b.lineWidth = 1;
+  for (let i = 0; i < 360; i++) {
+    const x = Math.floor(r() * (S / 32)) * 32 + 0.5;
+    const y = Math.floor(r() * (S / 32)) * 32 + 0.5;
+    const w = sizes[Math.floor(r() * sizes.length)];
+    const h = sizes[Math.floor(r() * 4)] / 2;
+    c.strokeRect(x, y, w, h);
+    b.strokeRect(x, y, w, h);
+  }
+  for (let k = 0; k <= S; k += 128) {
+    for (const g of [c, b]) {
+      g.beginPath();
+      g.moveTo(k + 0.5, 0);
+      g.lineTo(k + 0.5, S);
+      g.moveTo(0, k + 0.5);
+      g.lineTo(S, k + 0.5);
+      g.stroke();
+    }
+  }
+  // Nieten entlang einiger Fugen
+  c.fillStyle = white ? 'rgba(120,126,136,0.6)' : 'rgba(60,62,68,0.7)';
+  b.fillStyle = '#b0b0b0';
+  for (let k = 0; k < 40; k++) {
+    const y = Math.floor(r() * (S / 32)) * 32 + 3;
+    const x0 = Math.floor(r() * S);
+    for (let x = x0; x < Math.min(S, x0 + 120); x += 6) {
+      c.fillRect(x, y, 1, 1);
+      b.fillRect(x, y, 1, 1);
+    }
+  }
+  // Luken, Lüftungsgitter, Wartungsklappen
+  for (let i = 0; i < 120; i++) {
+    const w = 6 + Math.floor(r() * 26);
+    const h = 4 + Math.floor(r() * 10);
+    const x = Math.floor(r() * (S - w));
+    const y = Math.floor(r() * (S - h));
+    c.fillStyle = white ? 'rgba(150,156,166,0.8)' : 'rgba(70,72,80,0.85)';
+    c.fillRect(x, y, w, h);
+    b.fillStyle = r() < 0.5 ? '#606060' : '#a0a0a0';
+    b.fillRect(x, y, w, h);
+    if (r() < 0.5) {
+      // Gitter
+      c.fillStyle = 'rgba(20,22,26,0.6)';
+      b.fillStyle = '#505050';
+      for (let yy = y + 1; yy < y + h - 1; yy += 2) {
+        c.fillRect(x + 1, yy, w - 2, 1);
+        b.fillRect(x + 1, yy, w - 2, 1);
       }
     }
-  });
-  return _lightsTex;
+  }
+  // Fensterreihen (Decks): Gruppen gleich großer Fenster, dazwischen Lücken; einzelne Aussichtsfenster
+  for (let row = 0; row < 9; row++) {
+    const y = 48 + row * 112 + Math.floor(r() * 10);
+    const twin = r() < 0.5; // zwei Decks übereinander
+    let x = Math.floor(r() * 60);
+    while (x < S - 20) {
+      const big = r() < 0.08;
+      const ww = big ? 26 : 9;
+      const wh = big ? 13 : 10;
+      const n = big ? 1 + Math.floor(r() * 3) : 4 + Math.floor(r() * 18);
+      const runLit = r() < 0.8;
+      for (let i = 0; i < n && x + ww < S - 2; i++) {
+        drawWindow(ch, x, y, ww, wh, runLit && r() < 0.82, r, { mullions: big ? 3 : 0, transom: big });
+        if (twin) drawWindow(ch, x, y + 18, ww, wh, runLit && r() < 0.75, r);
+        x += ww + (big ? 4 : 6);
+      }
+      x += 24 + Math.floor(r() * 140);
+    }
+  }
+  const mk = (el, srgb) => {
+    const t = new THREE.CanvasTexture(el);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  _hullSets[variant] = { map: mk(C, true), emissive: mk(E, true), bump: mk(B, false), rough: mk(R, false) };
+  return _hullSets[variant];
+}
+
+// Einfache Plattentextur (Hangar-Innenwände)
+export function panelTexture() {
+  return hullTextureSet('grey').map;
+}
+export function panelTextureSoft() {
+  return hullTextureSet('white').map;
 }
 
 // UVs einer Box so skalieren, dass das Panel-Muster weltweit gleich groß ist
@@ -126,15 +224,19 @@ function scaleBoxUV(geo, w, h, d, unit) {
   uv.needsUpdate = true;
 }
 
-export function hullMaterial(color, lightsColor = 0xffe0a0, lightsIntensity = 0.8) {
+export function hullMaterial(color, lightsColor = 0xffe0a0, lightsIntensity = 0.8, variant = 'grey') {
+  const t = hullTextureSet(variant);
   return new THREE.MeshStandardMaterial({
     color,
-    map: panelTexture(),
+    map: t.map,
     emissive: lightsColor,
-    emissiveMap: lightsTexture(),
+    emissiveMap: t.emissive,
     emissiveIntensity: lightsIntensity,
+    bumpMap: t.bump,
+    bumpScale: 1.2,
+    roughnessMap: t.rough,
     metalness: 0.45,
-    roughness: 0.55,
+    roughness: 0.9,
   });
 }
 
@@ -394,14 +496,19 @@ function buildFighter(kind) {
     { z: 0.2, pts: octRing(0.46, 0.98, 0.56, 0.45) },
     { z: 0.9, pts: octRing(0.34, 0.86, 0.6, 0.45) },
   ]);
-  g.add(new THREE.Mesh(canopy, glass));
+  const canopyMesh = new THREE.Mesh(canopy, glass);
+  g.add(canopyMesh);
+  // Teile, die in der Cockpit-Perspektive ausgeblendet werden (der Innenraum ersetzt sie)
+  const canopyParts = [canopyMesh];
   // Hauben-Rahmen
   for (const z of [-1.0, 0.2]) {
     const fr = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.03, 4, 12, Math.PI), white);
     fr.position.set(0, 0.56 + (z > 0 ? 0.05 : 0), z);
     fr.scale.set(1, 0.85, 1);
     g.add(fr);
+    canopyParts.push(fr);
   }
+  g.userData.canopyParts = canopyParts;
   // Dunkle Abdeckung hinter dem Cockpit
   const hatch = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 2.0), dark);
   hatch.position.set(0, 0.65, 2.1);
@@ -657,52 +764,130 @@ function seColliders(rings, step, col, cavity = null) {
   }
 }
 
-// Rumpftextur des Trägers: helle Platten, Fugen und dunkle Fensterbänder an den Seiten
-// (u = Umfang ab Unterseite: 0.25 = rechte Seite, 0.75 = linke Seite; v = 100 Einheiten Länge)
+// Rumpftextur des Trägers: helle Platten, Fugen und Fensterbänder an den Seiten
+// (u = Umfang ab Unterseite: 0.25 = rechte Seite, 0.75 = linke Seite; v = 50 Einheiten Länge)
+// In den Bändern liegen echte Fenster: Rahmen, Glas mit Spiegelung, Sprossen, warmes/kühles Innenlicht.
 const WINDOW_BANDS = [
   [0.205, 0.006], [0.228, 0.009], [0.262, 0.005], [0.292, 0.006],
 ];
 function carrierTextures() {
-  const W = 2048, H = 512;
+  const W = 4096, H = 512;
   const r = rng(5);
   const bands = [];
   for (const [u, w] of WINDOW_BANDS) { bands.push([u, w]); bands.push([1 - u, w]); }
-  const color = makeCanvas(W, H, (g) => {
-    g.fillStyle = '#eceef0';
-    g.fillRect(0, 0, W, H);
-    // Platten
-    for (let i = 0; i < 900; i++) {
-      const x = Math.floor(r() * W / 16) * 16, y = Math.floor(r() * H / 16) * 16;
-      const v = 222 + Math.floor(r() * 24);
-      g.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-      g.fillRect(x, y, 16 + Math.floor(r() * 6) * 16, 16 + Math.floor(r() * 3) * 16);
-    }
-    g.strokeStyle = 'rgba(120,126,136,0.45)';
-    g.lineWidth = 1;
+  const cv = () => {
+    const el = document.createElement('canvas');
+    el.width = W;
+    el.height = H;
+    return el;
+  };
+  const C = cv(), E = cv(), B = cv();
+  const ch = { c: C.getContext('2d'), e: E.getContext('2d'), b: B.getContext('2d') };
+  const { c, e, b } = ch;
+  c.fillStyle = '#eceef0';
+  c.fillRect(0, 0, W, H);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, W, H);
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, W, H);
+  // Platten
+  for (let i = 0; i < 1800; i++) {
+    const x = Math.floor(r() * W / 16) * 16, y = Math.floor(r() * H / 16) * 16;
+    const w = 16 + Math.floor(r() * 6) * 16, h = 16 + Math.floor(r() * 3) * 16;
+    const v = 222 + Math.floor(r() * 24);
+    c.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+    c.fillRect(x, y, w, h);
+    const bv = 120 + Math.floor(r() * 16);
+    b.fillStyle = `rgb(${bv},${bv},${bv})`;
+    b.fillRect(x, y, w, h);
+  }
+  c.strokeStyle = 'rgba(120,126,136,0.45)';
+  b.strokeStyle = '#404040';
+  c.lineWidth = b.lineWidth = 1;
+  for (const g of [c, b]) {
     for (let x = 0; x < W; x += 64) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
     for (let y = 0; y < H; y += 128) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
-    // Dunkle Fensterbänder
-    for (const [u, w] of bands) {
-      g.fillStyle = '#262c36';
-      g.fillRect(u * W - w * W, 0, w * W * 2, H);
-      g.fillStyle = 'rgba(255,255,255,0.25)';
-      g.fillRect(u * W - w * W - 1, 0, 1, H);
-    }
-  });
-  const emissive = makeCanvas(W, H, (g) => {
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, W, H);
-    for (const [u, w] of bands) {
-      const x0 = u * W - w * W * 0.6, x1 = u * W + w * W * 0.6;
-      for (let y = 0; y < H; y += 6) {
-        if (r() < 0.12) { y += Math.floor(r() * 30); continue; }
-        const v = 170 + Math.floor(r() * 85);
-        g.fillStyle = `rgb(${Math.floor(v * 0.75)},${Math.floor(v * 0.9)},${v})`;
-        for (let x = x0; x < x1 - 1; x += 4) g.fillRect(x, y, 2, 3);
+  }
+  // Fensterbänder: dunkler Streifen mit hellem Rand, darin Fenster in Deckreihen
+  for (const [u, w] of bands) {
+    const x0 = Math.round(u * W - w * W), x1 = Math.round(u * W + w * W);
+    c.fillStyle = '#3a414c';
+    c.fillRect(x0, 0, x1 - x0, H);
+    c.fillStyle = 'rgba(255,255,255,0.5)';
+    c.fillRect(x0 - 1, 0, 1, H);
+    c.fillRect(x1, 0, 1, H);
+    b.fillStyle = '#5a5a5a';
+    b.fillRect(x0, 0, x1 - x0, H);
+    const rows = Math.max(1, Math.floor((x1 - x0 - 4) / 15));
+    const wh = Math.floor((x1 - x0 - 4) / rows) - 4;
+    let y = 3;
+    while (y < H - 12) {
+      const n = 3 + Math.floor(r() * 7);
+      const runLit = r() < 0.85;
+      for (let i = 0; i < n && y < H - 12; i++) {
+        for (let k = 0; k < rows; k++) {
+          // Fenster: in u-Richtung (Höhe am Rumpf) wh, in Längsrichtung 7 px
+          drawWindow(ch, x0 + 3 + k * (wh + 4), y, wh, 7, runLit && r() < 0.85, r, { frame: '#8a929c', mullions: 0 });
+        }
+        y += 11;
       }
+      y += 8 + Math.floor(r() * 10);
     }
-  });
-  return { color, emissive };
+  }
+  const mk = (el, srgb) => {
+    const t = new THREE.CanvasTexture(el);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  return { color: mk(C, true), emissive: mk(E, true), bump: mk(B, false) };
+}
+
+// Fensterreihe als Textur: cols × rows gerahmte Scheiben (Brücke, Gewächshaus, Cockpit)
+function windowGridTextures(cols, rows, { pw = 64, ph = 48, frame = '#6a707a', litProb = 0.85, seed = 3, tint = null } = {}) {
+  const W = cols * pw, H = rows * ph;
+  const r = rng(seed);
+  const mkc = () => {
+    const el = document.createElement('canvas');
+    el.width = W;
+    el.height = H;
+    return el;
+  };
+  const C = mkc(), E = mkc();
+  const ch = { c: C.getContext('2d'), e: E.getContext('2d') };
+  ch.c.fillStyle = frame;
+  ch.c.fillRect(0, 0, W, H);
+  ch.e.fillStyle = '#000';
+  ch.e.fillRect(0, 0, W, H);
+  const fw = Math.max(3, Math.round(pw * 0.08));
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      drawWindow(ch, x * pw + fw, y * ph + fw, pw - 2 * fw, ph - 2 * fw, r() < litProb, r, { frame, mullions: 1, transom: true });
+    }
+  }
+  if (tint) {
+    ch.e.globalCompositeOperation = 'multiply';
+    ch.e.fillStyle = tint;
+    ch.e.fillRect(0, 0, W, H);
+  }
+  const mk = (el) => {
+    const t = new THREE.CanvasTexture(el);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  return { map: mk(C), emissive: mk(E) };
+}
+
+// Material mit eigenen Wiederholungen der (geteilten) Texturen
+function withRepeat(mat, ru, rv) {
+  for (const k of ['map', 'emissiveMap', 'bumpMap', 'roughnessMap']) {
+    if (!mat[k]) continue;
+    mat[k] = mat[k].clone();
+    mat[k].repeat.set(ru, rv);
+  }
+  return mat;
 }
 
 // ---------- Eigener Träger „Bastion“ (Vorlage „Big_Space_ship“) ----------
@@ -713,17 +898,21 @@ export function buildCarrier() {
   const g = new THREE.Group();
   const tex = carrierTextures();
   const white = new THREE.MeshStandardMaterial({
-    color: 0xd8dbe0, map: tex.color, emissive: 0xffffff, emissiveMap: tex.emissive, emissiveIntensity: 0.9,
-    metalness: 0.2, roughness: 0.5,
+    color: 0xd8dbe0, map: tex.color, emissive: 0xffffff, emissiveMap: tex.emissive, emissiveIntensity: 1.1,
+    bumpMap: tex.bump, bumpScale: 1.0, metalness: 0.2, roughness: 0.5,
   });
-  const plain = hullMaterial(0xd4d7dc, 0xdff0ff, 0.35);
-  plain.map = panelTextureSoft();
+  const plain = withRepeat(hullMaterial(0xd4d7dc, 0xffffff, 0.7, 'white'), 2, 1);
   plain.metalness = 0.2;
-  plain.roughness = 0.5;
-  const grey = hullMaterial(0x9aa2ac, 0xdff0ff, 0.4);
+  const grey = withRepeat(hullMaterial(0x9aa2ac, 0xffffff, 0.8), 2, 1);
   const dark = new THREE.MeshStandardMaterial({ color: 0x2c3138, metalness: 0.7, roughness: 0.45 });
   const greenGlass = new THREE.MeshStandardMaterial({
     color: 0x16302a, metalness: 0.9, roughness: 0.05, emissive: 0x3c8a4c, emissiveIntensity: 0.5,
+  });
+  // Gewächshaus-Scheiben: gerahmte Glasfelder mit grünem Innenlicht
+  const ghTex = windowGridTextures(3, 3, { pw: 48, ph: 48, frame: '#c8ccd2', litProb: 0.9, seed: 11, tint: '#a8ffb0' });
+  const ghGlass = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: ghTex.map, emissive: 0xffffff, emissiveMap: ghTex.emissive, emissiveIntensity: 0.9,
+    metalness: 0.6, roughness: 0.15,
   });
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
@@ -744,7 +933,7 @@ export function buildCarrier() {
     { z: 232, hw: 28, top: 20, bot: -18, n: 2.2 },
     { z: 240, hw: 14, top: 10, bot: -9, n: 2.0 },
   ];
-  g.add(new THREE.Mesh(smoothLoft(hull, { capStart: false }), white));
+  g.add(new THREE.Mesh(smoothLoft(hull, { capStart: false, vUnit: 50 }), white));
   seColliders(hull.filter((r) => r.z <= -110).concat([ringAt(hull, -110)]), 37, col, cavity);
   seColliders([ringAt(hull, -110), ...hull.filter((r) => r.z > -110)], 30, col);
 
@@ -788,7 +977,7 @@ export function buildCarrier() {
     for (let z = -175; z < 125; z += 12) {
       const ra = ringAt(deck, z), rb = ringAt(deck, z + 11);
       const xa = seSideX(ra, yG), xb = seSideX(rb, yG);
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.8, 11, 11.2), greenGlass);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.8, 11, 11.2), ghGlass);
       pane.position.set(side * ((xa + xb) / 2 + 0.25), yG, z + 5.5);
       pane.rotation.y = Math.atan2(side * (xb - xa), 11);
       g.add(pane);
@@ -977,8 +1166,8 @@ function crBot(x, z) {
 
 export function buildCruiser() {
   const g = new THREE.Group();
-  const mat = hullMaterial(0xb8bbc0, 0xffb080, 0.7);
-  const darkMat = hullMaterial(0x7a7e86, 0xff9060, 0.55);
+  const mat = hullMaterial(0xb8bbc0, 0xffe6d0, 1.0);
+  const darkMat = hullMaterial(0x7a7e86, 0xffd8c0, 0.9);
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
   const add = (a, b, m) => {
@@ -1061,9 +1250,16 @@ export function buildCruiser() {
   ], { unit: 30 });
   g.add(new THREE.Mesh(bridge, mat));
   col([-44, 92, 186], [44, 104, 216]);
-  const bridgeWin = new THREE.Mesh(new THREE.BoxGeometry(70, 1.5, 0.5), new THREE.MeshBasicMaterial({ color: 0xffd0a0 }));
-  bridgeWin.position.set(0, 99, 181.5);
-  bridgeWin.rotation.x = -0.25;
+  // Brückenfenster: Reihe gerahmter Scheiben mit Innenlicht
+  const bwTex = windowGridTextures(16, 1, { pw: 48, ph: 40, frame: '#3a3e46', litProb: 0.8, seed: 17 });
+  const bridgeWin = new THREE.Mesh(
+    new THREE.PlaneGeometry(56, 5),
+    new THREE.MeshStandardMaterial({
+      map: bwTex.map, emissive: 0xffffff, emissiveMap: bwTex.emissive, emissiveIntensity: 1.4, metalness: 0.7, roughness: 0.15,
+    })
+  );
+  bridgeWin.position.set(0, 97.5, 177.8);
+  bridgeWin.rotation.y = Math.PI;
   g.add(bridgeWin);
   const domeMat = new THREE.MeshStandardMaterial({ color: 0xc8cbd0, metalness: 0.5, roughness: 0.35 });
   for (const x of [-32, 32]) {
@@ -1238,5 +1434,246 @@ export function buildMissile() {
   const flame = glowSprite(0xffaa44, 2.4);
   flame.position.z = 1.1;
   g.add(flame);
+  return g;
+}
+
+// ---------- Cockpit-Innenraum des Spielerjägers ----------
+// Koordinaten im Schiffssystem (Blick −Z). Armaturenbrett mit drei Multifunktionsanzeigen (live),
+// Seitenkonsolen mit beleuchteten Schaltern, Haubenrahmen und leicht spiegelndes Glas.
+const EYE = new THREE.Vector3(0, 0.85, -0.45);
+
+function consoleTexture() {
+  const r = rng(42);
+  const W = 256, H = 512;
+  const mk = () => {
+    const el = document.createElement('canvas');
+    el.width = W;
+    el.height = H;
+    return el;
+  };
+  const C = mk(), E = mk();
+  const c = C.getContext('2d'), e = E.getContext('2d');
+  c.fillStyle = '#2a2e34';
+  c.fillRect(0, 0, W, H);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, W, H);
+  c.strokeStyle = '#15181c';
+  for (let y = 0; y < H; y += 64) c.strokeRect(4.5, y + 4.5, W - 9, 56);
+  const cols = ['#ff5030', '#40ff80', '#ffd040', '#40c0ff', '#ffffff'];
+  for (let y = 12; y < H - 12; y += 64) {
+    for (let k = 0; k < 10; k++) {
+      const x = 14 + (k % 5) * 46, yy = y + (k < 5 ? 6 : 30);
+      c.fillStyle = '#4a5058';
+      c.fillRect(x, yy, 30, 16);
+      c.fillStyle = '#111';
+      c.fillRect(x + 3, yy + 3, 24, 10);
+      if (r() < 0.6) {
+        const col = cols[Math.floor(r() * cols.length)];
+        e.fillStyle = col;
+        e.fillRect(x + 4, yy + 4, 22, 8);
+        c.fillStyle = col;
+        c.fillRect(x + 4, yy + 4, 22, 8);
+      }
+    }
+  }
+  const t1 = new THREE.CanvasTexture(C);
+  const t2 = new THREE.CanvasTexture(E);
+  t1.colorSpace = t2.colorSpace = THREE.SRGBColorSpace;
+  return { map: t1, emissive: t2 };
+}
+
+export function buildCockpit() {
+  const g = new THREE.Group();
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x23272d, metalness: 0.4, roughness: 0.7, emissive: 0x06080a });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x3c4148, metalness: 0.7, roughness: 0.35 });
+  const bezelMat = new THREE.MeshStandardMaterial({ color: 0x15181c, metalness: 0.5, roughness: 0.5 });
+  const ct = consoleTexture();
+  const consoleMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: ct.map, emissive: 0xffffff, emissiveMap: ct.emissive, emissiveIntensity: 1.2, metalness: 0.3, roughness: 0.6,
+  });
+
+  // Wanne (verdeckt die Rumpfoberseite unter dem Piloten)
+  const tub = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 1.25), panelMat);
+  tub.position.set(0, 0.54, -0.175);
+  g.add(tub);
+
+  // Armaturenbrett, leicht zum Piloten geneigt
+  const dash = new THREE.Group();
+  dash.position.set(0, 0.63, -1.0);
+  dash.rotation.x = -0.32;
+  g.add(dash);
+  const face = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.22, 0.06), panelMat);
+  dash.add(face);
+  // Untere Verkleidung (verdeckt den Rumpf unter dem Armaturenbrett)
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.05), panelMat);
+  lower.position.set(0, -0.2, -0.03);
+  dash.add(lower);
+  // Blendschutz oben
+  const glare = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.025, 0.18), panelMat);
+  glare.position.set(0, 0.115, -0.05);
+  dash.add(glare);
+
+  // Drei Multifunktionsanzeigen (Canvas, werden live gezeichnet)
+  const screens = [];
+  for (const x of [-0.29, 0, 0.29]) {
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 192;
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.235, 0.18, 0.012), bezelMat);
+    bezel.position.set(x, -0.005, 0.034);
+    dash.add(bezel);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.1575), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    scr.position.set(x, -0.005, 0.0415);
+    dash.add(scr);
+    screens.push({ cv, ctx: cv.getContext('2d'), tex });
+  }
+
+  // Seitenkonsolen mit Schaltern
+  for (const side of [-1, 1]) {
+    const geo = new THREE.BoxGeometry(0.16, 0.08, 1.0);
+    const cons = new THREE.Mesh(geo, [panelMat, panelMat, consoleMat, panelMat, panelMat, panelMat]);
+    cons.position.set(side * 0.38, 0.6, -0.45);
+    cons.rotation.z = side * 0.18;
+    g.add(cons);
+  }
+
+  // Haubenrahmen: Windschutz-Rahmen vorn, Seitenholme, Bügel hinten
+  const bar = (a, b, t = 0.022) => {
+    const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(t, t, va.distanceTo(vb)), frameMat);
+    m.position.copy(va).add(vb).multiplyScalar(0.5);
+    m.lookAt(vb);
+    g.add(m);
+    return m;
+  };
+  const sill = 0.735;
+  const FL = [-0.43, sill, -1.08], FR = [0.43, sill, -1.08];
+  const TL = [-0.27, 1.02, -0.78], TR = [0.27, 1.02, -0.78];
+  const BL = [-0.33, 1.04, 0.25], BR = [0.33, 1.04, 0.25];
+  const SL = [-0.47, sill, 0.25], SR = [0.47, sill, 0.25];
+  bar(FL, TL, 0.026);
+  bar(FR, TR, 0.026);
+  bar(TL, TR, 0.026);
+  bar(TL, BL);
+  bar(TR, BR);
+  bar(FL, SL);
+  bar(FR, SR);
+  bar(BL, BR, 0.03);
+  bar([-0.40, sill, 0.25], BL, 0.026);
+  bar([0.40, sill, 0.25], BR, 0.026);
+
+  // Glas: kaum sichtbar, spiegelt die Umgebung
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x9fb8d0, metalness: 1, roughness: 0.04, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const quad = (a, b, c, d) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, glassMat);
+    m.renderOrder = 5;
+    g.add(m);
+  };
+  quad(FL, FR, TR, TL);
+  quad(TL, TR, BR, BL);
+  quad(FL, TL, BL, SL);
+  quad(FR, SR, BR, TR);
+
+  // Anzeigen zeichnen
+  const bar2 = (ctx, x, y, w, label, v, col) => {
+    ctx.fillStyle = '#7fe8c0';
+    ctx.font = 'bold 15px monospace';
+    ctx.fillText(label, x, y - 4);
+    ctx.fillText(String(Math.round(v * 100)).padStart(3, ' ') + '%', x + w - 44, y - 4);
+    ctx.strokeStyle = '#2f6a58';
+    ctx.strokeRect(x + 0.5, y + 0.5, w, 12);
+    ctx.fillStyle = col;
+    ctx.fillRect(x + 2, y + 2, Math.max(0, (w - 3) * Math.min(1, v)), 9);
+  };
+  const clear = (ctx, title) => {
+    ctx.fillStyle = '#041210';
+    ctx.fillRect(0, 0, 256, 192);
+    ctx.strokeStyle = '#1d4a40';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(3, 3, 250, 186);
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#3fbf9a';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(title, 10, 20);
+  };
+  const _q = new THREE.Quaternion();
+  const _r = new THREE.Vector3();
+  g.userData.update = (game, p) => {
+    // Links: Schiffszustand
+    let ctx = screens[0].ctx;
+    clear(ctx, 'SYSTEME');
+    bar2(ctx, 12, 52, 230, 'SCHILD', p.shield / 100, '#4ab0ff');
+    bar2(ctx, 12, 96, 230, 'RUMPF', p.hull / 100, p.hull < 30 ? '#ff4030' : '#5ae08a');
+    bar2(ctx, 12, 140, 230, 'BOOST', p.boost / 100, '#ffc040');
+    ctx.fillStyle = p.overheated ? '#ff5040' : '#7fe8c0';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(p.overheated ? 'LASER ÜBERHITZT' : 'LASER ' + Math.round(p.heat) + '° ', 12, 178);
+    screens[0].tex.needsUpdate = true;
+
+    // Mitte: Radar und Höhe über der Atmosphäre
+    ctx = screens[1].ctx;
+    clear(ctx, 'RADAR');
+    const cx = 128, cy = 104, R = 76, range = 4000;
+    ctx.strokeStyle = '#1f6a55';
+    for (const f of [1, 0.5]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * f, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    _q.copy(p.quat).invert();
+    const blip = (pos, col, sz) => {
+      _r.subVectors(pos, p.pos).applyQuaternion(_q);
+      let x = _r.x / range, y = _r.z / range;
+      const l = Math.hypot(x, y);
+      if (l > 1) { x /= l; y /= l; }
+      ctx.fillStyle = col;
+      ctx.fillRect(cx + x * R - sz / 2, cy + y * R - sz / 2, sz, sz);
+    };
+    blip(game.carrier.center, '#4ab0ff', 7);
+    for (const c of game.cruisers) if (c.alive) blip(c.center, '#ff4030', 7);
+    for (const f of game.fighters) if (f.alive) blip(f.pos, '#ff8080', 3);
+    ctx.fillStyle = '#7fffb0';
+    ctx.fillRect(cx - 2, cy - 2, 4, 4);
+    const aa = p.atmoAlt ?? 0;
+    ctx.fillStyle = aa < 0 ? '#ff5040' : aa < 1900 ? '#ffc040' : '#7fe8c0';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText('ATM ' + (aa < 0 ? 'EINTRITT' : '+' + Math.round(aa) + ' m'), 132, 20);
+    screens[1].tex.needsUpdate = true;
+
+    // Rechts: Schub, Waffen, Ziel
+    ctx = screens[2].ctx;
+    clear(ctx, 'FLUG / WAFFEN');
+    ctx.fillStyle = '#7fe8c0';
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText(Math.round(p.speed) + ' m/s', 12, 52);
+    bar2(ctx, 12, 80, 230, 'SCHUB', p.throttle, '#7fe8c0');
+    ctx.font = 'bold 14px monospace';
+    ctx.fillStyle = '#7fe8c0';
+    ctx.fillText('RAKETEN', 12, 116);
+    for (let i = 0; i < 10; i++) {
+      ctx.fillStyle = i < p.missiles ? '#ffb040' : '#2a3a34';
+      ctx.fillRect(92 + i * 15, 104, 10, 14);
+    }
+    const t = p.target;
+    ctx.fillStyle = t ? '#ff8060' : '#3f7f6a';
+    ctx.fillText(t ? t.name : 'KEIN ZIEL', 12, 150);
+    if (t) {
+      const d = t.getWorldPos(_r).distanceTo(p.pos);
+      ctx.fillText(Math.round(d) + ' m', 12, 172);
+      ctx.strokeStyle = '#7f3f30';
+      ctx.strokeRect(120.5, 162.5, 120, 10);
+      ctx.fillStyle = '#ff6040';
+      ctx.fillRect(122, 164, 117 * Math.max(0, t.hp / t.maxHp), 7);
+    }
+    screens[2].tex.needsUpdate = true;
+  };
+  g.userData.eye = EYE.clone();
   return g;
 }

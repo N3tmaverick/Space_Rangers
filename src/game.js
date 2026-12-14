@@ -8,16 +8,26 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG } from './config.js';
-import { buildCarrier, buildCruiser } from './models.js';
-import { Particles, LaserPool, buildSpace, SpeedLines, ZoomBlurShader } from './effects.js';
-import { StaticHull, Player, EnemyFighter, Cruiser, Missile, segmentSphere } from './entities.js';
+import { buildCarrier, buildCruiser, buildCockpit } from './models.js';
+import { Particles, LaserPool, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
+import { StaticHull, Player, EnemyFighter, Cruiser, Missile, Wreck, segmentSphere } from './entities.js';
+import { PlanetView, atmoAltitude } from './planet.js';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 
-const ARENA_RADIUS = 2800;
+const ARENA_RADIUS = CONFIG.arenaRadius;
+
+// Großes Schiff gleichmäßig skalieren (Lichtreichweiten mitziehen)
+function scaleShip(g, s) {
+  g.scale.setScalar(s);
+  g.traverse((o) => {
+    if (o.isPointLight) o.distance *= s;
+  });
+  g.updateMatrixWorld(true);
+}
 
 export class Game {
   constructor(canvas, settings, input, audio, hud) {
@@ -39,6 +49,7 @@ export class Game {
     this.scene.background = new THREE.Color(0x02030a);
     this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.5, 20000);
     this.sky = buildSpace(this.scene);
+    this.planet = new PlanetView(this.scene, SUN_POS);
 
     // Weiche Umgebungsreflexionen für metallische/lackierte Oberflächen
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -64,9 +75,15 @@ export class Game {
     for (const it of this.turretLasers.items) it.mesh.scale.set(2.2, 2.2, 1.6);
 
     this.player = new Player(this.scene);
+    // Cockpit-Innenraum (nur in der Cockpit-Perspektive sichtbar)
+    this.cockpit = buildCockpit();
+    this.cockpit.visible = false;
+    this.player.mesh.add(this.cockpit);
+    this.cockpitTimer = 0;
     this.carrierGroup = null;
     this.cruisers = [];
     this.fighters = [];
+    this.wrecks = [];
     this.missiles = [];
     this.hulls = [];
 
@@ -90,9 +107,11 @@ export class Game {
     for (const c of this.cruisers) this.scene.remove(c.group);
     for (const f of this.fighters) f.dispose();
     for (const m of this.missiles) m.dispose();
+    for (const w of this.wrecks) w.dispose();
     this.cruisers = [];
     this.fighters = [];
     this.missiles = [];
+    this.wrecks = [];
     this.hulls = [];
     this.playerLasers.clear();
     this.enemyLasers.clear();
@@ -102,23 +121,26 @@ export class Game {
   buildWorld() {
     this.clearWorld();
     this.carrierGroup = buildCarrier();
+    scaleShip(this.carrierGroup, CONFIG.scale.carrier);
     this.scene.add(this.carrierGroup);
     this.carrier = new StaticHull(this.carrierGroup);
     this.carrier.name = 'Träger Bastion';
     this.hulls.push(this.carrier);
 
+    // Der Planet liegt unten (−Y). Gamma steht tief – nah an der Atmosphäre.
     const positions = [
-      new THREE.Vector3(-1050, 60, -950),
-      new THREE.Vector3(1000, -90, -1150),
-      new THREE.Vector3(60, 180, -1900),
-      new THREE.Vector3(-300, -200, 1300),
-      new THREE.Vector3(1400, 100, 600),
+      new THREE.Vector3(-2400, 250, -2100),
+      new THREE.Vector3(2400, -250, -2500),
+      new THREE.Vector3(200, -1900, -3600),
+      new THREE.Vector3(-700, 600, 3400),
+      new THREE.Vector3(3500, 300, 1300),
     ];
     const n = Math.min(CONFIG.cruiser.count, positions.length);
     for (let i = 0; i < n; i++) {
       const g = buildCruiser();
       const p = positions[i];
       g.position.copy(p);
+      scaleShip(g, CONFIG.scale.cruiser);
       // Hangaröffnung (+X lokal) grob Richtung Träger drehen
       const d = _v1.copy(p).negate().setY(0).normalize();
       g.rotation.y = Math.atan2(-d.z, d.x) + (i % 2 ? 0.35 : -0.35);
@@ -218,7 +240,7 @@ export class Game {
     const tp = t.getWorldPos(_v1);
     const to = _v2.subVectors(tp, p.pos);
     const d = to.length();
-    if (d > 1500) return false;
+    if (d > 2500) return false;
     return to.normalize().dot(p.forward(_v3)) > 0.5;
   }
 
@@ -313,7 +335,16 @@ export class Game {
   }
 
   onFighterDestroyed(f) {
-    this.effects.explosion(f.pos.clone(), 1.4);
+    // Manövrierunfähig: ein Teil der Jäger zerbricht nicht sofort, sondern trudelt brennend weiter –
+    // nahe am Planeten stürzen die Wracks in die Atmosphäre
+    const nearPlanet = atmoAltitude(f.pos) < CONFIG.planet.fallZone + 400;
+    if (Math.random() < (nearPlanet ? 0.8 : 0.45)) {
+      f.wrecked = true;
+      this.wrecks.push(new Wreck(this.scene, f.mesh, f.vel));
+      this.effects.explosion(f.pos.clone(), 0.6);
+    } else {
+      this.effects.explosion(f.pos.clone(), 1.4);
+    }
     this.audio.explosion(1.2, f.pos.distanceTo(this.camera.position));
     this.player.score += CONFIG.enemyFighter.score;
     this.kills.fighters++;
@@ -346,11 +377,10 @@ export class Game {
       const p = c.randomHullPoint(new THREE.Vector3());
       this.effects.explosion(p, 5);
     }
-    this.effects.explosion(c.center.clone(), 10);
+    this.effects.explosion(c.reactor.worldPos.clone(), 10);
     this.audio.explosion(5, c.center.distanceTo(this.camera.position) * 0.5);
-    this.scene.remove(c.group);
-    this.hulls = this.hulls.filter((h) => h !== c.hull);
-    for (const t of c.turrets) t.alive = false;
+    // Der Rumpf bleibt als manövrierunfähiges Wrack zurück (Kollision bleibt aktiv)
+    c.becomeWreck(this);
     this.player.score += CONFIG.cruiser.score;
     this.kills.cruisers++;
     this.hud.message(c.name + ' vernichtet! +' + CONFIG.cruiser.score, 3, 'good');
@@ -359,9 +389,22 @@ export class Game {
     if (this.enemyHangar === c) this.enemyHangar = null;
     if (this.player.target === c || (this.player.target && this.player.target.cruiser === c)) this.player.target = null;
     if (this.cruisers.every((x) => !x.alive)) {
-      this.endTimer = 3;
+      this.endTimer = 7;
       this.pendingEnd = 'victory';
     }
+  }
+
+  // Wrack eines Kreuzers verschwindet: in der Atmosphäre verglüht oder im All auseinandergebrochen
+  onWreckGone(c, how) {
+    if (how === 'breakup') {
+      for (let i = 0; i < 6; i++) this.effects.explosion(c.randomHullPoint(new THREE.Vector3()), 5);
+      this.audio.explosion(4, c.center.distanceTo(this.camera.position) * 0.5);
+    } else {
+      this.hud.message('Wrack von ' + c.name + ' ist in der Atmosphäre verglüht', 3);
+    }
+    c.wreck = false;
+    this.scene.remove(c.group);
+    this.hulls = this.hulls.filter((h) => h !== c.hull);
   }
 
   damagePlayer(n) {
@@ -427,7 +470,7 @@ export class Game {
     const p = this.player;
     const input = this.input;
 
-    if (input.pressed('camera')) this.cameraMode = this.cameraMode === 'chase' ? 'cockpit' : 'chase';
+    if (input.pressed('camera')) this.setCameraMode(this.cameraMode === 'chase' ? 'cockpit' : 'chase');
 
     if (p.alive) {
       p.inHangar = this.playerInOwnHangar;
@@ -452,6 +495,8 @@ export class Game {
         this.hud.message('Einsatzgebiet verlassen – kehre um!', 1.5, 'warn', 'arena');
         if (r > ARENA_RADIUS + 300) p.pos.setLength(ARENA_RADIUS + 300);
       }
+      // Planetennähe: Warnung, in der Atmosphäre Hitzeschaden
+      this.updateAtmosphere(dt);
       p.mesh.updateMatrixWorld();
 
       // Hangar-Status
@@ -474,8 +519,8 @@ export class Game {
       p.missileCd -= dt;
       p.heat = Math.max(0, p.heat - CONFIG.laser.coolRate * dt * (input.value('fireLaser') > 0.3 ? 0.35 : 1));
       if (p.overheated && p.heat <= CONFIG.laser.overheatResume) p.overheated = false;
-      if (input.value('fireLaser') > 0.3) this.firePlayerLaser();
-      if (input.pressed('fireMissile')) this.firePlayerMissile();
+      if (p.alive && input.value('fireLaser') > 0.3) this.firePlayerLaser();
+      if (p.alive && input.pressed('fireMissile')) this.firePlayerMissile();
       if (input.pressed('nextTarget')) this.cycleTarget();
       this.autoTarget();
 
@@ -499,6 +544,7 @@ export class Game {
     for (const c of this.cruisers) c.update(dt, this, this.time);
     for (const f of this.fighters) if (f.alive) f.update(dt, this);
     for (const m of this.missiles) if (m.alive) m.update(dt, this);
+    for (const w of this.wrecks) if (w.alive) w.update(dt, this);
 
     this.playerLasers.update(dt);
     this.enemyLasers.update(dt);
@@ -517,6 +563,11 @@ export class Game {
       m.dispose();
       return false;
     });
+    this.wrecks = this.wrecks.filter((w) => {
+      if (w.alive) return true;
+      w.dispose();
+      return false;
+    });
 
     this.effects.update(dt);
     this.updateCamera(dt);
@@ -530,6 +581,26 @@ export class Game {
       }
     }
     this.hud.update(this, dt);
+  }
+
+  updateAtmosphere(dt) {
+    const p = this.player;
+    const PL = CONFIG.planet;
+    const aa = atmoAltitude(p.pos);
+    p.atmoAlt = aa;
+    if (aa < 0) {
+      this.hud.message('ATMOSPHÄRE! Hülle überhitzt – steig auf!', 1.2, 'alert', 'atmo');
+      const heat = PL.heatDamage * (1 + Math.min(3, -aa / 500)) * dt;
+      p.lastDamage = this.time;
+      if (p.shield > 0) p.shield = Math.max(0, p.shield - heat * 2);
+      else p.hull -= heat;
+      if (Math.random() < 0.8) this.effects.trail(p.pos, 0xff7a30, 0.6);
+      if (Math.random() < dt * 3) this.audio.hit(p.shield > 0);
+      if (p.hull < 30) this.audio.alarm();
+      if (p.hull <= 0) this.killPlayer('In der Atmosphäre verglüht');
+    } else if (aa < PL.fallZone) {
+      this.hud.message('Planetennähe – Atmosphäre ' + Math.round(aa) + ' m unter dir', 1.2, 'warn', 'atmo');
+    }
   }
 
   serviceInHangar(dt, entered) {
@@ -589,9 +660,14 @@ export class Game {
           }
         }
       }
-      if (!hit && this.carrier.pointInside(b)) {
-        this.effects.sparks(b.clone(), 0x80c0ff, 4);
-        hit = true;
+      if (!hit) {
+        for (const h of this.hulls) {
+          if (h.pointInside(b)) {
+            this.effects.sparks(b.clone(), 0x80c0ff, 4);
+            hit = true;
+            break;
+          }
+        }
       }
       if (hit) this.playerLasers.kill(l);
     }
@@ -650,7 +726,7 @@ export class Game {
           break;
         }
       }
-      if (m.alive && this.carrier.pointInside(b)) this.explodeMissile(m, b);
+      if (m.alive && this.hulls.some((h) => h.pointInside(b))) this.explodeMissile(m, b);
     }
 
     // Spieler rammt Jäger
@@ -668,7 +744,7 @@ export class Game {
   chaseTarget(posOut, quatOut) {
     const p = this.player;
     if (this.cameraMode === 'cockpit') {
-      posOut.set(0, 0.75, -1.3).applyQuaternion(p.quat).add(p.pos);
+      posOut.copy(this.cockpit.userData.eye).applyQuaternion(p.quat).add(p.pos);
       quatOut.copy(p.quat);
     } else {
       const back = 13 + (p.speed / CONFIG.player.boostSpeed) * 4;
@@ -696,7 +772,18 @@ export class Game {
         this.camera.position.lerp(tp, 1 - Math.exp(-10 * dt));
         this.camera.quaternion.slerp(tq, 1 - Math.exp(-8 * dt));
       }
-      p.mesh.visible = this.cameraMode !== 'cockpit';
+      // Cockpit: Innenraum statt Haube, Nase und Flügel bleiben sichtbar
+      const inCockpit = this.cameraMode === 'cockpit';
+      p.mesh.visible = true;
+      this.cockpit.visible = inCockpit;
+      for (const o of p.mesh.userData.canopyParts) o.visible = !inCockpit;
+      if (inCockpit) {
+        this.cockpitTimer -= dt;
+        if (this.cockpitTimer <= 0) {
+          this.cockpitTimer = 0.1;
+          this.cockpit.userData.update(this, p);
+        }
+      }
       // Boost-Effekt weich ein-/ausblenden, leichtes Kamerazittern
       this.boostFx += ((p.boosting ? 1 : 0) - this.boostFx) * Math.min(1, (p.boosting ? 3 : 2) * dt);
       if (this.boostFx > 0.05) {
@@ -719,15 +806,23 @@ export class Game {
     }
   }
 
+  setCameraMode(mode) {
+    this.cameraMode = mode;
+    // Im Cockpit liegen Armaturen sehr nah vor dem Auge
+    this.camera.near = mode === 'cockpit' ? 0.05 : 0.5;
+    this.camera.updateProjectionMatrix();
+  }
+
   updateMenuCamera(dt) {
-    const t = this.time * 0.05;
-    this.camera.position.set(Math.sin(t) * 650, 160 + Math.sin(t * 0.7) * 60, -300 + Math.cos(t) * 650);
-    this.camera.lookAt(0, 0, -500);
+    const t = this.time * 0.04;
+    this.camera.position.set(Math.sin(t) * 2300, 350 + Math.sin(t * 0.7) * 200, -1500 + Math.cos(t) * 2300);
+    this.camera.lookAt(0, -700, -2200);
     for (const c of this.cruisers) c.reactor.update(dt, this.time);
   }
 
   render() {
     this.sky.position.copy(this.camera.position);
+    this.planet.update(this.camera, this.time);
     const blur = this.state === 'playing' ? this.boostFx * 0.11 : 0;
     this.zoomBlur.uniforms.strength.value = blur;
     this.zoomBlur.enabled = blur > 0.002;

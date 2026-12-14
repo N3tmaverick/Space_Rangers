@@ -233,7 +233,7 @@ const _q = new THREE.Quaternion();
 const _fwd = new THREE.Vector3(0, 0, -1);
 
 // ---------- Weltraumkulisse ----------
-// Prozeduraler Nebel-Himmel (Shader), mehrlagiges Sternenfeld, Planet mit Wolken, Sonne.
+// Prozeduraler Nebel-Himmel (Shader), mehrlagiges Sternenfeld, Sonne. Der Planet steckt in planet.js.
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -307,61 +307,7 @@ function starLayer(n, radius, size, brightMin, brightMax) {
   return pts;
 }
 
-// Einfaches Wert-Rauschen für Canvas-Texturen (horizontal kachelbar)
-function valueNoise2D(w, h, cell, seed) {
-  const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell) + 1;
-  let s = seed >>> 0;
-  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const grid = new Float32Array(gw * gh).map(() => rnd());
-  return (x, y) => {
-    const gx = x / cell, gy = y / cell;
-    const x0 = Math.floor(gx), y0 = Math.floor(gy);
-    const fx = gx - x0, fy = gy - y0;
-    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-    const G = (i, j) => grid[(((j % gh) + gh) % gh) * gw + (((i % gw) + gw) % gw)];
-    const a = G(x0, y0) + (G(x0 + 1, y0) - G(x0, y0)) * sx;
-    const b = G(x0, y0 + 1) + (G(x0 + 1, y0 + 1) - G(x0, y0 + 1)) * sx;
-    return a + (b - a) * sy;
-  };
-}
-
-function planetTextures() {
-  const W = 1024, H = 512;
-  const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
-  const g = cv.getContext('2d');
-  const img = g.createImageData(W, H);
-  const octs = [64, 32, 16, 8, 4].map((c, i) => valueNoise2D(W, H, c, 11 + i * 7));
-  const cloudOcts = [96, 48, 24, 12, 6].map((c, i) => valueNoise2D(W, H, c, 101 + i * 13));
-  const fbm = (fns, x, y) => { let v = 0, a = 0.5, t = 0; for (const f of fns) { v += a * f(x, y); t += a; a *= 0.5; } return v / t; };
-  for (let y = 0; y < H; y++) {
-    const lat = Math.abs(y / H - 0.5) * 2;
-    for (let x = 0; x < W; x++) {
-      const e = fbm(octs, x, y);
-      let r, gg, b;
-      if (e < 0.52) { // Ozean
-        const d = e / 0.52;
-        r = 10 + d * 20; gg = 40 + d * 50; b = 90 + d * 70;
-      } else if (e < 0.54) { r = 150; gg = 145; b = 110; }
-      else { // Land
-        const d = (e - 0.54) / 0.46;
-        r = 60 + d * 90; gg = 90 + d * 50; b = 45 + d * 30;
-      }
-      if (lat > 0.82) { r = gg = b = 235; }
-      const c = fbm(cloudOcts, x, y);
-      const cl = Math.max(0, Math.min(1, (c - 0.5) * 3.2));
-      r = r + (245 - r) * cl; gg = gg + (248 - gg) * cl; b = b + (255 - b) * cl;
-      const k = (y * W + x) * 4;
-      img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = b; img.data[k + 3] = 255;
-    }
-  }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  return t;
-}
+export const SUN_POS = new THREE.Vector3(5000, 2400, -4000);
 
 export function buildSpace(scene) {
   const sky = new THREE.Group();
@@ -379,42 +325,9 @@ export function buildSpace(scene) {
   sky.add(starLayer(2200, 9000, 3.6, 0.5, 1.0));
   sky.add(starLayer(160, 9000, 7.5, 0.8, 1.4));
 
-  // Planet mit Atmosphärensaum
-  const planet = new THREE.Mesh(
-    new THREE.SphereGeometry(1100, 64, 48),
-    new THREE.MeshStandardMaterial({ map: planetTextures(), roughness: 1, metalness: 0, envMapIntensity: 0, fog: false })
-  );
-  planet.position.set(-4200, -2400, -6400);
-  planet.rotation.set(0.35, 1.2, 0.25);
-  sky.add(planet);
-  const atmo = new THREE.Mesh(
-    new THREE.SphereGeometry(1160, 64, 48),
-    new THREE.ShaderMaterial({
-      uniforms: { sunDir: { value: new THREE.Vector3(5000, 2400, -4000).normalize() } },
-      vertexShader: /* glsl */ `
-        varying vec3 vN; varying vec3 vV; varying vec3 vW;
-        void main() {
-          vN = normalize(mat3(modelMatrix) * normal);
-          vec4 w = modelMatrix * vec4(position, 1.0);
-          vW = w.xyz; vV = normalize(cameraPosition - w.xyz);
-          gl_Position = projectionMatrix * viewMatrix * w;
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform vec3 sunDir; varying vec3 vN; varying vec3 vV; varying vec3 vW;
-        void main() {
-          float rim = pow(1.0 - max(dot(vN, vV), 0.0), 3.0);
-          float lit = smoothstep(-0.3, 0.6, dot(vN, sunDir));
-          gl_FragColor = vec4(vec3(0.35, 0.6, 1.0) * rim * (0.25 + lit * 1.6), rim);
-        }`,
-      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide, fog: false,
-    })
-  );
-  atmo.position.copy(planet.position);
-  sky.add(atmo);
-
   // Sonne
   const sun = glowSprite2(0xfff0d0, 1400);
-  sun.position.set(5000, 2400, -4000);
+  sun.position.copy(SUN_POS);
   sky.add(sun);
   const sunCore = glowSprite2(0xffffff, 380);
   sunCore.position.copy(sun.position);
@@ -425,10 +338,11 @@ export function buildSpace(scene) {
   const hemi = new THREE.HemisphereLight(0x9ab8e8, 0x302028, 0.7);
   scene.add(hemi);
   const dir = new THREE.DirectionalLight(0xfff2dd, 2.3);
-  dir.position.set(5000, 2400, -4000);
+  dir.position.copy(SUN_POS);
   scene.add(dir);
-  const fill = new THREE.DirectionalLight(0x6688cc, 0.6);
-  fill.position.set(-4200, -2400, -6400);
+  // Vom Planeten unten zurückgeworfenes, bläuliches Licht
+  const fill = new THREE.DirectionalLight(0x6f94d0, 0.75);
+  fill.position.set(0, -1, 0);
   scene.add(fill);
   const amb = new THREE.AmbientLight(0x303040, 0.4);
   scene.add(amb);

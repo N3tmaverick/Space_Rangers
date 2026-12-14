@@ -45,12 +45,27 @@ export const CONFIG = {
     radius: 3.5,
     score: 100,
   },
+  // Maßstab: 1 Einheit = 1 m. Jäger ~13 m, Kreuzer ~1,45 km, Träger ~800 m.
+  scale: {
+    cruiser: 2.5, // Modell (580 Einheiten lang) × 2,5
+    carrier: 1.6, // Modell (~520 Einheiten lang) × 1,6
+  },
+  // Planet unter dem Gefechtsfeld (Erdmaße)
+  planet: {
+    radius: 6371000, // m
+    atmosphere: 100000, // Atmosphärenobergrenze über der Oberfläche (m)
+    clearance: 3200, // Höhe des Gefechtsmittelpunkts über der Atmosphärenobergrenze (m)
+    fallZone: 1900, // Manövrierunfähige Schiffe, die näher als dies über der Atmosphäre sind, stürzen ab
+    gravity: 9.8, // m/s²
+    heatDamage: 14, // Hitzeschaden je Sekunde für den Spieler in der Atmosphäre
+  },
+  arenaRadius: 5500,
   cruiser: {
     count: 3,
     hullHp: 2500,
     reactorHp: 100,
     turretHp: 30,
-    turretRange: 650,
+    turretRange: 900,
     turretCooldown: 1.6,
     turretDamage: 7,
     spawnInterval: 9,

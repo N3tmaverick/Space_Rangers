@@ -254,6 +254,8 @@ export class UI {
     e.status.textContent = status;
     e.status.className = statusCls;
     e.crosshair.classList.toggle('blocked', !!game.enemyHangar);
+    // In der Cockpit-Perspektive zeigen die Bordinstrumente Zustand, Waffen und Radar
+    document.getElementById('hud').classList.toggle('cockpit', game.cameraMode === 'cockpit');
 
     this.updateTarget(game);
     this.drawRadar(game);
@@ -337,7 +339,7 @@ export class UI {
     const cx = W / 2;
     const cy = H / 2;
     const R = W / 2 - 4;
-    const range = 1800;
+    const range = 4000;
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = 'rgba(10,30,50,0.55)';
     ctx.beginPath();
@@ -397,6 +399,7 @@ export class UI {
 
     plot(game.carrier.center, '#4ab0ff', 6, 'square');
     for (const c of game.cruisers) {
+      if (c.wreck) plot(c.center, '#777', 5, 'square');
       if (!c.alive) continue;
       plot(c.center, '#ff4030', 6, 'square', p.target === c);
       for (const t of c.turrets) if (t.alive && p.target === t) plot(t.worldPos, '#ffa040', 2.5, 'dot', true);
