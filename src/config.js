@@ -32,6 +32,40 @@ export const CONFIG = {
     coolRate: 28,
     overheatResume: 40,
   },
+  // Energieverteilung: 6 Einheiten auf Antrieb / Waffen / Schilde (je 1–4). 2/2/2 = ausgeglichen.
+  // Faktor je System = Einheiten / 2 (0,5 … 2).
+  power: {
+    presets: { balance: [2, 2, 2], engines: [4, 1, 1], weapons: [1, 4, 1], shields: [1, 1, 4] },
+    blend: 3, // Umverteilung in Einheiten pro Sekunde
+    speedPerFactor: 0.1, // Antrieb: Höchst-/Boosttempo × (0,9 + 0,1·Faktor), Boost lädt × Faktor
+    damagePerFactor: 0.15, // Waffen: Laserschaden × (0,85 + 0,15·Faktor), Kühlung × Faktor
+    shieldPerFactor: 0.15, // Schilde: Schildkapazität × (0,85 + 0,15·Faktor), Aufladung × Faktor
+  },
+  // Drift: Boost + Bremse – die Flugrichtung bleibt, die Nase dreht schneller (Wenden im Vorbeiflug)
+  drift: {
+    minSpeed: 60,
+    turnMul: 1.7,
+    decel: 10,
+    boostDrain: 22,
+  },
+  // Lenkraketen der Feindjäger: Zielerfassung dauert, man wird gewarnt und kann mit Täuschkörpern abschütteln
+  enemyMissile: {
+    lockRange: 1300,
+    lockCone: 0.96, // Kosinus des Erfassungskegels
+    lockTime: 2.5,
+    cooldown: 16,
+    maxActive: 2,
+    speed: 150,
+    turnRate: 1.5,
+    life: 7,
+    damage: 35,
+  },
+  countermeasure: {
+    max: 6,
+    cooldown: 1.0,
+    jamTime: 3, // so lange stört ein Täuschkörper die Zielerfassung der Feindjäger
+    flareLife: 4, // Leuchtkörper, dem abgelenkte Raketen folgen
+  },
   missile: {
     max: 10,
     speed: 190,

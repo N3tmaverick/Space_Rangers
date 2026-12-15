@@ -65,7 +65,23 @@ export class UI {
       holoWeapons: $('holo-weapons-state'),
       holoFoils: $('holo-foils-state'),
       holoReticle: document.querySelector('#holo-svg .reticle'),
+      missileWarn: $('missile-warn'),
+      drift: $('drift-ind'),
+      cmCount: $('cm-count'),
     };
+    // Energie-Pips (je System max. 4)
+    this.powerPips = ['pw-e', 'pw-w', 'pw-s'].map((id) => {
+      const box = $(id);
+      const list = [];
+      for (let i = 0; i < 4; i++) {
+        const d = document.createElement('span');
+        d.className = 'pip';
+        box.appendChild(d);
+        list.push(d);
+      }
+      return list;
+    });
+    this.lockBeep = 0;
     this.bracketPool = [];
     this.radarCtx = this.el.radar.getContext('2d');
 
@@ -239,7 +255,7 @@ export class UI {
     this.damageFlash = Math.max(0, this.damageFlash - dt);
     e.damage.style.opacity = this.damageFlash;
 
-    e.shield.style.width = (100 * Math.max(0, p.shield)) / P.shieldMax + '%';
+    e.shield.style.width = (100 * Math.max(0, p.shield)) / p.maxShield + '%';
     e.hull.style.width = (100 * Math.max(0, p.hull)) / P.hullMax + '%';
     e.hull.classList.toggle('critical', p.hull < 30);
     e.boost.style.width = (100 * p.boost) / P.boostMax + '%';
@@ -280,6 +296,7 @@ export class UI {
     e.status.textContent = status;
     e.status.className = statusCls;
     e.crosshair.classList.toggle('blocked', !!game.enemyHangar);
+    this.updatePower(game, dt);
     // In der Cockpit-Perspektive zeigen die Bordinstrumente Zustand, Waffen und Radar
     document.getElementById('hud').classList.toggle('cockpit', game.cameraMode === 'cockpit');
 
@@ -287,6 +304,43 @@ export class UI {
     this.updateBrackets(game);
     this.drawRadar(game);
     if (game.cameraMode === 'cockpit') this.updateHolo(game);
+  }
+
+  // Energieverteilung, Täuschkörper, Zielerfassungs- und Raketenwarnung
+  updatePower(game, dt) {
+    const p = game.player;
+    const e = this.el;
+    this.powerPips.forEach((pips, i) => {
+      const n = Math.round(p.power[i]);
+      pips.forEach((d, j) => d.classList.toggle('on', j < n));
+    });
+    e.cmCount.textContent = p.countermeasures + ' / ' + CONFIG.countermeasure.max;
+    this.show(e.drift, p.alive && p.drifting);
+    // Nächste anfliegende Rakete
+    let nearest = Infinity;
+    for (const m of game.enemyMissiles) {
+      if (m.alive && m.target === p) nearest = Math.min(nearest, m.mesh.position.distanceTo(p.pos));
+    }
+    this.lockBeep -= dt;
+    let text = '';
+    let cls = '';
+    if (p.alive && nearest < Infinity) {
+      text = 'RAKETE ' + Math.round(nearest) + ' m · ' + this.bindingHint('countermeasure') + ': TÄUSCHKÖRPER';
+      cls = 'incoming';
+      if (this.lockBeep <= 0) {
+        this.audio.beep(1700, 0.05, 0.14, 'square');
+        this.lockBeep = Math.max(0.08, Math.min(0.5, nearest / 1500));
+      }
+    } else if (p.alive && p.lockWarn > 0.15) {
+      text = 'ZIELERFASSUNG ' + Math.round(p.lockWarn * 100) + ' %';
+      cls = 'lock';
+      if (this.lockBeep <= 0) {
+        this.audio.beep(1100, 0.04, 0.08, 'square');
+        this.lockBeep = 0.55 - 0.4 * p.lockWarn;
+      }
+    }
+    e.missileWarn.textContent = text;
+    e.missileWarn.className = text ? cls : 'hidden';
   }
 
   project(worldPos, camera) {
@@ -365,7 +419,7 @@ export class UI {
     const p = game.player;
     const P = CONFIG.player;
     const e = this.el;
-    e.holoShield.style.strokeDasharray = `${(100 * Math.max(0, p.shield)) / P.shieldMax} 100`;
+    e.holoShield.style.strokeDasharray = `${(100 * Math.max(0, p.shield)) / p.maxShield} 100`;
     e.holoHull.style.strokeDasharray = `${(100 * Math.max(0, p.hull)) / P.hullMax} 100`;
     e.holoHull.classList.toggle('critical', p.hull < 30);
     e.holoSpeed.textContent = Math.round(p.speed) + ' m/s';

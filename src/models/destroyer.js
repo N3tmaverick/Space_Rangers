@@ -15,15 +15,22 @@ const NOSE = -340; // Bugspitze
 const CORNER = 200; // hintere Rumpfecken (größte Breite)
 const STERN = 260; // Heckspitze in der Mitte (Heck in Draufsicht leicht pfeilförmig)
 const HW = 160; // halbe Breite an den Ecken (ohne Kantenstufen)
-const KEEL_Y = -36; // flacher Kiel im Hangarbereich
+const KEEL_Y = -36; // flache Kielplatte im Hangarbereich
+const KEEL_Y2 = -42; // tieferer Bauch hinter der Stufe (Bauchkuppel)
 const KEEL_W = 46; // halbe Breite des flachen Kiels
-const FLAT0 = -135, FLAT1 = 60; // z-Bereich der flachen Kielplatte (mit Hangaröffnungen)
-// Haupthangar (Hohlraum, offen nach unten) und kleinere Zierluke davor
-const CAV = { min: [-38, KEEL_Y, -75], max: [38, -13, 45] };
-const CAV2 = { min: [-20, -33, -128], max: [20, -22, -96] };
-const KINK = -80; // davor steigt die Kielplatte zum Bug hin leicht an
-// Tiefe der Kielplatte (positiv) an Position z
-const keelDepth = (z) => (z >= KINK ? -KEEL_Y : lerp(28, -KEEL_Y, clamp((z - FLAT0) / (KINK - FLAT0), 0, 1)));
+const ZF = -185; // Stirnfläche des Kielmoduls (Vorlage Frontansicht: Bauchblock mit dunklem Schlitz)
+const KINK = -150; // ab hier ist die Kielplatte waagrecht
+const STEP0 = -38, STEP1 = -34; // Stufe zum tieferen Bauch (Vorlage Seitenansicht)
+const FLAT1 = 100, KEEL_END = 140; // Ende der Kielplatte, danach Übergang in die V-Form
+// Haupthangar (Hohlraum, offen nach unten) und kleinere Luke davor (Vorlage Unteransicht)
+const CAV = { min: [-28, KEEL_Y, -140], max: [28, -13, -56] };
+const CAV2 = { min: [-12, -36, -178], max: [12, -21, -154] };
+const HS_Z = -45; // Traktorstrahl-/Steuerarray an der Hinterkante der Hangaröffnung
+const Z_DOME = 60; // Bauchkuppel etwa in Schiffsmitte, direkt hinter dem Hangar
+// Tiefe (positiv) und halbe Breite der Kielplatte an Position z
+const keelDepth = (z) => (z < KINK ? lerp(29, -KEEL_Y, clamp((z - ZF) / (KINK - ZF), 0, 1))
+  : z < STEP0 ? -KEEL_Y : z < STEP1 ? lerp(-KEEL_Y, -KEEL_Y2, (z - STEP0) / (STEP1 - STEP0)) : -KEEL_Y2);
+const keelW = (z) => lerp(28, KEEL_W, clamp((z - ZF) / (KINK - ZF), 0, 1));
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -49,8 +56,8 @@ function params(z, notch = notchAt(z)) {
   const lip = E * 0.22;
   // Kielmodul (flacher Bauch für den Hangar), läuft vorne und hinten in die V-Form aus
   let t = 0;
-  if (z > -200 && z < 110) t = z < FLAT0 ? (z + 200) / 65 : z > FLAT1 ? (110 - z) / 50 : 1;
-  let kw = KEEL_W * t;
+  if (z > ZF - 4 && z < KEEL_END) t = z < ZF ? (z - ZF + 4) / 4 : z > FLAT1 ? (KEEL_END - z) / (KEEL_END - FLAT1) : 1;
+  let kw = keelW(z) * t;
   let yk = Math.min(-K, lerp(-K, -keelDepth(z), t));
   const V = (x) => -K + ((K - E) * x) / Math.max(hw, 1e-6);
   let xj, yj;
@@ -87,41 +94,41 @@ const HW_END = HW + 5;
 const chevZ = (x) => CORNER + (STERN - CORNER) * (1 - Math.min(1, Math.abs(x) / HW_END));
 
 // ---------- Texturen ----------
-// Deckplatten: große Platten mit Tönung, feine Unterteilung, Luken und Lüftungsgitter (keine Fenster)
+// Deckplatten (Vorlage: helles Grau, viele klar umrandete Platten, kleine dunkle Luken und Gitter, keine Fenster)
 let _deckTex = null;
 function deckTextures() {
   if (_deckTex) return _deckTex;
   const S = 1024;
   const r = rng(41);
   const plates = [];
-  for (let i = 0; i < 260; i++) {
-    const w = [64, 96, 128, 128, 192, 256][Math.floor(r() * 6)];
-    const h = [32, 64, 64, 96, 128][Math.floor(r() * 5)];
-    plates.push([Math.floor(r() * 16) * 64, Math.floor(r() * 32) * 32, w, h, r(), r()]);
+  for (let i = 0; i < 340; i++) {
+    const w = [64, 96, 128, 128, 160, 192, 256][Math.floor(r() * 7)];
+    const h = [32, 48, 64, 64, 96, 128][Math.floor(r() * 6)];
+    plates.push([Math.floor(r() * 32) * 32, Math.floor(r() * 64) * 16, w, h, r(), r()]);
   }
-  const greebles = [];
-  for (let i = 0; i < 260; i++) greebles.push([Math.floor(r() * S), Math.floor(r() * S), 4 + Math.floor(r() * 18), 3 + Math.floor(r() * 9), r(), r()]);
+  const hatches = [];
+  for (let i = 0; i < 170; i++) hatches.push([Math.floor(r() * S), Math.floor(r() * S), 6 + Math.floor(r() * 22), 4 + Math.floor(r() * 12), r(), r()]);
   const lines = [];
-  for (let i = 0; i < 420; i++) lines.push([Math.floor(r() * 64) * 16, Math.floor(r() * 64) * 16, r() < 0.5, 16 + Math.floor(r() * 8) * 16]);
+  for (let i = 0; i < 520; i++) lines.push([Math.floor(r() * 64) * 16, Math.floor(r() * 64) * 16, r() < 0.5, 16 + Math.floor(r() * 10) * 16]);
   const draw = (bump) => (g, w, h) => {
-    g.fillStyle = bump ? '#808080' : '#bfc3c8';
+    g.fillStyle = bump ? '#808080' : '#c6cacf';
     g.fillRect(0, 0, w, h);
     for (const [x, y, pw, ph, a, b] of plates) {
       if (bump) {
-        const v = 120 + Math.floor(a * 22);
+        const v = 122 + Math.floor(a * 16);
         g.fillStyle = `rgb(${v},${v},${v})`;
       } else {
-        const v = 158 + Math.floor(a * 58);
+        const v = 184 + Math.floor(a * 30);
         g.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
       }
       g.fillRect(x, y, pw, ph);
-      g.strokeStyle = bump ? '#3c3c3c' : `rgba(44,48,56,${0.6 + b * 0.3})`;
-      g.lineWidth = 2;
-      g.strokeRect(x + 0.5, y + 0.5, pw, ph);
+      g.strokeStyle = bump ? '#3a3a3a' : `rgba(52,56,64,${0.7 + b * 0.25})`;
+      g.lineWidth = 3;
+      g.strokeRect(x + 1.5, y + 1.5, pw - 1, ph - 1);
     }
     // feine Unterteilung
-    g.strokeStyle = bump ? '#606060' : 'rgba(60,64,72,0.42)';
-    g.lineWidth = 1;
+    g.strokeStyle = bump ? '#626262' : 'rgba(64,68,76,0.5)';
+    g.lineWidth = 1.5;
     for (const [x, y, hor, len] of lines) {
       g.beginPath();
       g.moveTo(x + 0.5, y + 0.5);
@@ -130,8 +137,8 @@ function deckTextures() {
       g.stroke();
     }
     // Hauptfugen
-    g.strokeStyle = bump ? '#2e2e2e' : 'rgba(40,44,50,0.55)';
-    g.lineWidth = 2;
+    g.strokeStyle = bump ? '#2e2e2e' : 'rgba(40,44,50,0.75)';
+    g.lineWidth = 4;
     for (let k = 0; k <= S; k += 256) {
       g.beginPath();
       g.moveTo(k, 0);
@@ -140,14 +147,17 @@ function deckTextures() {
       g.lineTo(S, k);
       g.stroke();
     }
-    // Luken, Gitter, Aufbauten
-    for (const [x, y, gw, gh, a, b] of greebles) {
-      if (bump) g.fillStyle = a < 0.5 ? '#5a5a5a' : '#b4b4b4';
-      else g.fillStyle = a < 0.5 ? 'rgba(84,88,96,0.85)' : 'rgba(222,225,230,0.9)';
+    // Luken und Lüftungsgitter (dunkel, umrandet)
+    for (const [x, y, gw, gh, a, b] of hatches) {
+      const light = a > 0.78;
+      g.fillStyle = bump ? (light ? '#b4b4b4' : '#585858') : light ? 'rgba(226,229,233,0.95)' : 'rgba(96,100,108,0.9)';
       g.fillRect(x, y, gw, gh);
-      if (b < 0.35) {
-        g.fillStyle = bump ? '#404040' : 'rgba(30,32,36,0.6)';
-        for (let yy = y + 1; yy < y + gh - 1; yy += 2) g.fillRect(x + 1, yy, gw - 2, 1);
+      g.strokeStyle = bump ? '#303030' : 'rgba(40,44,50,0.9)';
+      g.lineWidth = 2;
+      g.strokeRect(x + 1, y + 1, gw - 2, gh - 2);
+      if (b < 0.4) {
+        g.fillStyle = bump ? '#404040' : 'rgba(30,32,36,0.65)';
+        for (let yy = y + 3; yy < y + gh - 2; yy += 3) g.fillRect(x + 3, yy, gw - 6, 1);
       }
     }
   };
@@ -155,6 +165,81 @@ function deckTextures() {
   const bump = makeCanvas(S, S, draw(true), false);
   _deckTex = { map, bump };
   return _deckTex;
+}
+
+// Wände der Terrassen: Fensterbänder (mehrere Decks), senkrechte Rippen, Luken und Aufbauten
+let _twTex = null;
+function terraceWallTextures() {
+  if (_twTex) return _twTex;
+  const S = 1024;
+  const r = rng(57);
+  const cv = () => { const el = document.createElement('canvas'); el.width = el.height = S; return el; };
+  const C = cv(), E = cv(), Bm = cv();
+  const c = C.getContext('2d'), e = E.getContext('2d'), b = Bm.getContext('2d');
+  c.fillStyle = '#b0b4ba'; c.fillRect(0, 0, S, S);
+  e.fillStyle = '#000'; e.fillRect(0, 0, S, S);
+  b.fillStyle = '#808080'; b.fillRect(0, 0, S, S);
+  // senkrechte Plattenstreifen
+  for (let x = 0; x < S; x += 32) {
+    const v = 160 + Math.floor(r() * 36);
+    c.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+    c.fillRect(x, 0, 32, S);
+  }
+  // Fensterbänder: 8 Decks je Kachel (ein Deck ≈ 5,5 Einheiten)
+  const ROW = S / 8;
+  for (let k = 0; k < 8; k++) {
+    const y = k * ROW + 30;
+    const hh = 18 + Math.floor(r() * 8);
+    c.fillStyle = '#4a4e56'; c.fillRect(0, y, S, hh);
+    b.fillStyle = '#404040'; b.fillRect(0, y, S, hh);
+    // Gesimse
+    c.fillStyle = '#d4d7dc'; c.fillRect(0, y - 6, S, 4); c.fillRect(0, y + hh + 2, S, 4);
+    b.fillStyle = '#c0c0c0'; b.fillRect(0, y - 6, S, 4); b.fillRect(0, y + hh + 2, S, 4);
+    let x = Math.floor(r() * 20);
+    while (x < S - 12) {
+      const n = 3 + Math.floor(r() * 14);
+      const lit = r() < 0.6;
+      for (let i = 0; i < n && x < S - 12; i++) {
+        const on = lit && r() < 0.85;
+        c.fillStyle = on ? '#cfd2d6' : '#20242a';
+        c.fillRect(x, y + 5, 7, hh - 10);
+        if (on) { e.fillStyle = r() < 0.2 ? '#bcd8ff' : '#ffe0b0'; e.fillRect(x, y + 5, 7, hh - 10); }
+        x += 12;
+      }
+      x += 16 + Math.floor(r() * 60);
+    }
+    // senkrechte Stützen im Band
+    c.fillStyle = '#7c8088';
+    for (let xx = Math.floor(r() * 64); xx < S; xx += 64 + Math.floor(r() * 64)) c.fillRect(xx, y, 5, hh);
+  }
+  // Luken, Gitter und Kästen zwischen den Bändern
+  for (let i = 0; i < 260; i++) {
+    const w = 8 + Math.floor(r() * 40), h = 6 + Math.floor(r() * 18);
+    const x = Math.floor(r() * (S - w));
+    const k = Math.floor(r() * 8);
+    const y = k * ROW + 30 + 40 + Math.floor(r() * Math.max(1, ROW - 60 - h));
+    const dark = r() < 0.55;
+    c.fillStyle = dark ? 'rgba(70,74,82,0.9)' : 'rgba(214,217,222,0.9)';
+    c.fillRect(x, y, w, h);
+    b.fillStyle = dark ? '#5a5a5a' : '#b0b0b0';
+    b.fillRect(x, y, w, h);
+    if (r() < 0.4) {
+      c.fillStyle = 'rgba(30,32,36,0.7)';
+      for (let yy = y + 1; yy < y + h - 1; yy += 3) c.fillRect(x + 1, yy, w - 2, 1);
+    }
+  }
+  // Plattenfugen
+  c.strokeStyle = 'rgba(40,44,50,0.7)'; c.lineWidth = 2;
+  for (let x = 0; x <= S; x += 128) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, S); c.stroke(); }
+  const mk = (el, srgb) => {
+    const t = new THREE.CanvasTexture(el);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  _twTex = { map: mk(C, true), emissive: mk(E, true), bump: mk(Bm, false) };
+  return _twTex;
 }
 
 // Triebwerksglühen: heller Kern, Ringe, radiale Leitschaufeln
@@ -303,10 +388,10 @@ function surfacePatch(B, key, wallKey, fn, outline, h, nz = 6, nx = 6) {
 
 // Zierplatte mit dunklem Rand (in der Draufsicht klar abgesetzt wie in der Vorlage)
 function outlinedPatch(B, key, fn, outline, h, nz, nx) {
-  const w = 1.3;
+  const w = 1.5;
   const big = { z0: outline.z0 - w, z1: outline.z1 + w, xr: (z) => { const [a, b] = outline.xr(z); return [a - w, b + w]; } };
-  surfacePatch(B, 'dark', null, fn, big, h * 0.6, nz, nx);
-  surfacePatch(B, key, 'dark', fn, outline, h, nz, nx);
+  surfacePatch(B, 'edge', null, fn, big, h * 0.6, nz, nx);
+  surfacePatch(B, key, 'edge', fn, outline, h, nz, nx);
 }
 
 // Schmales Band entlang einer Linie auf der Rumpffläche (Kanten der Unterseiten-Facetten)
@@ -330,8 +415,11 @@ export function buildDestroyer() {
   const g = new THREE.Group();
   g.name = 'destroyer';
   const deck = deckTextures();
+  const tw = terraceWallTextures();
   const mats = {
-    deck: new THREE.MeshStandardMaterial({ color: 0xe2e4e8, map: deck.map, bumpMap: deck.bump, bumpScale: 1.1, metalness: 0.35, roughness: 0.78 }),
+    deck: new THREE.MeshStandardMaterial({ color: 0xd0d3d8, map: deck.map, bumpMap: deck.bump, bumpScale: 1.1, metalness: 0.35, roughness: 0.78 }),
+    // Unterseite etwas heller (Streulicht), damit die Plattenzeichnung wie in der Vorlage lesbar bleibt
+    deckLo: new THREE.MeshStandardMaterial({ color: 0xe8eaee, map: deck.map, bumpMap: deck.bump, bumpScale: 1.1, metalness: 0.3, roughness: 0.8, emissive: 0xffffff, emissiveMap: deck.map, emissiveIntensity: 0.16 }),
     deckHi: new THREE.MeshStandardMaterial({ color: 0xf4f5f7, map: deck.map, bumpMap: deck.bump, bumpScale: 1.1, metalness: 0.3, roughness: 0.75 }),
     wall: hullMaterial(0xc2c6cc, 0xffe2b8, 1.1),
     trench: hullMaterial(0x5c6068, 0xffd6a4, 1.5),
@@ -341,20 +429,23 @@ export function buildDestroyer() {
     hangarDark: new THREE.MeshStandardMaterial({ color: 0x4a4448, map: deck.map, metalness: 0.6, roughness: 0.55 }),
     hangarLight: glowMaterial(0xff5a26, 0.95),
     frame: new THREE.MeshBasicMaterial({ color: 0xff3020 }),
+    edge: new THREE.MeshStandardMaterial({ color: 0x3c4048, metalness: 0.3, roughness: 0.85 }),
+    void: new THREE.MeshStandardMaterial({ color: 0x16181c, metalness: 0.2, roughness: 0.95 }),
+    tWall: new THREE.MeshStandardMaterial({ color: 0xd2d5da, map: tw.map, emissive: 0xffe2b8, emissiveMap: tw.emissive, emissiveIntensity: 0.55, bumpMap: tw.bump, bumpScale: 1.0, metalness: 0.4, roughness: 0.8 }),
   };
-  const units = { deck: 110, deckHi: 110, wall: 34, trench: 30, dark: 40, hangar: 50, hangarDark: 40, hangarLight: 40, frame: 40 };
+  const units = { edge: 40, tWall: 44, void: 40, deck: 96, deckLo: 96, deckHi: 96, wall: 34, trench: 30, dark: 40, hangar: 50, hangarDark: 40, hangarLight: 40, frame: 40 };
   const B = new Buckets(units);
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
 
   // ---------- Keilrumpf als Loft über Querschnitte ----------
   const RINGS = [
-    [-340, 0], [-310, 0], [-280, 0], [-250, 0], [-235, 0], [-210, 0], [-180, 0], [-180, 2.5], [-160, 2.5], [-135, 2.5],
-    [-105, 2.5], [-80, 2.5], [-75, 2.5], [-45, 2.5], [-20, 2.5], [5, 2.5], [5, 5], [30, 5], [60, 5], [85, 5], [110, 5], [140, 5],
-    [170, 5], [200, 5],
+    [-340, 0], [-310, 0], [-280, 0], [-250, 0], [-235, 0], [-210, 0], [ZF - 4, 0], [ZF, 0], [-180, 0], [-180, 2.5], [-165, 2.5],
+    [KINK, 2.5], [-125, 2.5], [-100, 2.5], [-75, 2.5], [-56, 2.5], [STEP0, 2.5], [STEP1, 2.5], [-20, 2.5], [5, 2.5], [5, 5], [30, 5],
+    [60, 5], [80, 5], [FLAT1, 5], [120, 5], [KEEL_END, 5], [170, 5], [200, 5],
   ];
   // Materialien der Profilabschnitte (rechte Hälfte, von oben Mitte nach unten Mitte)
-  const SEG = ['deck', 'dark', 'deck', 'deck', 'dark', 'trench', 'dark', 'deck', 'deck', 'deck', 'flat'];
+  const SEG = ['deck', 'dark', 'deck', 'deck', 'dark', 'trench', 'dark', 'deck', 'deckLo', 'deckLo', 'flat'];
   const profile = (p) => [
     [0, p.R], [p.xi, p.yT(p.xi) + p.st], [p.xi + p.ins * 0.18, p.yT(p.xi + p.ins * 0.18)], [p.hw, p.E], [p.hw, p.E - p.lip], [p.hw - p.d, p.E - p.lip],
     [p.hw - p.d, -p.E + p.lip], [p.hw, -p.E + p.lip], [p.hw, -p.E], [p.xj, p.yj], [p.kw, p.yk], [0, p.yk],
@@ -372,13 +463,13 @@ export function buildDestroyer() {
   for (let i = 0; i < rings.length - 1; i++) {
     const A = rings[i], Bn = rings[i + 1];
     const n = A.pts.length;
-    const flatZone = A.z >= FLAT0 && Bn.z <= FLAT1;
+    const flatZone = A.z >= ZF && Bn.z <= FLAT1;
     for (let j = 0; j < n; j++) {
       const a = A.pts[j], a2 = A.pts[(j + 1) % n], b = Bn.pts[j], b2 = Bn.pts[(j + 1) % n];
       let key = a.seg;
       if (key === 'flat') {
         if (flatZone) continue;
-        key = 'deck';
+        key = 'deckLo';
       }
       let nr;
       if (A.z === Bn.z && !Bn.chev) nr = [0, 0, -1];
@@ -394,7 +485,51 @@ export function buildDestroyer() {
   {
     const R = rings[rings.length - 1].pts;
     const c = [0, 0, STERN];
-    for (let j = 0; j < R.length; j++) B.tri('dark', c, R[j].p, R[(j + 1) % R.length].p, [0, 0, 1]);
+    for (let j = 0; j < R.length; j++) B.tri('edge', c, R[j].p, R[(j + 1) % R.length].p, [0, 0, 1]);
+  }
+  // Zellen der Heckfläche (Vorlage Heckansicht): Randleisten, radiale Rippen mit Feldern außen,
+  // trapezförmige Blöcke um die kleinen Triebwerke, Mittelsäule über und unter dem Haupttriebwerk
+  {
+    const nx = (STERN - CORNER) / HW_END, nL = Math.hypot(nx, 1);
+    const SP = (sx, x, y, off) => [sx * (x + (nx / nL) * off), y, chevZ(x) + off / nL];
+    const top = (x) => topY(x, CORNER, pEnd), bot = (x) => botY(x, CORNER, pEnd);
+    const plate = (key, wallKey, x0, x1, ya, yb, off) => {
+      for (const sx of [1, -1]) {
+        const pts = [[x0, ya(x0)], [x1, ya(x1)], [x1, yb(x1)], [x0, yb(x0)]];
+        B.quad(key, ...pts.map(([x, y]) => SP(sx, x, y, off)), [sx * nx, 0, 1]);
+        if (!wallKey) continue;
+        const cx = (x0 + x1) / 2, cy = (ya(cx) + yb(cx)) / 2;
+        for (let i = 0; i < 4; i++) {
+          const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % 4];
+          B.quad(wallKey, SP(sx, ax, ay, 0), SP(sx, bx, by, 0), SP(sx, bx, by, off), SP(sx, ax, ay, off), [sx * ((ax + bx) / 2 - cx), (ay + by) / 2 - cy, 0]);
+        }
+      }
+    };
+    const k = (v) => () => v;
+    // Randleisten oben und unten
+    plate('wall', 'dark', 0.4, 158, (x) => top(x) - 3.2, (x) => top(x) - 0.2, 1.2);
+    plate('wall', 'dark', 0.4, 158, (x) => bot(x) + 0.2, (x) => bot(x) + 3.2, 1.2);
+    // äußere Zone: Rippen und Felder
+    const ribs = [101, 113, 125, 137, 149];
+    for (const x of ribs) plate('wall', 'dark', x - 0.9, x + 0.9, (xx) => bot(xx) + 3.2, (xx) => top(xx) - 3.2, 2.2);
+    plate('trench', 'trench', 100, 157, k(-0.9), k(0.9), 1.8);
+    for (let i = 0; i < ribs.length; i++) {
+      const xa = ribs[i] + 1.6, xb = (ribs[i + 1] || 158) - 1.6;
+      plate('dark', 'edge', xa, xb, k(1.8), (x) => top(x) - 4, 0.8);
+      plate('dark', 'edge', xa, xb, (x) => bot(x) + 4, k(-1.8), 0.8);
+      // Querrippen in den Feldern
+      plate('dark', null, xa, xb, (x) => top(x) * 0.5 - 0.4, (x) => top(x) * 0.5 + 0.4, 1.1);
+      plate('dark', null, xa, xb, (x) => bot(x) * 0.5 - 0.4, (x) => bot(x) * 0.5 + 0.4, 1.1);
+    }
+    // Trapezblöcke um die kleinen Triebwerke
+    plate('dark', 'trench', 23, 55, k(1.5), (x) => Math.min(26.5, top(x) - 3.2), 2.4);
+    plate('dark', 'trench', 23, 55, (x) => Math.max(-33.5, bot(x) + 3.2), k(-3.5), 2.4);
+    // Mittelsäule über und unter dem Haupttriebwerk
+    plate('dark', 'trench', 0.4, 9, k(17.5), (x) => top(x) - 3.2, 2.6);
+    plate('dark', 'trench', 0.4, 9, (x) => bot(x) + 3.2, k(-25.5), 2.6);
+    for (const y of [22, 27, 32]) plate('dark', null, 1.5, 8, k(y), k(y + 1.6), 2.9);
+    // senkrechte Trennstege zwischen den Triebwerksgruppen
+    for (const x of [14, 60]) plate('trench', 'trench', x - 0.8, x + 0.8, (xx) => bot(xx) + 2.6, (xx) => top(xx) - 2.6, 1.6);
   }
 
   // Flache Kielplatte mit Hangaröffnung (achteckig) und kleinerer Zierluke
@@ -402,18 +537,21 @@ export function buildDestroyer() {
   const holeMain = octo(CAV.min[0], CAV.max[0], CAV.min[2], CAV.max[2], 9);
   const holeSmall = octo(CAV2.min[0], CAV2.max[0], CAV2.min[2], CAV2.max[2], 4);
   {
-    // Zwei ebene Teilplatten: vorne leicht geneigt (mit Zierluke), hinten waagrecht (mit Haupthangar)
+    // Ebene Teilplatten: vorne geneigt (kleine Luke), Mitte waagrecht (Haupthangar), Stufe, hinten tiefer (Kuppel)
     const v2 = (a) => a.map(([x, z]) => new THREE.Vector2(x, z));
     const plate = (outer, hole) => {
-      const tris = THREE.ShapeUtils.triangulateShape(v2(outer), [v2(hole)]);
-      const all = [...outer, ...hole];
+      const tris = THREE.ShapeUtils.triangulateShape(v2(outer), hole ? [v2(hole)] : []);
+      const all = hole ? [...outer, ...hole] : outer;
       for (const [i, j, k] of tris) {
         const P = (q) => [all[q][0], -keelDepth(all[q][1]), all[q][1]];
-        B.tri('deck', P(i), P(j), P(k), [0, -1, 0]);
+        B.tri('deckLo', P(i), P(j), P(k), [0, -1, 0]);
       }
     };
-    plate([[-KEEL_W, FLAT0], [KEEL_W, FLAT0], [KEEL_W, KINK], [-KEEL_W, KINK]], holeSmall);
-    plate([[-KEEL_W, KINK], [KEEL_W, KINK], [KEEL_W, FLAT1], [-KEEL_W, FLAT1]], holeMain);
+    const rect = (z0, z1) => [[-keelW(z0), z0], [keelW(z0), z0], [keelW(z1), z1], [-keelW(z1), z1]];
+    plate(rect(ZF, KINK), holeSmall);
+    plate(rect(KINK, STEP0), holeMain);
+    plate(rect(STEP0, STEP1), null);
+    plate(rect(STEP1, FLAT1), null);
     // Leuchtender Rahmen um beide Öffnungen
     const rim = (poly, w) => {
       for (let i = 0; i < poly.length; i++) {
@@ -428,21 +566,51 @@ export function buildDestroyer() {
     rim(holeSmall.slice().reverse(), -1.4);
   }
 
-  // Schräge Kanten der Unterseiten-Facetten (Vorlage: Linien sternförmig von der Bauchkuppel)
+  // Bänder sternförmig von der Bauchkuppel (Vorlage Unteransicht): schräg nach vorn zur Kante,
+  // schräg nach hinten zu den Heckecken und zwei Linien entlang der Mittelachse zum Heck
   for (const sx of [1, -1]) {
-    surfaceRibbon(B, 'dark', botY, [sx * 30, 140], [sx * 150, 196], 3, -1.1, 24);
-    surfaceRibbon(B, 'dark', botY, [sx * 36, 105], [sx * 100, 10], 3, -1.1, 24);
+    surfaceRibbon(B, 'dark', botY, [sx * 28, Z_DOME + 18], [sx * 150, 197], 4, -1.1, 28);
+    surfaceRibbon(B, 'dark', botY, [sx * 30, Z_DOME - 8], [sx * 99, Z_DOME - 52], 4, -1.1, 20);
+    surfaceRibbon(B, 'dark', botY, [sx * 7, Z_DOME + 31], [sx * 7, 252], 3, -1.0, 24);
     // Mulden mit Geschützen an der Unterseite (Vorlage: je drei Rohre)
-    surfacePatch(B, 'dark', 'dark', botY, { z0: 92, z1: 124, xr: (z) => (sx > 0 ? [74 + (124 - z) * 0.2, 106 - (124 - z) * 0.2] : [-106 + (124 - z) * 0.2, -74 - (124 - z) * 0.2]) }, -0.6, 3, 4);
+    surfacePatch(B, 'dark', 'dark', botY, { z0: 70, z1: 102, xr: (z) => (sx > 0 ? [64 + (102 - z) * 0.2, 94 - (102 - z) * 0.2] : [-94 + (102 - z) * 0.2, -64 - (102 - z) * 0.2]) }, -0.6, 3, 4);
     for (const k of [-1, 0, 1]) {
-      const x = sx * (90 + k * 8), z = 110;
+      const x = sx * (79 + k * 8), z = 88;
       const y = botY(x, z) - 0.6;
       B.box('wall', [x - 2.2, y - 2.2, z - 3], [x + 2.2, y + 1, z + 3]);
       B.box('dark', [x - 1.2, y - 1.6, z - 9], [x - 0.4, y - 0.8, z - 3]);
       B.box('dark', [x + 0.4, y - 1.6, z - 9], [x + 1.2, y - 0.8, z - 3]);
     }
-    // Wartungsplatten hinten an der Unterseite
-    surfacePatch(B, 'deckHi', 'dark', botY, { z0: 150, z1: 178, xr: () => (sx > 0 ? [96, 120] : [-120, -96]) }, -0.8, 3, 3);
+    // Wartungsplatten hinten und große Felder neben dem Kiel
+    outlinedPatch(B, 'deckHi', botY, { z0: 134, z1: 168, xr: () => (sx > 0 ? [88, 114] : [-114, -88]) }, -0.8, 3, 3);
+    outlinedPatch(B, 'deckHi', botY, { z0: -30, z1: 22, xr: (z) => (sx > 0 ? [62 + (22 - z) * 0.1, 84 - (22 - z) * 0.25] : [-84 + (22 - z) * 0.25, -62 - (22 - z) * 0.1]) }, -0.7, 3, 3);
+    outlinedPatch(B, 'deckHi', botY, { z0: -128, z1: -80, xr: (z) => { const w = params(z).hw; return sx > 0 ? [w * 0.62, w * 0.82] : [-w * 0.82, -w * 0.62]; } }, -0.7, 3, 3);
+    outlinedPatch(B, 'deckHi', botY, { z0: -250, z1: -205, xr: (z) => { const w = params(z).hw; return sx > 0 ? [w * 0.3, w * 0.7] : [-w * 0.7, -w * 0.3]; } }, -0.6, 3, 3);
+    outlinedPatch(B, 'deckHi', botY, { z0: 120, z1: 186, xr: () => (sx > 0 ? [40, 66] : [-66, -40]) }, -0.7, 3, 3);
+    // Lüftungsgitter zwischen Hangar und Kuppel (Vorlage: geriffelte Felder neben dem Kielsteg)
+    for (const [xa, xb] of [[6, 18], [21, 31]]) {
+      const x0 = sx > 0 ? xa : -xb, x1 = sx > 0 ? xb : -xa;
+      B.box('dark', [x0, KEEL_Y2 - 0.8, -26], [x1, KEEL_Y2 + 0.2, Z_DOME - 31]);
+      for (let z = -24; z < Z_DOME - 32; z += 3) B.box('wall', [x0 + 0.6, KEEL_Y2 - 1.5, z], [x1 - 0.6, KEEL_Y2 - 0.6, z + 1.2]);
+    }
+    // Leisten entlang der Kielkanten
+    B.box('dark', [sx > 0 ? 40 : -44, KEEL_Y2 - 1, STEP1], [sx > 0 ? 44 : -40, KEEL_Y2 + 0.2, FLAT1 - 4]);
+    B.box('dark', [sx > 0 ? 40 : -44, KEEL_Y - 1, KINK + 4], [sx > 0 ? 44 : -40, KEEL_Y + 0.2, STEP0]);
+  }
+  // Stirnfläche des Kielmoduls: dunkler Schlitz mit hellem Rahmen (Vorlage Frontansicht)
+  B.box('wall', [-21, -27.6, ZF - 3.4], [21, -20.6, ZF - 0.6]);
+  B.box('void', [-18, -25.8, ZF - 3.9], [18, -22.2, ZF - 1.2]);
+  for (const sx of [1, -1]) B.box('dark', [sx * 25 - 1, -28.6, ZF - 2], [sx * 25 + 1, -18.5, ZF + 2]);
+  // Hangarrahmen (grau, abgesetzt) um die Hauptöffnung
+  {
+    const [x0, , z0] = CAV.min, [x1, , z1] = CAV.max;
+    B.box('wall', [x0 - 6, KEEL_Y - 1.2, z0 - 6], [x1 + 6, KEEL_Y + 0.1, z0 - 2.4]);
+    B.box('wall', [x0 - 6, KEEL_Y - 1.2, z1 + 2.4], [x1 + 6, KEEL_Y + 0.1, z1 + 6]);
+    for (const sx of [1, -1]) {
+      B.box('wall', [sx > 0 ? x1 + 2.4 : x0 - 6, KEEL_Y - 1.2, z0 - 2.4], [sx > 0 ? x1 + 6 : x0 - 2.4, KEEL_Y + 0.1, z1 + 2.4]);
+      // Zähne am Rahmen
+      for (let z = z0 + 2; z < z1 - 2; z += 6) B.box('dark', [sx > 0 ? x1 + 3 : x0 - 5.4, KEEL_Y - 1.9, z], [sx > 0 ? x1 + 5.4 : x0 - 3, KEEL_Y - 1.2, z + 2.5]);
+    }
   }
 
   // Zierplatten auf der Oberseite (Vorlage: erhöhte Felder entlang des Grats und große Seitenfelder)
@@ -479,25 +647,34 @@ export function buildDestroyer() {
     for (const x of [hw, hw * 0.5, 0, -hw * 0.5, -hw]) plan.push([x, backZ(x, zMax, m)]);
     for (let i = front.length - 1; i >= 1; i--) plan.push([-front[i][0], front[i][1]]);
     // Wand bis knapp unter die Deckplatte, Deckplatte mit Überstand
-    B.prism(plan, y0, y1 - 1.6, 'wall', null);
+    B.prism(plan, y0, y1 - 1.6, 'tWall', null);
     let cx = 0, cz = 0;
     for (const [x, z] of plan) { cx += x; cz += z; }
     cx /= plan.length;
     cz /= plan.length;
     const off = plan.map(([x, z]) => {
       const dx = x - cx, dz = z - cz, L = Math.hypot(dx, dz) || 1;
-      return [x + (dx / L) * 1.6, z + (dz / L) * 1.6];
+      return [x + (dx / L) * 2.2, z + (dz / L) * 2.2];
     });
-    B.prism(off, y1 - 1.6, y1, 'dark', 'dark');
+    B.prism(off, y1 - 1.6, y1, 'edge', 'edge');
     B.prism(plan, y1, y1 + 0.3, 'dark', 'deck');
-    // Kollision: Vollbreite ab dem Frontpunkt
+    // Kollision: Vollbreite ab dem Frontpunkt, davor Streifen entlang der Bugspitze, hinten schmaler bis zur Heckkante
     const zf = front[front.length - 1][1];
     col([-hw, y0, zf], [hw, y1 - 0.2, backZ(hw, zMax, m)]);
-    if (front.length > 1) {
-      const zt = front[0][1];
-      const x = hw * 0.4;
-      const zx = lerp(zt, front[1][1], clamp(x / front[1][0], 0, 1));
-      if (zf - zx > 4) col([-x, y0, zx], [x, y1 - 0.2, zf]);
+    const zFront = (x) => {
+      for (let i = 0; i < front.length - 1; i++) {
+        const [xa, za] = front[i], [xb, zb] = front[i + 1];
+        if (x <= xb) return lerp(za, zb, clamp((x - xa) / Math.max(xb - xa, 1e-6), 0, 1));
+      }
+      return zf;
+    };
+    for (const f of [0.25, 0.5, 0.75, 1]) {
+      const x = hw * f, zx = zFront(x);
+      if (zf - zx > 2) col([-x, y0, zx], [x, y1 - 0.2, zf]);
+    }
+    for (const f of [0.35, 0.7]) {
+      const x = hw * f;
+      if (backZ(x, zMax, m) - backZ(hw, zMax, m) > 2) col([-x, y0, backZ(hw, zMax, m)], [x, y1 - 0.2, backZ(x, zMax, m)]);
     }
     return plan;
   };
@@ -511,10 +688,10 @@ export function buildDestroyer() {
   for (const sx of [1, -1]) {
     const pl = [[0, 60], [5, 64], [5, 160], [0, 166]].map(([x, z]) => [sx * (80 + x), z]);
     if (sx < 0) pl.reverse();
-    B.prism(pl, 29, 39, 'wall', 'deck');
+    B.prism(pl, 29, 39, 'tWall', 'deck');
     const pl2 = [[0, 100], [4, 104], [4, 200], [0, 206]].map(([x, z]) => [sx * (62 + x), z]);
     if (sx < 0) pl2.reverse();
-    B.prism(pl2, 44, 53, 'wall', 'deck');
+    B.prism(pl2, 44, 53, 'tWall', 'deck');
   }
 
   // Geschützbatterien neben den Aufbauten (Draufsicht 2 × 4)
@@ -528,16 +705,147 @@ export function buildDestroyer() {
     }
   }
 
-  // Kleine Aufbauten auf den Decks (Lüfter, Sensoren)
-  for (const [x, z, w, d, h] of [[0, 120, 8, 14, 3], [-18, 150, 6, 10, 2.5], [18, 150, 6, 10, 2.5], [0, 30, 12, 8, 2.5], [-40, 70, 7, 7, 2], [40, 70, 7, 7, 2]]) {
-    const y = (z < 60 ? 58 : z < 100 ? 70 : 81) + 0.3;
+  // ---------- Oberflächendetails der Aufbauten (Vorlage: Terrassen mit Zusatzblöcken, Kästen und Fensterreihen) ----------
+  const mirrorPlan = (pl) => pl.map(([x, z]) => [-x, z]).reverse();
+  const pad = (plan, y, h, top = 'deckHi', side = 'dark') => {
+    B.prism(plan, y, y + h, side, top);
+    B.prism(mirrorPlan(plan), y, y + h, side, top);
+  };
+  // Seitliche Erker an den Terrassenwänden: [x Wand, y0, y1, [[z0, z1], …]]
+  for (const [xw, y0, y1, spans] of [
+    [100, 20, 27, [[70, 100], [150, 186]]],
+    [80, 29, 42, [[182, 216]]],
+    [62, 44, 56, [[38, 80]]],
+    [48, 58, 68, [[62, 98], [140, 178]]],
+    [34, 70, 79, [[92, 122], [160, 196]]],
+  ]) {
+    for (const [z0, z1] of spans) {
+      for (const sx of [1, -1]) {
+        const xa = sx > 0 ? xw - 1 : -xw - 3.2, xb = sx > 0 ? xw + 3.2 : -xw + 1;
+        B.box('tWall', [xa, y0, z0], [xb, y1 - 1.2, z1], 'py');
+        B.box('dark', [xa - 0.4, y1 - 1.2, z0 - 0.4], [xb + 0.4, y1, z1 + 0.4]);
+        // senkrechte Rippen am Erker
+        for (let z = z0 + 5; z < z1 - 2; z += 7) B.box('dark', [sx > 0 ? xb : xa - 0.6, y0 + 0.5, z], [sx > 0 ? xb + 0.6 : xa, y1 - 1.4, z + 1.2]);
+        col([Math.min(xa, xb), y0, z0], [Math.max(xa, xb), y1, z1]);
+      }
+    }
+  }
+  // Terrasse 2 (Bugkeil vor Terrasse 3): erhöhte Felder und Kästen
+  pad([[6, -24], [30, -4], [30, 8], [6, 8]], 44.3, 1.1);
+  pad([[40, 2], [58, 12], [58, 14], [40, 14]], 44.3, 1.6, 'wall');
+  pad([[66, 30], [76, 30], [76, 50], [66, 50]], 44.3, 2.2, 'wall');
+  pad([[66, 170], [76, 170], [76, 230], [66, 230]], 44.3, 1.2);
+  // Terrasse 3
+  pad([[16, 26], [32, 28], [32, 36], [16, 36]], 58.3, 1.4);
+  for (const z of [118, 150, 182, 214]) pad([[51, z], [58, z], [58, z + 14], [51, z + 14]], 58.3, 2.2, 'wall');
+  // Terrasse 4
+  pad([[8, 52], [24, 54], [24, 62], [8, 62]], 70.3, 1.4);
+  for (const z of [104, 132, 200]) pad([[37, z], [44, z], [44, z + 12], [37, z + 12]], 70.3, 2, 'wall');
+  // Terrasse 5: Dachfirst mit Schrägen und Aufbauten
+  {
+    const roof = loftGeometry([
+      { z: 84, pts: [[12, 85.6], [22, 81.3], [-22, 81.3], [-12, 85.6]] },
+      { z: 162, pts: [[12, 85.6], [22, 81.3], [-22, 81.3], [-12, 85.6]] },
+    ], {});
+    B.geo('wall', roof);
+    col([-17, 81, 84], [17, 85.4, 162]);
+    for (const [x, z, w, d, h] of [[0, 96, 10, 8, 1.6], [0, 120, 6, 16, 2.4], [-7, 146, 4, 8, 1.6], [7, 146, 4, 8, 1.6]]) B.box('dark', [x - w / 2, 85.4, z - d / 2], [x + w / 2, 85.4 + h, z + d / 2]);
+    pad([[24, 78], [31, 80], [31, 100], [24, 100]], 81.3, 1.2);
+    pad([[24, 170], [31, 170], [31, 212], [24, 212]], 81.3, 1.6, 'wall');
+  }
+  for (const [x, z, w, d, h] of [[0, 30, 12, 8, 2.5], [-40, 70, 7, 7, 2], [40, 70, 7, 7, 2]]) {
+    const y = (z < 60 ? 58 : 70) + 0.3;
     B.box('wall', [x - w / 2, y, z - d / 2], [x + w / 2, y + h, z + d / 2]);
+  }
+  // Terrasse 1 außen (neben den Geschützbatterien)
+  for (const sx of [1, -1]) B.box('wall', [sx > 0 ? 84 : -92, 29.3, 170], [sx > 0 ? 92 : -84, 31.5, 184]);
+
+  // ---------- Oberflächendetails des Keilrumpfs ----------
+  // Kasten auf der Oberseite, folgt der Schräge (Unterkante knapp unter der tiefsten Ecke)
+  const topBox = (key, x0, x1, z0, z1, h) => {
+    const ys = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([x, z]) => topY(x, z));
+    B.box(key, [x0, Math.min(...ys) - 0.3, z0], [x1, Math.max(...ys) + h, z1]);
+  };
+  // Plattenfelder entlang der Kanten (Vorlage Draufsicht: segmentiertes Band innerhalb des Randstreifens)
+  for (let z = -290; z < 190; z += 30) {
+    const z1 = z + 23;
+    if (z1 > -100 && z < 34) continue; // dort liegen die großen Seitenfelder
+    for (const sx of [1, -1]) {
+      outlinedPatch(B, 'deckHi', topY, {
+        z0: z, z1,
+        xr: (zz) => {
+          const p = params(zz);
+          const a = Math.max(p.xi - 17, zz > 26 ? 104 : 4), b = p.xi - 3;
+          return sx > 0 ? [a, Math.max(a + 1, b)] : [-Math.max(a + 1, b), -a];
+        },
+      }, 1.0, 2, 2);
+    }
+  }
+  // Verstreute Kästen, Luken und Lüfter (symmetrisch)
+  {
+    const rr = rng(913);
+    const mounts = [];
+    for (const z of [-250, -160, -75, 30, 110, 170]) { const p = params(z); mounts.push([p.xi + p.ins * 0.5, z]); }
+    const inSuper = (x, z) => (z > 26 && x < 106) || (x < 82 && z > -38 + (50 / 60) * x) || (x < 8 && z > -134 && z < -106);
+    let placed = 0;
+    for (let i = 0; i < 600 && placed < 46; i++) {
+      const z = -300 + rr() * 490;
+      const p = params(z);
+      const w = 1.6 + rr() * 4, d = 2 + rr() * 6, h = 0.5 + rr() * 1.0;
+      const x = 3 + rr() * Math.max(1, p.xi - 6 - w);
+      if (x + w > p.xi - 1.5) continue;
+      if (inSuper(x, z) || inSuper(x + w, z + d) || inSuper(x, z + d) || inSuper(x + w, z)) continue;
+      if (mounts.some(([mx, mz]) => Math.abs(mx - x - w / 2) < 10 && Math.abs(mz - z - d / 2) < 10)) continue;
+      const key = rr() < 0.5 ? 'dark' : 'wall';
+      topBox(key, x, x + w, z, z + d, h);
+      topBox(key, -x - w, -x, z, z + d, h);
+      placed++;
+    }
+    // Unterseite: flache Kästen auf den V-Flächen
+    const bBox = (key, x0, x1, z0, z1, h) => {
+      const ys = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([x, z]) => botY(x, z));
+      B.box(key, [x0, Math.min(...ys) - h, z0], [x1, Math.max(...ys) + 0.3, z1]);
+    };
+    placed = 0;
+    for (let i = 0; i < 600 && placed < 26; i++) {
+      const z = -300 + rr() * 480;
+      const p = params(z);
+      const w = 2 + rr() * 6, d = 2 + rr() * 8, h = 0.6 + rr() * 1.0;
+      const xmin = (p.keel > 0 ? p.xj : 4) + 2;
+      const x = xmin + rr() * Math.max(1, p.hw - p.d - 3 - w - xmin);
+      if (x + w > p.hw - p.d - 2) continue;
+      if (Math.hypot(x, z - Z_DOME) < 36) continue;
+      if (z > 60 && z < 110 && x > 58 && x < 100) continue; // Geschützmulden
+      if ([-200, -45, 85, 170].some((mz) => Math.abs(mz - z - d / 2) < 12 && Math.abs(x + w / 2 - (p.xj + (p.hw - p.xj) * 0.45)) < 16)) continue;
+      const bk = rr() < 0.4 ? 'dark' : 'wall';
+      bBox(bk, x, x + w, z, z + d, h);
+      bBox(bk, -x - w, -x, z, z + d, h);
+      placed++;
+    }
+  }
+  // Erhöhte Abschnitte im Seitengraben (Vorlage Seitenansicht: hellere Blöcke im Fensterband)
+  for (const [z0, z1] of [[-176, -112], [-60, -30], [8, 26], [120, 150]]) {
+    for (const sx of [1, -1]) {
+      const n = 6;
+      for (let i = 0; i < n; i++) {
+        const za = lerp(z0, z1, i / n), zb = lerp(z0, z1, (i + 1) / n);
+        const pa = params(za), pb = params(zb);
+        const e = Math.min(pa.E, pb.E) - Math.max(pa.lip, pb.lip) - 0.4;
+        const xa = sx * (pa.hw - 1.4), xb = sx * (pb.hw - 1.4);
+        const xa0 = sx * (pa.hw - pa.d), xb0 = sx * (pb.hw - pb.d);
+        B.quad('wall', [xa, -e, za], [xb, -e, zb], [xb, e, zb], [xa, e, za], [sx, 0, 0]);
+        B.quad('dark', [xa0, e, za], [xb0, e, zb], [xb, e, zb], [xa, e, za], [0, 1, 0]);
+        B.quad('dark', [xa0, -e, za], [xb0, -e, zb], [xb, -e, zb], [xa, -e, za], [0, -1, 0]);
+        if (i === 0) B.quad('dark', [xa0, -e, za], [xa, -e, za], [xa, e, za], [xa0, e, za], [0, 0, -1]);
+        if (i === n - 1) B.quad('dark', [xb0, -e, zb], [xb, -e, zb], [xb, e, zb], [xb0, e, zb], [0, 0, 1]);
+      }
+    }
   }
   // Spitze des Bugs: kleiner Aufbau auf dem Grat
   B.box('wall', [-2.5, topY(0, -120) - 0.5, -130], [2.5, topY(0, -120) + 2.2, -110]);
 
   // Hals des Brückenturms und Rückenrampe zum Heck
-  B.prism([[-11, 168], [11, 168], [13, 200], [-13, 200]], 76, 96, 'wall', null);
+  B.prism([[-11, 168], [11, 168], [13, 200], [-13, 200]], 76, 96, 'tWall', null);
   col([-11, 78, 170], [11, 95, 198]);
   {
     const ramp = loftGeometry([
@@ -560,7 +868,7 @@ export function buildDestroyer() {
     const xi = Math.abs(x) + r + 4;
     const zFace = Math.min(chevZ(Math.max(0, Math.abs(x) - r - 4)), STERN);
     const z0 = chevZ(xi) - 8;
-    B.box('dark', [x - r - 4, y - r - 4, z0], [x + r + 4, y + r + 4, zFace + 2]);
+    B.box('edge', [x - r - 4, y - r - 4, z0], [x + r + 4, y + r + 4, zFace + 2]);
     const zn = zFace + 2;
     const L = r * 0.95;
     const cy = new THREE.CylinderGeometry(r * 1.0, r * 1.12, L, 32, 1, true);
@@ -600,22 +908,29 @@ export function buildDestroyer() {
 
   // ---------- Bauchkuppel ----------
   const domeMat = new THREE.MeshStandardMaterial({ color: 0xd4d7dc, map: deck.map, metalness: 0.45, roughness: 0.45, flatShading: true });
-  const zDome = 125;
   {
-    const collar = new THREE.Mesh(new THREE.SphereGeometry(36, 32, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), mats.dark);
-    collar.scale.set(1, 0.3, 1);
-    collar.position.set(0, -40, zDome);
-    g.add(collar);
-    // Schürze bis in den Rumpf (kein Spalt zwischen Kuppelkragen und V-Unterseite)
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(35.5, 36, 13, 32, 1, true), mats.dark);
-    skirt.position.set(0, -34.5, zDome);
-    g.add(skirt);
-    const inner = new THREE.Mesh(new THREE.SphereGeometry(23, 24, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), domeMat);
-    inner.scale.set(1, 0.6, 1);
-    inner.position.set(0, -42, zDome);
+    // Kragen (flache Halbkugel) mit radialen Rippen, darunter die eigentliche Kuppel
+    const collar = new THREE.SphereGeometry(30, 32, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+    B.geo('dark', collar, new THREE.Matrix4().makeTranslation(0, KEEL_Y2, Z_DOME).multiply(new THREE.Matrix4().makeScale(1, 0.3, 1)));
+    const ySh = (r) => KEEL_Y2 - 9 * Math.sqrt(Math.max(0, 1 - (r / 30) ** 2)) - 0.35;
+    for (let i = 0; i < 16; i++) {
+      const a0 = (i / 16) * Math.PI * 2, c = Math.cos(a0), sn = Math.sin(a0);
+      const w = 0.8;
+      for (let k = 0; k < 4; k++) {
+        const r0 = 20 + k * 2.5, r1 = r0 + 2.5;
+        const P = (r, o) => [c * r - sn * o, ySh(r), Z_DOME + sn * r + c * o];
+        B.quad('wall', P(r0, -w), P(r0, w), P(r1, w), P(r1, -w), [0, -1, 0]);
+      }
+    }
+    const ring = new THREE.TorusGeometry(20.5, 0.9, 6, 32);
+    ring.rotateX(Math.PI / 2);
+    B.geo('wall', ring, new THREE.Matrix4().makeTranslation(0, ySh(20.5) + 0.2, Z_DOME));
+    const inner = new THREE.Mesh(new THREE.SphereGeometry(19, 24, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), domeMat);
+    inner.scale.set(1, 0.62, 1);
+    inner.position.set(0, KEEL_Y2 - 2.5, Z_DOME);
     g.add(inner);
-    col([-15, -54, zDome - 15], [15, -42, zDome + 15]);
-    col([-24, -43.5, zDome - 24], [24, -37, zDome + 24]);
+    col([-13, KEEL_Y2 - 14, Z_DOME - 13], [13, KEEL_Y2 - 4, Z_DOME + 13]);
+    col([-21, KEEL_Y2 - 7, Z_DOME - 21], [21, KEEL_Y2, Z_DOME + 21]);
   }
 
   // ---------- Hangar (Hohlraum im Bauch, Öffnung nach unten) ----------
@@ -638,10 +953,10 @@ export function buildDestroyer() {
   {
     const [x0, y0, z0] = CAV.min, [x1, y1, z1] = CAV.max;
     // Deckenträger quer und längs
-    for (const z of [-66, -50, -34, -18, -2, 12]) B.box('hangarDark', [x0, y1 - 2.4, z - 1.4], [x1, y1, z + 1.4]);
-    for (const x of [-22, 22]) B.box('hangarDark', [x - 1.4, y1 - 2.0, z0], [x + 1.4, y1, z1]);
+    for (let z = z0 + 10; z < z1 - 3; z += 14) B.box('hangarDark', [x0, y1 - 2.4, z - 1.4], [x1, y1, z + 1.4]);
+    for (const x of [-16, 16]) B.box('hangarDark', [x - 1.4, y1 - 2.0, z0], [x + 1.4, y1, z1]);
     // Wandrippen
-    for (let z = z0 + 8; z < z1 - 2; z += 12) {
+    for (let z = z0 + 8; z < z1 - 2; z += 10) {
       B.box('hangarDark', [x0, y0 + 1, z - 0.9], [x0 + 1.4, y1, z + 0.9]);
       B.box('hangarDark', [x1 - 1.4, y0 + 1, z - 0.9], [x1, y1, z + 0.9]);
     }
@@ -651,25 +966,25 @@ export function buildDestroyer() {
       B.box('hangarDark', [xa, y0 + 9, z0], [xb, y0 + 10, z1]);
       B.box('hangarLight', [sx < 0 ? x0 + 3.2 : x1 - 3.5, y0 + 9.2, z0 + 1], [sx < 0 ? x0 + 3.5 : x1 - 3.2, y0 + 9.8, z1 - 1]);
     }
-    // Andockklammern für Jäger an der Decke (vorderer Bereich)
-    for (const z of [-58, -42, -26, -10]) {
-      for (const x of [-11, 11]) {
+    // Andockklammern für Jäger an der Decke (vorderer Bereich, vor dem Reaktor)
+    for (let z = z0 + 12; z < z1 - 26; z += 14) {
+      for (const x of [-8, 8]) {
         B.box('hangarDark', [x - 3, y1 - 4.5, z - 2], [x + 3, y1 - 2.4, z + 2]);
         B.box('hangarLight', [x - 2, y1 - 4.8, z - 1], [x + 2, y1 - 4.5, z + 1]);
       }
     }
-    // Lampenfelder an der Decke und Lichtband an der Rückwand
-    for (const z of [-58, -26, 6]) B.box('hangarLight', [-4, y1 - 0.4, z - 5], [4, y1 - 0.1, z + 5]);
+    // Lampenfelder an der Decke und Lichtbänder an Vorder- und Rückwand
+    for (const z of [z0 + 17, z0 + 45]) B.box('hangarLight', [-3, y1 - 0.4, z - 5], [3, y1 - 0.1, z + 5]);
     B.box('hangarLight', [x0 + 4, y0 + 2, z1 - 0.6], [x1 - 4, y0 + 3, z1 - 0.2]);
     B.box('hangarLight', [x0 + 4, y0 + 2, z0 + 0.2], [x1 - 4, y0 + 3, z0 + 0.6]);
   }
   const hl = new THREE.PointLight(0xff6a30, 3, 150, 1.2);
-  hl.position.set(0, -24, -20);
+  hl.position.set(0, -24, (CAV.min[2] + CAV.max[2]) / 2);
   g.add(hl);
 
   // Reaktorkern hängt an der Decke im hinteren Hangarteil
   const reactorGroup = new THREE.Group();
-  reactorGroup.position.set(0, -23.5, 29);
+  reactorGroup.position.set(0, -23.5, CAV.max[2] - 12);
   const coreMat = new THREE.MeshStandardMaterial({ color: 0x331100, emissive: 0xff8a20, emissiveIntensity: 2.5 });
   const reactorCore = new THREE.Mesh(new THREE.IcosahedronGeometry(6.5, 1), coreMat);
   reactorGroup.add(reactorCore);
@@ -750,7 +1065,7 @@ export function buildDestroyer() {
     dome.position.set(x, 134, z);
     dg.add(dome);
     g.add(dg);
-    shieldGens.push({ object: dg, center: new THREE.Vector3(x, 132, z), radius: 10.5 });
+    shieldGens.push({ object: dg, center: new THREE.Vector3(x, 132, z), radius: 11.5 });
     col([x - 5.8, 122.5, z - 5.8], [x + 5.8, 139.5, z + 5.8]);
   }
 
@@ -759,32 +1074,33 @@ export function buildDestroyer() {
   hangarGroup.name = 'hangarSystem';
   {
     const HB = new Buckets(units);
-    HB.box('dark', [-26, KEEL_Y - 4, 48], [26, KEEL_Y, 58]);
-    HB.box('wall', [-18, KEEL_Y - 6, 50], [18, KEEL_Y - 4, 56]);
-    for (const x of [-20, 20]) HB.box('dark', [x - 2, KEEL_Y - 9, 51], [x + 2, KEEL_Y - 4, 55]);
-    HB.box('frame', [-24, KEEL_Y - 4.3, 47.6], [24, KEEL_Y - 3.9, 48]);
+    const zc = HS_Z;
+    HB.box('dark', [-14, KEEL_Y - 4, zc - 4.5], [14, KEEL_Y, zc + 4.5]);
+    HB.box('wall', [-10, KEEL_Y - 6, zc - 3], [10, KEEL_Y - 4, zc + 3]);
+    for (const x of [-12, 12]) HB.box('dark', [x - 1.6, KEEL_Y - 8, zc - 2.5], [x + 1.6, KEEL_Y - 4, zc + 2.5]);
+    HB.box('frame', [-13, KEEL_Y - 4.3, zc - 4.9], [13, KEEL_Y - 3.9, zc - 4.5]);
     HB.build(hangarGroup, mats);
     const projGeo = [];
-    for (const x of [-12, 0, 12]) {
-      const c = new THREE.CylinderGeometry(2.6, 3.4, 3, 14);
-      c.translate(x, KEEL_Y - 7.5, 53);
+    for (const x of [-6, 0, 6]) {
+      const c = new THREE.CylinderGeometry(2.2, 2.9, 3, 14);
+      c.translate(x, KEEL_Y - 7.5, zc);
       projGeo.push(c);
     }
     hangarGroup.add(new THREE.Mesh(mergeGeometries(fixAttrs(projGeo)), mats.nozzle));
     const lensGeo = [];
-    for (const x of [-12, 0, 12]) {
-      const c = new THREE.CircleGeometry(2.3, 16);
+    for (const x of [-6, 0, 6]) {
+      const c = new THREE.CircleGeometry(1.9, 16);
       c.rotateX(Math.PI / 2);
-      c.translate(x, KEEL_Y - 9.1, 53);
+      c.translate(x, KEEL_Y - 9.1, zc);
       lensGeo.push(c);
     }
     hangarGroup.add(new THREE.Mesh(mergeGeometries(fixAttrs(lensGeo)), glowMaterial(0xff7a30)));
-    const sp = glowSprite(0xff6a28, 14);
-    sp.position.set(0, KEEL_Y - 10, 53);
+    const sp = glowSprite(0xff6a28, 12);
+    sp.position.set(0, KEEL_Y - 10, zc);
     hangarGroup.add(sp);
   }
   g.add(hangarGroup);
-  col([-25, KEEL_Y - 3.8, 48.5], [25, KEEL_Y, 57.5]);
+  col([-14, KEEL_Y - 3.8, HS_Z - 4.5], [14, KEEL_Y, HS_Z + 4.5]);
 
   // ---------- Kollisionsquader des Keilrumpfs ----------
   const cavities = [CAV, CAV2].map((c) => [c.min, c.max]);
@@ -810,7 +1126,7 @@ export function buildDestroyer() {
     }
     for (const [p, q] of list) col(p, q);
   };
-  const SL = [-310, -270, -235, -200, -165, -135, -105, -75, -45, -15, 15, 45, 60, 85, 110, 140, 170, 200];
+  const SL = [-310, -270, -235, -210, ZF, -170, KINK, -125, -100, -78, -56, STEP0, STEP1, -10, 15, 45, 75, FLAT1, 120, KEEL_END, 170, 200];
   for (let i = 0; i < SL.length - 1; i++) {
     const za = SL[i], zb = SL[i + 1];
     const pa = params(za, notchAt(za, false)), pb = params(zb, notchAt(zb, false));
@@ -820,16 +1136,16 @@ export function buildDestroyer() {
     // Seitengraben-Band
     const e = Math.min(pa.E - pa.lip, pb.E - pb.lip);
     if (hw > 8) pushCut([-(hw - Math.max(pa.d, pb.d)), -e, za], [hw - Math.max(pa.d, pb.d), e, zb]);
-    for (const f of hw > 30 ? [0.22, 0.55, 0.85] : [0.4, 0.8]) {
+    for (const f of hw > 30 ? [0.16, 0.32, 0.48, 0.63, 0.77, 0.88, 0.96] : [0.4, 0.8]) {
       const x = hw * f;
       const t = tY(x), b = bY(x);
       if (t - b > 1) pushCut([-x, b, za], [x, t, zb]);
     }
   }
   // Pfeilförmiges Heckstück
-  for (const [za, zb] of [[200, 222], [222, 242], [242, 256]]) {
+  for (const [za, zb] of [[200, 208], [208, 216], [216, 224], [224, 232], [232, 240], [240, 248], [248, 256]]) {
     const L = HW_END * (1 - (zb - CORNER) / (STERN - CORNER)) * 0.98;
-    for (const f of [0.3, 0.65, 0.95]) {
+    for (const f of [0.3, 0.6, 0.82, 0.97]) {
       const x = L * f;
       const t = topY(x, CORNER, pEnd), b = botY(x, CORNER, pEnd);
       if (x > pEnd.hw - pEnd.d) continue;
@@ -868,7 +1184,7 @@ export function buildDestroyer() {
   turretMounts.push({ pos: [-96, 29.3, 196], up: [0, 1, 0] }, { pos: [96, 29.3, 196], up: [0, 1, 0] });
   turretMounts.push({ pos: [-55, 58.3, 60], up: [0, 1, 0] }, { pos: [55, 58.3, 60], up: [0, 1, 0] });
   // Seitengraben (Wand des Grabens)
-  for (const z of [-140, -20, 110]) {
+  for (const z of [-90, -20, 100]) {
     const p = params(z);
     for (const sx of [1, -1]) turretMounts.push({ pos: r3([sx * (p.hw - p.d), 0, z]), up: [sx, 0, 0] });
   }
@@ -885,12 +1201,12 @@ export function buildDestroyer() {
   g.userData.colliders = colliders;
   g.userData.hangar = { min: new THREE.Vector3(...CAV.min), max: new THREE.Vector3(...CAV.max) };
   g.userData.reactor = { group: reactorGroup, core: reactorCore, mat: coreMat, glow: rGlow, radius: 9 };
-  g.userData.launch = { pos: new THREE.Vector3(0, -27, -30), dir: new THREE.Vector3(0, -1, -0.35).normalize() };
+  g.userData.launch = { pos: new THREE.Vector3(0, -27, CAV.min[2] + 36), dir: new THREE.Vector3(0, -1, -0.35).normalize() };
   g.userData.turretMounts = turretMounts;
   g.userData.subsystems = {
     bridge: { object: bridgeGroup, center: new THREE.Vector3(0, 107, 181), radius: 30 },
     shieldGens,
-    hangarSystem: { object: hangarGroup, center: new THREE.Vector3(0, KEEL_Y - 5, 53), radius: 12 },
+    hangarSystem: { object: hangarGroup, center: new THREE.Vector3(0, KEEL_Y - 5.5, HS_Z), radius: 16 },
   };
   g.userData.engines = engines;
   // Radius der Hüllkugel um den Ursprung

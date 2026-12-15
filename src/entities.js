@@ -28,6 +28,9 @@ export function segmentSphere(a, b, c, r) {
 }
 
 // ---------- Statischer Rumpf aus Quadern (Träger, Zerstörer, Station) ----------
+const GRID_MARGIN = 20;
+const EMPTY = [];
+
 export class StaticHull {
   constructor(group) {
     this.group = group;
@@ -39,7 +42,51 @@ export class StaticHull {
     this.center = new THREE.Vector3();
     this.inv = new THREE.Matrix4();
     this.normalMat = new THREE.Matrix3();
+    this.buildGrid();
     this.refresh();
+  }
+
+  // Raster über die Kollisionsquader: jede Zelle kennt die Quader, die sie (um GRID_MARGIN erweitert) berühren.
+  // Abfragen mit kleinem Radius prüfen so nur wenige Quader statt aller (Station/Zerstörer haben Hunderte).
+  buildGrid() {
+    const cs = this.colliders;
+    if (!cs || cs.length < 24) {
+      this.grid = null;
+      return;
+    }
+    const M = GRID_MARGIN;
+    const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (const c of cs) {
+      min.min(c.min);
+      max.max(c.max);
+    }
+    min.subScalar(M);
+    max.addScalar(M);
+    const n = [12, 12, 12];
+    const size = new THREE.Vector3().subVectors(max, min);
+    const cell = [size.x / n[0], size.y / n[1], size.z / n[2]];
+    const cells = new Array(n[0] * n[1] * n[2]);
+    for (let i = 0; i < cells.length; i++) cells[i] = [];
+    const idx = (v, a) => Math.max(0, Math.min(n[a] - 1, Math.floor((v - min.getComponent(a)) / cell[a])));
+    for (const c of cs) {
+      const i0 = idx(c.min.x - M, 0), i1 = idx(c.max.x + M, 0);
+      const j0 = idx(c.min.y - M, 1), j1 = idx(c.max.y + M, 1);
+      const k0 = idx(c.min.z - M, 2), k1 = idx(c.max.z + M, 2);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) cells[(i * n[1] + j) * n[2] + k].push(c);
+    }
+    this.grid = { min, max, n, cell, cells };
+  }
+
+  // Kandidaten-Quader für einen lokalen Punkt mit Radius r (lokale Einheiten)
+  candidates(l, r) {
+    const G = this.grid;
+    if (!G || r > GRID_MARGIN) return this.colliders;
+    if (l.x < G.min.x || l.y < G.min.y || l.z < G.min.z || l.x >= G.max.x || l.y >= G.max.y || l.z >= G.max.z) return EMPTY;
+    const i = Math.min(G.n[0] - 1, Math.floor((l.x - G.min.x) / G.cell[0]));
+    const j = Math.min(G.n[1] - 1, Math.floor((l.y - G.min.y) / G.cell[1]));
+    const k = Math.min(G.n[2] - 1, Math.floor((l.z - G.min.z) / G.cell[2]));
+    return G.cells[(i * G.n[1] + j) * G.n[2] + k];
   }
 
   refresh() {
@@ -63,7 +110,7 @@ export class StaticHull {
     if (!this.near(p, r)) return false;
     const l = this.toLocal(p, _v1);
     r /= this.scale;
-    for (const c of this.colliders) {
+    for (const c of this.candidates(l, r)) {
       if (l.x > c.min.x - r && l.x < c.max.x + r && l.y > c.min.y - r && l.y < c.max.y + r && l.z > c.min.z - r && l.z < c.max.z + r) return true;
     }
     return false;
@@ -77,7 +124,7 @@ export class StaticHull {
     let hitNormal = null;
     for (let iter = 0; iter < 3; iter++) {
       let best = null;
-      for (const c of this.colliders) {
+      for (const c of this.candidates(l, r)) {
         if (l.x <= c.min.x - r || l.x >= c.max.x + r || l.y <= c.min.y - r || l.y >= c.max.y + r || l.z <= c.min.z - r || l.z >= c.max.z + r) continue;
         const pens = [
           [l.x - (c.min.x - r), -1, 0, 0],
@@ -153,6 +200,18 @@ export class Player {
     this.input = { pitch: 0, yaw: 0, roll: 0 };
     this.boost = CONFIG.player.boostMax;
     this.boosting = false;
+    this.drifting = false;
+    this.driftAfter = 0;
+    this.moveDir = this.moveDir || new THREE.Vector3();
+    this.moveDir.set(0, 0, 0);
+    // Energieverteilung [Antrieb, Waffen, Schilde]
+    this.power = [2, 2, 2];
+    this.powerTarget = [2, 2, 2];
+    this.powerMode = 'balance';
+    this.countermeasures = CONFIG.countermeasure.max;
+    this.cmCd = 0;
+    this.lockWarn = 0; // 0..1: Fortschritt der stärksten feindlichen Zielerfassung
+    this.jamUntil = 0; // bis zu dieser Spielzeit stört der letzte Täuschkörper die Zielerfassung
     this.inHangar = false;
     this.lastDamage = -99;
     this.target = null;
@@ -165,6 +224,34 @@ export class Player {
     this.reset();
     this.mesh.position.copy(pos);
     this.mesh.quaternion.setFromUnitVectors(FWD, dir.clone().normalize());
+  }
+
+  // Energie: Faktor je System (Einheiten / 2)
+  powerFactor(i) {
+    return this.power[i] / 2;
+  }
+
+  setPower(mode) {
+    const pr = CONFIG.power.presets[mode];
+    if (!pr) return;
+    this.powerMode = mode;
+    this.powerTarget = pr.slice();
+  }
+
+  get engineMul() {
+    return 1 - CONFIG.power.speedPerFactor + CONFIG.power.speedPerFactor * this.powerFactor(0);
+  }
+
+  get weaponMul() {
+    return 1 - CONFIG.power.damagePerFactor + CONFIG.power.damagePerFactor * this.powerFactor(1);
+  }
+
+  get maxShield() {
+    return CONFIG.player.shieldMax * (1 - CONFIG.power.shieldPerFactor + CONFIG.power.shieldPerFactor * this.powerFactor(2));
+  }
+
+  getWorldPos(out) {
+    return out.copy(this.mesh.position);
   }
 
   // Wendigkeit 0..1 je nach Geschwindigkeit (Kurvenbereich = 1)
@@ -180,10 +267,26 @@ export class Player {
 
   updateFlight(dt, input, settings) {
     const P = CONFIG.player;
+    const D = CONFIG.drift;
     const sens = settings.sensitivity;
     const inv = settings.invertPitch ? -1 : 1;
+    // Energie langsam umverteilen
+    for (let i = 0; i < 3; i++) {
+      const d = this.powerTarget[i] - this.power[i];
+      this.power[i] += Math.sign(d) * Math.min(Math.abs(d), CONFIG.power.blend * dt);
+    }
+    const braking = input.value('brake') > 0.3;
+    // Drift: Boost + Bremse bei Tempo – Flugrichtung bleibt, die Nase dreht frei
+    const wantDrift = input.value('boost') > 0.3 && braking && this.boost > 0 && !this.inHangar;
+    if (wantDrift && (this.drifting || this.speed > D.minSpeed)) {
+      if (!this.drifting) this.forward(this.moveDir);
+      this.drifting = true;
+    } else {
+      if (this.drifting) this.driftAfter = 0.7;
+      this.drifting = false;
+    }
     // Wendigkeit hängt vom Tempo ab: im Kurvenbereich (mittlerer Schub) am engsten
-    const man = this.maneuver();
+    const man = this.drifting ? D.turnMul : this.maneuver();
     const tPitch = input.axis('pitchUp', 'pitchDown') * P.pitchRate * sens * inv * man;
     const tYaw = input.axis('yawLeft', 'yawRight') * P.yawRate * sens * man;
     const tRoll = input.axis('rollLeft', 'rollRight') * P.rollRate * sens;
@@ -195,26 +298,43 @@ export class Player {
     _q1.setFromEuler(_e1.set(this.angVel.x * dt, this.angVel.y * dt, this.angVel.z * dt, 'XYZ'));
     this.mesh.quaternion.multiply(_q1).normalize();
 
-    // Schub
+    // Schub (Antriebsenergie erhöht Höchst- und Boosttempo)
+    const em = this.engineMul;
     this.throttle += input.axis('throttleUp', 'throttleDown') * 0.7 * dt;
-    const braking = input.value('brake') > 0.3;
-    if (braking) this.throttle -= 1.2 * dt;
+    if (braking && !this.drifting) this.throttle -= 1.2 * dt;
     this.throttle = Math.max(0, Math.min(1, this.throttle));
-    let target = this.throttle * P.maxSpeed;
+    let target = this.throttle * P.maxSpeed * em;
     this.boosting = false;
-    if (input.value('boost') > 0.3 && this.boost > 0) {
-      target = P.boostSpeed;
-      this.boosting = true;
-      this.boost = Math.max(0, this.boost - P.boostDrain * dt);
+    if (this.drifting) {
+      // Im Drift gleitet der Jäger mit leicht sinkendem Tempo weiter
+      this.boost = Math.max(0, this.boost - D.boostDrain * dt);
+      this.speed = Math.max(0, this.speed - D.decel * dt);
     } else {
-      this.boost = Math.min(P.boostMax, this.boost + P.boostRegen * dt);
+      if (input.value('boost') > 0.3 && this.boost > 0) {
+        target = P.boostSpeed * em;
+        this.boosting = true;
+        this.boost = Math.max(0, this.boost - P.boostDrain * dt);
+      } else {
+        this.boost = Math.min(P.boostMax, this.boost + P.boostRegen * this.powerFactor(0) * dt);
+      }
+      if (braking) target = 0;
+      const acc = (this.boosting ? P.accel * 1.8 : P.accel) * (braking ? 1.5 : 1);
+      if (this.speed < target) this.speed = Math.min(target, this.speed + acc * dt);
+      else this.speed = Math.max(target, this.speed - acc * dt);
     }
-    if (braking) target = 0;
-    const acc = (this.boosting ? P.accel * 1.8 : P.accel) * (braking ? 1.5 : 1);
-    if (this.speed < target) this.speed = Math.min(target, this.speed + acc * dt);
-    else this.speed = Math.max(target, this.speed - acc * dt);
 
-    this.forward(this.vel).multiplyScalar(this.speed);
+    // Flugrichtung: normal die Nase; im Drift bleibt sie stehen und folgt danach weich nach
+    const fwd = this.forward(_v4);
+    if (!this.drifting) {
+      if (this.driftAfter > 0 && this.moveDir.lengthSq() > 0.5) {
+        this.driftAfter -= dt;
+        this.moveDir.lerp(fwd, 1 - Math.exp(-5 * dt));
+        // Fast entgegengesetzte Richtungen heben sich beim Mischen auf – dann direkt der Nase folgen
+        if (this.moveDir.lengthSq() < 0.01) this.moveDir.copy(fwd);
+        else this.moveDir.normalize();
+      } else this.moveDir.copy(fwd);
+    }
+    this.vel.copy(this.moveDir).multiplyScalar(this.speed);
     this.mesh.position.addScaledVector(this.vel, dt);
 
     // Triebwerksflammen
@@ -486,6 +606,8 @@ export class EnemyFighter extends AIShip {
     this.mode = 'launch';
     this.timer = 2.2;
     this.retarget = 0;
+    this.lock = 0; // Zielerfassung des Spielers für Lenkraketen (Sekunden)
+    this.missileCd = 6 + Math.random() * 8;
 
     const L = cruiser.group.userData.launch;
     const p = L.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 20, 0, (Math.random() - 0.5) * 40));
@@ -531,8 +653,10 @@ export class EnemyFighter extends AIShip {
     this.evadeTimer -= dt;
     this.mergeTimer -= dt;
     this.retarget -= dt;
+    this.missileCd -= dt;
     let speed = this.cruise;
     this.canFire = false;
+    let locking = false;
 
     if (this.mode === 'launch') {
       desired.copy(this.fwd);
@@ -571,8 +695,25 @@ export class EnemyFighter extends AIShip {
           _v3.copy(t.pos).addScaledVector(t.vel, (dist / E.laserSpeed) * this.skill).sub(this.pos).normalize();
           this.fireAt(game, _v3, game.enemyLasers, E.laserDamage, E.laserSpeed);
         }
+        // Jäger (keine Bomber) erfassen den Spieler und feuern Lenkraketen
+        if (t === game.player && !this.bomber && game.player.alive && !game.player.inHangar) {
+          const M = CONFIG.enemyMissile;
+          _v3.subVectors(t.pos, this.pos);
+          const dist = _v3.length();
+          const jammed = game.time < (game.player.jamUntil || 0);
+          if (!jammed && dist < M.lockRange && this.fwd.dot(_v3.divideScalar(dist || 1)) > M.lockCone) {
+            locking = true;
+            this.lock += dt;
+            if (this.lock >= M.lockTime && this.missileCd <= 0 && game.fireEnemyMissile(this)) {
+              this.lock = 0;
+              this.missileCd = M.cooldown * (0.8 + Math.random() * 0.5);
+            }
+          }
+        }
       }
     }
+    if (!locking) this.lock = Math.max(0, this.lock - dt * 2);
+    else if (game.player) game.player.lockWarn = Math.max(game.player.lockWarn, Math.min(1, this.lock / CONFIG.enemyMissile.lockTime));
     this.avoid(desired, game, this.mode === 'launch' ? this.cruiser.hull : null, game.fighters);
     this.move(desired, speed, dt, game, this.evadeTimer > 0 ? 1.25 : 1);
     this.updateEngines();
@@ -1271,7 +1412,9 @@ export class Wreck {
 
 // ---------- Rakete ----------
 export class Missile {
-  constructor(scene, pos, dir, target, baseSpeed) {
+  constructor(scene, pos, dir, target, baseSpeed, cfg = CONFIG.missile, color = 0xffa050) {
+    this.cfg = cfg;
+    this.color = color;
     this.mesh = buildMissile();
     this.scene = scene;
     scene.add(this.mesh);
@@ -1280,14 +1423,14 @@ export class Missile {
     this.dir = dir.clone().normalize();
     this.target = target;
     this.speed = Math.max(60, baseSpeed);
-    this.life = CONFIG.missile.life;
+    this.life = cfg.life;
     this.alive = true;
     this.mesh.quaternion.setFromUnitVectors(FWD, this.dir);
     this.arm = 0.15; // kurze Zeit ohne Lenkung
   }
 
   update(dt, game) {
-    const M = CONFIG.missile;
+    const M = this.cfg;
     this.life -= dt;
     this.arm -= dt;
     this.speed = Math.min(M.speed, this.speed + 260 * dt);
@@ -1303,7 +1446,7 @@ export class Missile {
     this.prev.copy(this.mesh.position);
     this.mesh.position.addScaledVector(this.dir, this.speed * dt);
     this.mesh.quaternion.setFromUnitVectors(FWD, this.dir);
-    if (Math.random() < 0.9) game.effects.trail(this.mesh.position, 0xffa050, 0.6);
+    if (Math.random() < 0.9) game.effects.trail(this.mesh.position, this.color, 0.6);
     if (this.life <= 0) game.explodeMissile(this, null);
   }
 

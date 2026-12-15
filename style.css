@@ -68,6 +68,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #hud.cockpit #panel-left, #hud.cockpit #panel-right, #hud.cockpit #radar { display: none; }
 #radar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); }
 
+/* Energieverteilung, Täuschkörper, Raketenwarnung, Drift */
+#power { top: 64px; right: 22px; bottom: auto; width: 210px; padding: 6px 12px; }
+.pw-row { display: flex; justify-content: space-between; align-items: center; margin: 3px 0; }
+.pw-row.cm { margin-top: 6px; }
+.pw-row b { color: #fff; }
+.pips { display: flex; gap: 3px; }
+.pip { width: 12px; height: 8px; border: 1px solid rgba(120,200,255,0.45); background: rgba(255,255,255,0.06); }
+.pip.on { background: #6ad8ff; box-shadow: 0 0 5px #3fc8ff; }
+#pw-e .pip.on { background: #ffb040; box-shadow: 0 0 5px #ff9020; }
+#pw-w .pip.on { background: #ff6a50; box-shadow: 0 0 5px #ff4030; }
+#missile-warn { position: absolute; top: 112px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 18px; font-weight: bold;
+  letter-spacing: 3px; padding: 4px 16px; border: 2px solid currentColor; border-radius: 4px; background: rgba(40,0,0,0.35); }
+#missile-warn.lock { color: #ffd040; }
+#missile-warn.incoming { color: #ff4030; animation: blink 0.35s infinite; }
+#drift-ind { position: absolute; top: 56%; left: 50%; transform: translateX(-50%); font-size: 14px; letter-spacing: 6px; color: #8fe8ff; }
+
 /* ---------- Menüs ---------- */
 .menu { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at center, rgba(0,10,25,0.55), rgba(0,0,0,0.85)); text-align: center; padding: 20px; }

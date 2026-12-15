@@ -97,6 +97,8 @@ export class Game {
     this.station = null;
     this.wrecks = [];
     this.missiles = [];
+    this.enemyMissiles = [];
+    this.flares = [];
     this.hulls = [];
     this.endReason = '';
 
@@ -124,10 +126,13 @@ export class Game {
     for (const w of this.wingmen) w.dispose();
     this.wingmen = [];
     for (const m of this.missiles) m.dispose();
+    for (const m of this.enemyMissiles) m.dispose();
     for (const w of this.wrecks) w.dispose();
     this.cruisers = [];
     this.fighters = [];
     this.missiles = [];
+    this.enemyMissiles = [];
+    this.flares = [];
     this.wrecks = [];
     this.hulls = [];
     this.playerLasers.clear();
@@ -265,7 +270,8 @@ export class Game {
       if (dist < 900 && toLead.normalize().dot(fwd) > 0.985) aim = lead;
     }
     const dir = aim.clone().sub(muzzle).normalize();
-    this.playerLasers.fire(muzzle, dir, L.speed, L.life, L.damage, 'player', p.vel);
+    // Waffenenergie erhöht den Schaden
+    this.playerLasers.fire(muzzle, dir, L.speed, L.life, L.damage * p.weaponMul, 'player', p.vel);
     this.audio.laser(false);
   }
 
@@ -288,6 +294,84 @@ export class Game {
     this.missiles.push(m);
     this.audio.missile();
     if (p.missiles === 0) this.hud.message('Letzte Rakete abgefeuert!', 2, 'warn');
+  }
+
+  // Feindlicher Jäger feuert eine Lenkrakete auf den Spieler (false, wenn schon genug unterwegs)
+  fireEnemyMissile(f) {
+    const M = CONFIG.enemyMissile;
+    const p = this.player;
+    if (!p.alive || this.playerInOwnHangar) return false;
+    if (this.enemyMissiles.filter((m) => m.alive).length >= M.maxActive) return false;
+    const start = f.mesh.userData.missileMuzzle ? f.mesh.userData.missileMuzzle.clone().applyMatrix4(f.mesh.matrixWorld) : f.pos.clone();
+    const m = new Missile(this.scene, start, f.fwd, p, f.speed + 30, M, 0xff5040);
+    m.shooter = f;
+    this.enemyMissiles.push(m);
+    this.audio.missile();
+    this.hud.message('RAKETE IM ANFLUG! Täuschkörper mit ' + this.hud.bindingHint('countermeasure') + '!', 2.5, 'alert', 'incoming');
+    return true;
+  }
+
+  // Täuschkörper: lenkt alle anfliegenden Raketen ab und bricht feindliche Zielerfassungen
+  fireCountermeasure() {
+    const p = this.player;
+    if (p.cmCd > 0) return;
+    if (p.countermeasures <= 0) {
+      this.audio.denied();
+      this.hud.message('Keine Täuschkörper mehr – Hangar des Trägers füllt auf', 2, 'warn', 'cm');
+      p.cmCd = 0.5;
+      return;
+    }
+    p.countermeasures--;
+    p.cmCd = CONFIG.countermeasure.cooldown;
+    // Leuchtkörper: treibt langsam hinter dem Jäger zurück und zieht die Raketen auf sich
+    const flare = {
+      alive: true,
+      pos: p.forward(new THREE.Vector3()).multiplyScalar(-10).add(p.pos),
+      vel: p.vel.clone().multiplyScalar(0.25),
+      life: CONFIG.countermeasure.flareLife,
+      getWorldPos(out) {
+        return out.copy(this.pos);
+      },
+    };
+    this.flares.push(flare);
+    let broken = 0;
+    for (const m of this.enemyMissiles) {
+      if (m.alive && m.target === p) {
+        m.target = flare;
+        m.decoyed = true;
+        broken++;
+      }
+    }
+    for (const f of this.fighters) f.lock = 0;
+    p.jamUntil = this.time + CONFIG.countermeasure.jamTime;
+    const back = flare.pos;
+    for (let i = 0; i < 4; i++) {
+      _v2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(10).add(back);
+      this.effects.flash(_v2.clone(), 6);
+      this.effects.sparks(_v2.clone(), 0xffe0a0, 14);
+    }
+    this.audio.beep(1500, 0.12, 0.25, 'square');
+    this.hud.message(broken ? 'Täuschkörper – ' + broken + (broken > 1 ? ' Raketen' : ' Rakete') + ' abgelenkt!' : 'Täuschkörper ausgestoßen (' + p.countermeasures + ' übrig)', 2, 'good', 'cm');
+  }
+
+  // Energieverteilung umschalten
+  powerControls(input) {
+    const p = this.player;
+    const modes = [
+      ['powerEngines', 'engines', 'Energie: ANTRIEB – mehr Tempo und Boost'],
+      ['powerWeapons', 'weapons', 'Energie: WAFFEN – mehr Laserschaden, schnellere Kühlung'],
+      ['powerShields', 'shields', 'Energie: SCHILDE – stärkere Schilde, schnelleres Aufladen'],
+      ['powerBalance', 'balance', 'Energie: AUSGEGLICHEN'],
+    ];
+    for (const [action, mode, text] of modes) {
+      if (input.pressed(action)) {
+        // Erneutes Drücken des aktiven Systems schaltet zurück auf ausgeglichen
+        const next = p.powerMode === mode && mode !== 'balance' ? 'balance' : mode;
+        p.setPower(next);
+        this.hud.message(next === mode ? text : 'Energie: AUSGEGLICHEN', 1.8, 'good', 'power');
+        this.audio.beep(next === 'balance' ? 660 : 880, 0.08, 0.2, 'triangle');
+      }
+    }
   }
 
   isLockable(t) {
@@ -649,18 +733,23 @@ export class Game {
       // Waffen
       p.laserCd -= dt;
       p.missileCd -= dt;
-      p.heat = Math.max(0, p.heat - CONFIG.laser.coolRate * dt * (input.value('fireLaser') > 0.3 ? 0.35 : 1));
+      p.cmCd -= dt;
+      this.powerControls(input);
+      // Waffenenergie beschleunigt die Kühlung
+      p.heat = Math.max(0, p.heat - CONFIG.laser.coolRate * p.powerFactor(1) * dt * (input.value('fireLaser') > 0.3 ? 0.35 : 1));
       if (p.overheated && p.heat <= CONFIG.laser.overheatResume) p.overheated = false;
       if (p.alive && input.value('fireLaser') > 0.3) this.firePlayerLaser();
       if (p.alive && input.pressed('fireMissile')) this.firePlayerMissile();
+      if (p.alive && input.pressed('countermeasure')) this.fireCountermeasure();
       if (input.pressed('nextTarget')) this.cycleTarget();
       this.autoTarget();
       this.squadCommands(input);
 
       // Schild-Regeneration
       if (this.time - p.lastDamage > CONFIG.player.shieldRegenDelay) {
-        p.shield = Math.min(CONFIG.player.shieldMax, p.shield + CONFIG.player.shieldRegenRate * dt);
+        p.shield = Math.min(p.maxShield, p.shield + CONFIG.player.shieldRegenRate * p.powerFactor(2) * dt);
       }
+      if (p.shield > p.maxShield) p.shield = p.maxShield;
       this.audio.setEngine(true, p.speed / CONFIG.player.boostSpeed, p.boosting);
     } else {
       this.audio.setEngine(false, 0, false);
@@ -684,8 +773,17 @@ export class Game {
 
     // Gegner
     for (const c of this.cruisers) c.update(dt, this, this.time);
+    p.lockWarn = 0;
     for (const f of this.fighters) if (f.alive) f.update(dt, this);
     for (const m of this.missiles) if (m.alive) m.update(dt, this);
+    for (const fl of this.flares) {
+      fl.life -= dt;
+      fl.pos.addScaledVector(fl.vel, dt);
+      if (fl.life <= 0) fl.alive = false;
+      else if (Math.random() < 0.7) this.effects.trail(fl.pos, 0xffe0a0, 0.5);
+    }
+    this.flares = this.flares.filter((fl) => fl.alive);
+    for (const m of this.enemyMissiles) if (m.alive) m.update(dt, this);
     for (const w of this.wrecks) if (w.alive) w.update(dt, this);
 
     this.playerLasers.update(dt);
@@ -707,6 +805,11 @@ export class Game {
       return false;
     });
     this.missiles = this.missiles.filter((m) => {
+      if (m.alive) return true;
+      m.dispose();
+      return false;
+    });
+    this.enemyMissiles = this.enemyMissiles.filter((m) => {
       if (m.alive) return true;
       m.dispose();
       return false;
@@ -786,7 +889,8 @@ export class Game {
     } else if (entered && this.time > 3) {
       this.hud.message('Im Hangar des Trägers – Schiff wird gewartet', 2);
     }
-    p.shield = CONFIG.player.shieldMax;
+    p.shield = p.maxShield;
+    if (p.countermeasures < CONFIG.countermeasure.max) p.countermeasures = CONFIG.countermeasure.max;
     p.hull = Math.min(CONFIG.player.hullMax, p.hull + 30 * dt);
     p.heat = Math.max(0, p.heat - 60 * dt);
   }
@@ -920,6 +1024,31 @@ export class Game {
       if (m.alive && this.hulls.some((h) => h.pointInside(b))) this.explodeMissile(m, b);
     }
 
+    // Feindliche Lenkraketen
+    for (const m of this.enemyMissiles) {
+      if (!m.alive) continue;
+      // Im eigenen Hangar oder abgeschossen: Rakete verliert das Ziel
+      if (m.target === p && (!p.alive || this.playerInOwnHangar)) {
+        // Ziel verloren: Rakete fliegt aus und kann den Spieler nicht mehr treffen (auch nicht nach dem Respawn)
+        m.target = null;
+        m.decoyed = true;
+      }
+      const a = m.prev;
+      const b = m.mesh.position;
+      // Abgelenkte Rakete zündet am Leuchtkörper
+      if (m.decoyed) {
+        if (m.target && m.target.alive && segmentSphere(a, b, m.target.pos, 8)) this.explodeMissile(m, b);
+        else if (m.target && !m.target.alive) m.target = null;
+        if (!m.alive) continue;
+      } else if (p.alive && !this.playerInOwnHangar && segmentSphere(a, b, p.pos, p.radius + 3)) {
+        this.explodeMissile(m, b);
+        this.damagePlayer(CONFIG.enemyMissile.damage);
+        this.hud.message('Raketentreffer!', 1.5, 'alert', 'incoming');
+        continue;
+      }
+      if (this.hulls.some((h) => h.pointInside(b))) this.explodeMissile(m, b);
+    }
+
     // Spieler rammt Jäger
     if (p.alive) {
       for (const f of this.fighters) {
@@ -963,11 +1092,12 @@ export class Game {
         this.camera.position.lerp(tp, 1 - Math.exp(-10 * dt));
         this.camera.quaternion.slerp(tq, 1 - Math.exp(-8 * dt));
       }
-      // Cockpit: Innenraum statt Haube, Nase und Flügel bleiben sichtbar
+      // Cockpit: Innenraum (mit eigener Nase) statt Außenmodell; Rumpf, Haube und Flügel werden ausgeblendet
       const inCockpit = this.cameraMode === 'cockpit';
       p.mesh.visible = true;
       this.cockpit.visible = inCockpit;
       for (const o of p.mesh.userData.canopyParts) o.visible = !inCockpit;
+      this.setHullHidden(inCockpit);
       p.mesh.updateMatrixWorld();
       this.updateCockpitClip(inCockpit);
       if (inCockpit) {
@@ -997,6 +1127,23 @@ export class Game {
       // Langsam zurückweichen und auf Explosionsort schauen
       this.camera.position.addScaledVector(_v1.subVectors(this.camera.position, p.pos).normalize(), 8 * dt);
       this.camera.lookAt(p.pos);
+    }
+  }
+
+  // Außenmodell des eigenen Jägers in der Cockpit-Perspektive aus- bzw. wieder einblenden
+  setHullHidden(hide) {
+    const p = this.player;
+    if (hide === !!this.hullHidden) return;
+    this.hullHidden = hide;
+    for (const o of p.mesh.children) {
+      if (o === this.cockpit || o === this.cockpitLight) continue;
+      if (hide) {
+        o.userData.visBeforeCockpit = o.visible;
+        o.visible = false;
+      } else if (o.userData.visBeforeCockpit !== undefined) {
+        o.visible = o.userData.visBeforeCockpit;
+        delete o.userData.visBeforeCockpit;
+      }
     }
   }
 

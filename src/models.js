@@ -643,6 +643,21 @@ export function buildCockpit() {
   }, false);
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x6a7078, metalness: 0.45, roughness: 0.58, bumpMap: ribTex, bumpScale: 0.6 });
   const frameDark = new THREE.MeshStandardMaterial({ color: 0x3c4249, metalness: 0.45, roughness: 0.6, bumpMap: ribTex, bumpScale: 0.5 });
+  // Schwerer Rahmen: dunkles Stahlprofil, hellere Fase, Bolzen, gerippte Leitungen
+  const frameHeavy = new THREE.MeshStandardMaterial({ color: 0x2c3036, metalness: 0.35, roughness: 0.62 });
+  const frameBevel = new THREE.MeshStandardMaterial({ color: 0x565d66, metalness: 0.35, roughness: 0.58 });
+  const frameGroove = new THREE.MeshStandardMaterial({ color: 0x1c1f23, metalness: 0.3, roughness: 0.7 });
+  const boltMat = new THREE.MeshStandardMaterial({ color: 0x9aa1aa, metalness: 0.8, roughness: 0.3 });
+  const hoseTex = makeCanvas(64, 256, (c, w, h) => {
+    for (let y = 0; y < h; y += 8) {
+      c.fillStyle = '#9a9a9a';
+      c.fillRect(0, y, w, 5);
+      c.fillStyle = '#3a3a3a';
+      c.fillRect(0, y + 5, w, 3);
+    }
+  }, false);
+  hoseTex.wrapS = hoseTex.wrapT = THREE.RepeatWrapping;
+  const hoseMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, metalness: 0.5, roughness: 0.45, bumpMap: hoseTex, bumpScale: 1.2 });
   const panelMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.6, roughness: 0.55, map: panelTexture(), side: THREE.DoubleSide });
   const panelDark = new THREE.MeshStandardMaterial({ color: 0x23272c, metalness: 0.5, roughness: 0.55, side: THREE.DoubleSide });
   const bezelMat = new THREE.MeshStandardMaterial({ color: 0x2a2f35, metalness: 0.6, roughness: 0.45 });
@@ -652,8 +667,8 @@ export function buildCockpit() {
   });
   const lamp = (color) => new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 2.2 });
   const lampMats = [lamp(0xff3020), lamp(0xff9020), lamp(0x30ff70), lamp(0xffd040)];
-  const glove = new THREE.MeshStandardMaterial({ color: 0x575049, metalness: 0.1, roughness: 0.8 });
-  const gloveDark = new THREE.MeshStandardMaterial({ color: 0x2e2a27, metalness: 0.15, roughness: 0.75 });
+  const glove = new THREE.MeshStandardMaterial({ color: 0x4a4538, metalness: 0.05, roughness: 0.85 });
+  const gloveDark = new THREE.MeshStandardMaterial({ color: 0x24221f, metalness: 0.2, roughness: 0.6 });
   const sleeve = new THREE.MeshStandardMaterial({ color: 0x57533f, metalness: 0.05, roughness: 0.95 });
 
   // ---------- Haubenstreben: gebogene Profilträger (abgeflachter Querschnitt, breite Seite zum Piloten) ----------
@@ -686,24 +701,107 @@ export function buildCockpit() {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial().copy(mat));
+    const m = new THREE.Mesh(geo, mat.isMeshStandardMaterial && mat.bumpMap ? new THREE.MeshStandardMaterial().copy(mat) : mat);
+    m.material.side = THREE.DoubleSide;
+    m.userData.curve = curve;
+    g.add(m);
+    return m;
+  };
+  // Schwerer Rahmenträger (nach Vorlage): dunkles Profil, hellere erhabene Fase zum Piloten, Bolzenreihen an den Kanten
+  const boltGeo = new THREE.CylinderGeometry(1, 1, 1, 8).rotateX(Math.PI / 2);
+  const heavy = (pts, w, h = w * 0.8, bolts = 8) => {
+    const m = strut(pts, w, h, frameHeavy);
+    strut(pts, w * 0.74, h * 1.2, frameBevel);
+    strut(pts, w * 0.12, h * 1.32, frameGroove);
+    const curve = m.userData.curve;
+    const T = new THREE.Vector3(), B = new THREE.Vector3(), N = new THREE.Vector3(), p = new THREE.Vector3();
+    for (let i = 1; i < bolts; i++) {
+      const u = i / bolts;
+      curve.getPointAt(u, p);
+      curve.getTangentAt(u, T);
+      N.subVectors(EYE, p).normalize();
+      B.crossVectors(T, N).normalize();
+      for (const s of [-1, 1]) {
+        const b = new THREE.Mesh(boltGeo, boltMat);
+        b.scale.set(w * 0.09, w * 0.09, w * 0.12);
+        b.position.copy(p).addScaledVector(B, s * w * 0.78).addScaledVector(N, h * 0.92);
+        b.lookAt(EYE);
+        g.add(b);
+      }
+    }
+    return m;
+  };
+  // Gerippte Leitung, seitlich versetzt neben einem Träger (Bildschirmversatz dx, dy)
+  const hose = (pts, dx, dy, r) => strut(pts.map(([sx, sy, dz]) => [sx + dx, sy + dy, dz * 0.985]), r, r, hoseMat, 40);
+
+  // Hauptbogen um die Frontscheibe (Schultern bei ~0,31/0,28)
+  heavy([[0.232, 0.70, 0.76], [0.24, 0.52, 0.78], [0.265, 0.38, 0.8], [0.3, 0.29, 0.82], [0.4, 0.25, 0.85], [0.5, 0.242, 0.86], [0.6, 0.25, 0.85], [0.7, 0.29, 0.82], [0.735, 0.38, 0.8], [0.76, 0.52, 0.78], [0.768, 0.7, 0.76]], 0.044, 0.04, 14);
+  // Innerer Scheibenrahmen: oben eng am Hauptbogen (doppelter Querträger wie in der Vorlage)
+  heavy([[0.352, 0.67, 0.84], [0.354, 0.45, 0.86], [0.37, 0.35, 0.88], [0.42, 0.29, 0.9], [0.5, 0.278, 0.9], [0.58, 0.29, 0.9], [0.63, 0.35, 0.88], [0.646, 0.45, 0.86], [0.648, 0.67, 0.84]], 0.026, 0.026, 12);
+  for (const s of [-1, 1]) {
+    const X = (x) => (s < 0 ? x : 1 - x);
+    // Dicke Diagonalstrebe von der Schulter zur oberen Ecke und weiter über den Kopf, mit gerippter Leitung außen
+    const diag = [[X(0.3), 0.295, 0.82], [X(0.24), 0.16, 0.8], [X(0.14), 0.0, 0.74], [X(0.02), -0.2, 0.64], [X(-0.05), -0.5, 0.5]];
+    heavy(diag, 0.05, 0.045, 8);
+    hose(diag, -s * 0.03, -0.012, 0.014);
+    hose(diag, -s * 0.045, -0.004, 0.009);
+    // Haubenrand unten
+    heavy([[X(0.232), 0.70, 0.74], [X(0.16), 0.72, 0.66], [X(0.08), 0.76, 0.56], [X(0.0), 0.8, 0.46], [X(-0.15), 0.88, 0.34]], 0.036, 0.034, 6);
+  }
+  // Querbogen über dem Kopf (oberer Haubenrahmen)
+  heavy([[0.02, -0.2, 0.64], [0.25, -0.12, 0.74], [0.5, -0.1, 0.76], [0.75, -0.12, 0.74], [0.98, -0.2, 0.64]], 0.036, 0.035, 10);
+  hose([[0.1, -0.17, 0.68], [0.3, -0.11, 0.74], [0.5, -0.095, 0.76], [0.7, -0.11, 0.74], [0.9, -0.17, 0.68]], 0, 0.035, 0.011);
+
+  // ---------- Nase des Jägers vor der Frontscheibe (eigenes Modell, dunkel lackiert mit Markierungen) ----------
+  const noseTex = makeCanvas(256, 512, (c, w, h) => {
+    c.fillStyle = '#464c53';
+    c.fillRect(0, 0, w, h);
+    // Mittelpaneel etwas heller, Plattenfugen
+    c.fillStyle = '#545b63';
+    c.fillRect(w * 0.3, 0, w * 0.4, h);
+    c.strokeStyle = '#2c3036';
+    c.lineWidth = 3;
+    for (const y of [90, 200, 330, 440]) {
+      c.beginPath();
+      c.moveTo(0, y);
+      c.lineTo(w, y);
+      c.stroke();
+    }
+    for (const x of [w * 0.3, w * 0.7]) {
+      c.beginPath();
+      c.moveTo(x, 0);
+      c.lineTo(x, h);
+      c.stroke();
+    }
+    // Markierungen an der Spitze (oben im Bild): orange und blau
+    c.fillStyle = '#c86a2a';
+    c.fillRect(w * 0.36, 18, w * 0.12, 40);
+    c.fillStyle = '#3f7fb8';
+    c.fillRect(w * 0.52, 18, w * 0.12, 40);
+    c.fillStyle = '#2a2e33';
+    for (let i = 0; i < 14; i++) c.fillRect(20 + ((i * 53) % 200), 110 + i * 26, 14, 6);
+  });
+  noseTex.anisotropy = 4;
+  const noseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: noseTex, metalness: 0.45, roughness: 0.55 });
+  const noseSide = new THREE.MeshStandardMaterial({ color: 0x40454c, metalness: 0.45, roughness: 0.6 });
+  const quad = (a, b, c, d, mat, uv = [0, 1, 1, 1, 1, 0, 0, 0]) => {
+    const v = [a, b, c, d].map(([sx, sy, dz]) => S(sx, sy, dz));
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(v.flatMap((p) => [p.x, p.y, p.z]), 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat);
     m.material.side = THREE.DoubleSide;
     g.add(m);
     return m;
   };
-  // Hauptbogen um die Frontscheibe (Schultern bei ~0,33/0,29)
-  strut([[0.232, 0.70, 0.76], [0.24, 0.52, 0.78], [0.27, 0.38, 0.8], [0.31, 0.3, 0.82], [0.4, 0.245, 0.85], [0.5, 0.232, 0.86], [0.6, 0.245, 0.85], [0.69, 0.3, 0.82], [0.73, 0.38, 0.8], [0.76, 0.52, 0.78], [0.768, 0.7, 0.76]], 0.03, 0.035);
-  // Innerer Scheibenrahmen
-  strut([[0.355, 0.67, 0.84], [0.357, 0.45, 0.86], [0.38, 0.35, 0.88], [0.44, 0.305, 0.9], [0.5, 0.298, 0.9], [0.56, 0.305, 0.9], [0.62, 0.35, 0.88], [0.643, 0.45, 0.86], [0.645, 0.67, 0.84]], 0.014, 0.016, frameDark);
-  for (const s of [-1, 1]) {
-    const X = (x) => (s < 0 ? x : 1 - x);
-    // Dicke Diagonalstrebe von der Schulter zur oberen Ecke und weiter über den Kopf
-    strut([[X(0.31), 0.305, 0.82], [X(0.24), 0.16, 0.8], [X(0.14), 0.0, 0.74], [X(0.02), -0.2, 0.64], [X(-0.05), -0.5, 0.5]], 0.038, 0.04);
-    // Haubenrand unten
-    strut([[X(0.232), 0.70, 0.74], [X(0.16), 0.72, 0.66], [X(0.08), 0.76, 0.56], [X(0.0), 0.8, 0.46], [X(-0.15), 0.88, 0.34]], 0.03, 0.03, frameDark);
-  }
-  // Querbogen über dem Kopf (oberer Haubenrahmen)
-  strut([[0.02, -0.2, 0.64], [0.25, -0.12, 0.74], [0.5, -0.1, 0.76], [0.75, -0.12, 0.74], [0.98, -0.2, 0.64]], 0.03, 0.035, frameDark);
+  // Oberseite: Trapez vom Armaturenbrett zur Spitze, Flanken fallen nach außen ab
+  const NB = 0.64, NT = 2.6; // Tiefe Basis / Spitze
+  quad([0.432, 0.664, NB], [0.568, 0.664, NB], [0.532, 0.583, NT], [0.468, 0.583, NT], noseMat);
+  quad([0.432, 0.664, NB], [0.468, 0.583, NT], [0.452, 0.596, NT], [0.405, 0.69, NB], noseSide);
+  quad([0.568, 0.664, NB], [0.532, 0.583, NT], [0.548, 0.596, NT], [0.595, 0.69, NB], noseSide);
+  quad([0.468, 0.583, NT], [0.532, 0.583, NT], [0.548, 0.596, NT], [0.452, 0.596, NT], noseSide);
 
   // Glas: leicht getönt, spiegelt die Umgebung
   const glassMat = new THREE.MeshStandardMaterial({
@@ -760,8 +858,8 @@ export function buildCockpit() {
   const DZ = 0.58;
   poly([[0.3, 0.668, DZ], [0.7, 0.668, DZ], [0.745, 0.73, DZ - 0.02], [0.75, 0.86, DZ - 0.03], [0.25, 0.86, DZ - 0.03], [0.255, 0.73, DZ - 0.02]], panelMat);
   // Verkleidung darunter (zwischen den Knien) und Mittelsockel
-  poly([[0.25, 0.86, DZ - 0.03], [0.75, 0.86, DZ - 0.03], [0.75, 1.1, 0.5], [0.25, 1.1, 0.5]], panelDark);
-  const ped = boxAt(0.5, 0.95, 0.52, 0.09, 0.14, 0.04, panelMat);
+  poly([[0.25, 0.86, DZ - 0.03], [0.75, 0.86, DZ - 0.03], [0.75, 1.1, 0.68], [0.25, 1.1, 0.68]], panelDark);
+  const ped = boxAt(0.5, 0.95, 0.5, 0.075, 0.16, 0.04, panelMat);
   ped.rotateX(-0.5);
   const pedBtn = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.11), consoleMat);
   pedBtn.position.z = 0.021;
@@ -867,7 +965,8 @@ export function buildCockpit() {
   gauge.add(needle);
 
   // ---------- Schubhebel (links) und Steuerknüppel (rechts) mit Händen ----------
-  const skin = new THREE.MeshStandardMaterial({ color: 0x9a7560, metalness: 0, roughness: 0.85 });
+  // Fingerkuppen: geschlossene Handschuhe (etwas heller vernähtes Leder)
+  const skin = new THREE.MeshStandardMaterial({ color: 0x5a5446, metalness: 0.05, roughness: 0.8 });
   const HS = 1.2; // Handgröße
   const throttle = new THREE.Group();
   throttle.position.copy(S(0.335, 0.97, 0.42));
@@ -927,15 +1026,37 @@ export function buildCockpit() {
 
   // Oberschenkel und Knie des Piloten (unten in der Mitte)
   const trousers = new THREE.MeshStandardMaterial({ color: 0x3e3c2f, metalness: 0, roughness: 0.95 });
-  for (const sx of [0.405, 0.595]) {
-    const knee = S(sx, 0.99, 0.56);
-    const hip = new THREE.Vector3(knee.x * 0.8, knee.y - 0.08, EYE.z + 0.02);
+  const trousersDark = new THREE.MeshStandardMaterial({ color: 0x2c2b22, metalness: 0, roughness: 0.95 });
+  const kneeGeo = new THREE.SphereGeometry(1, 18, 12);
+  for (const sx of [0.415, 0.585]) {
+    const knee = S(sx, 0.965, 0.46);
+    const hip = new THREE.Vector3(knee.x * 0.85, knee.y - 0.1, EYE.z + 0.15);
     const dir = new THREE.Vector3().subVectors(knee, hip);
     const len = dir.length();
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, len, 6, 14), trousers);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, len, 6, 16), trousers);
     thigh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     thigh.position.copy(hip).addScaledVector(dir, len * 0.5);
     g.add(thigh);
+    // Kniepolster und Falten der Fliegerhose
+    const pad = new THREE.Mesh(kneeGeo, trousersDark);
+    pad.scale.set(0.058, 0.03, 0.05);
+    pad.position.copy(knee).add(new THREE.Vector3(0, 0.055, 0.01));
+    g.add(pad);
+    for (let k = 0; k < 3; k++) {
+      const fold = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.006, 6, 18, Math.PI), trousersDark);
+      fold.quaternion.copy(thigh.quaternion);
+      fold.rotateX(Math.PI / 2);
+      fold.position.copy(hip).addScaledVector(dir, len * (0.55 + k * 0.1));
+      g.add(fold);
+    }
+    // Unterschenkel unter das Armaturenbrett
+    const foot = S(sx + (sx < 0.5 ? 0.02 : -0.02), 1.15, 0.75);
+    const sd = new THREE.Vector3().subVectors(foot, knee);
+    const sl = sd.length();
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, sl, 6, 14), trousers);
+    shin.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sd.normalize());
+    shin.position.copy(knee).addScaledVector(sd, sl * 0.5);
+    g.add(shin);
   }
 
   // Innenlicht (dezent) – leuchtet Armaturen und Hände aus
@@ -1158,6 +1279,16 @@ function hand(glove, gloveDark, sleeve, skin) {
     tip.position.set(r * Math.cos(-Math.PI * 0.95), y, r * Math.sin(-Math.PI * 0.95));
     h.add(tip);
   }
+  // Knöchelschutz: harte Platte über den Knöcheln, Riemen am Handgelenk
+  const armor = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.05, 4, 8), gloveDark);
+  armor.position.set(0.034, 0.0, -0.02);
+  h.add(armor);
+  for (let i = 0; i < 4; i++) {
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.012, 0.016), glove);
+    seg.position.set(0.006, 0.03 - i * 0.02, -0.031);
+    seg.rotation.y = 0.5;
+    h.add(seg);
+  }
   // Daumen schräg über dem Griff
   const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.035, 4, 10), glove);
   th.position.set(-0.004, 0.055, 0.016);
@@ -1171,6 +1302,10 @@ function hand(glove, gloveDark, sleeve, skin) {
   cuff.quaternion.setFromUnitVectors(up, d);
   cuff.position.copy(wrist).addScaledVector(d, 0.035);
   h.add(cuff);
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.005, 6, 18), skin);
+  strap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+  strap.position.copy(wrist).addScaledVector(d, 0.02);
+  h.add(strap);
   const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.043, 0.28, 6, 14), sleeve);
   arm.quaternion.setFromUnitVectors(up, d);
   arm.position.copy(wrist).addScaledVector(d, 0.21);

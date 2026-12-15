@@ -43,6 +43,16 @@ npm start          # baut das Spiel und startet http://localhost:8080
   mittleren Schubbereich (35–65 %, auf der Schubanzeige markiert) – mit Vollschub oder Boost wird der Kurvenradius
   größer. Gegner setzen sich hinter dich, passen die Geschwindigkeit an, drehen bei Frontalbegegnungen seitlich ab
   und brechen aus, wenn du sie verfolgst.
+- **Energieverteilung (1–4):** Leite Energie in **Antrieb** (bis +10 % Tempo, schnellere Boost-Ladung), **Waffen**
+  (bis +15 % Laserschaden, doppelt so schnelle Kühlung) oder **Schilde** (bis +15 % Schildkapazität, doppelt so
+  schnelles Aufladen) – die anderen Systeme werden dabei schwächer. 4 (oder erneutes Drücken) verteilt wieder gleichmäßig.
+  Die Anzeige oben rechts zeigt die Energiebalken.
+- **Drift-Kurve:** Boost und Bremse zugleich halten – der Jäger gleitet in der bisherigen Flugrichtung weiter, während die
+  Nase deutlich schneller dreht (kostet Boost-Energie). Ideal, um einem Verfolger die Front zuzuwenden.
+- **Feindliche Lenkraketen:** Blutfalke-Jäger, die dich lange genug vor dem Bug haben, erfassen dich (Warnung
+  *ZIELERFASSUNG* mit Piepton) und feuern dann eine Lenkrakete (*RAKETE IM ANFLUG* mit Entfernung). Ein
+  **Täuschkörper (X)** lenkt alle anfliegenden Raketen ab und bricht laufende Erfassungen; 6 Stück, im Hangar aufgefüllt.
+- **Vorhaltemarke:** Das gelbe Quadrat zeigt, wohin du für einen Treffer auf das erfasste Ziel zielen musst.
 - **Planet:** Das Gefecht findet knapp über der Atmosphäre eines erdgroßen Planeten statt (Radius 6371 km,
   Atmosphärenobergrenze 100 km). Wer in die Atmosphäre eintaucht, bekommt Hitzeschaden – steig wieder auf!
 - **Manövrierunfähige Schiffe:** Ein Zerstörer ohne Reaktor bleibt als brennendes Wrack zurück. Abgeschossene Jäger
@@ -66,6 +76,10 @@ npm start          # baut das Spiel und startet http://localhost:8080
 | Staffel: mein Ziel angreifen / freie Jagd | G | Steuerkreuz ↑ |
 | Staffel: Formation / Deckung | H | Steuerkreuz ↓ |
 | Staffel: Station verteidigen | R | Steuerkreuz ← |
+| Energie: Antrieb / Waffen / Schilde | 1 / 2 / 3 | L3 / Select / R3 |
+| Energie: ausgeglichen | 4 | – |
+| Täuschkörper (gegen Lenkraketen) | X | Steuerkreuz → |
+| Drift-Kurve | Boost + Bremsen halten (Shift + C) | A + LT |
 | Pause | Esc oder P | Start |
 
 Alle Tasten und Gamepad-Tasten/-Achsen sind im **Admin-Bereich** (Hauptmenü oder Pause) frei belegbar:
@@ -82,23 +96,29 @@ Alles wird im Browser gespeichert (localStorage).
 - **Fenster:** Rumpftexturen mit echten Fenstern in Deckreihen – Rahmen, dunkles Glas mit Spiegelung, Sprossen und
   warmes oder kühles Innenlicht (manche Fenster dunkel). Dazu Relief (Plattenfugen, Nieten, Lüftungsgitter) und
   glatte Glasflächen. Brückenfenster der Zerstörer und Gewächshaus-Scheiben des Trägers als gerahmte Scheibenreihen.
-- **Cockpit-Innenansicht** (Taste V) nach `templates/Cockpit View.jpg`: gewölbter Haubenrahmen aus Profilträgern,
-  Armaturenbrett mit drei Live-Anzeigen (Ziel, Radar-Globus, Systeme), Warnleuchten, Seitenkonsolen mit beleuchteten
-  Schaltern, Rundinstrument, Schubhebel und Steuerknüppel mit behandschuhten Händen, die sich mit Schub und
-  Steuereingaben bewegen. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
-  S-Flügel-Stellung. Nase und Flügel des eigenen Jägers bleiben sichtbar.
+- **Cockpit-Innenansicht** (Taste V) nach `templates/Cockpit View.jpg`: schwerer, mehrteiliger Haubenrahmen aus
+  Stahlprofilen (Fase, Mittelnut, Bolzenreihen, gerippte Leitungen an den Diagonalstreben), Armaturenbrett mit drei Live-Anzeigen (Ziel, Radar-Globus, Systeme), Warnleuchten, Seitenkonsolen mit beleuchteten
+  Schaltern, Rundinstrument, Schubhebel und Steuerknüppel mit Fliegerhandschuhen (Knöchelschutz, Riemen), die sich mit Schub
+  und Steuereingaben bewegen, sowie die Knie des Piloten. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
+  S-Flügel-Stellung. Vor der Frontscheibe liegt die dunkel lackierte Nase des Jägers mit Markierungen.
 - **Zielmarkierungen:** rote Eckklammern um Feindjäger in der Nähe, blaue Klammern mit Rufzeichen um die Flügelmänner.
 - **Schiffe nach den Vorlagen in `templates/`:**
-  - Eigener Jäger *Falke* (`src/models/fighter.js`): X-Flügel mit vier Triebwerken an den Flügelwurzeln und Kanonen an
-    den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
+  - Eigener Jäger *Falke* (`src/models/fighter.js`): X-Flügel (12,5 m Spannweite bei 12,5 m Länge) mit vier
+    Triebwerken an keilförmigen Flügelwurzeln und Kanonen mit Leuchtring an den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
     und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
-  - Feindjäger *Blutfalke* (`src/models/enemyFighter.js`): roter Delta-Flügler mit Leuchtlinien, Doppelleitwerk,
-    zwei Lufteinlässen, Waben-Heck mit vier Düsen und vier Kanonen.
+  - Feindjäger *Blutfalke* (`src/models/enemyFighter.js`): roter Delta-Flügler mit geschwungener Vorderkante und
+    hängenden Flügelspitzen, langer flacher Kanzel, Leuchtlinien, Doppelleitwerk, kantigen Lufteinlässen,
+    eingelassenem Waben-Heck mit vier Düsen und vier Kanonen.
   - Zerstörer (`src/models/destroyer.js`): Keilrumpf mit Seitengraben, gestuften Terrassen, Brückenturm mit zwei
-    Schild-Kuppeln, Hangar an der Unterseite mit Reaktor und Leitstrahl-Anlage, drei große und vier kleine Triebwerke.
-  - Träger *Bastion* (`src/models/carrier.js`): weißer, geschichteter Rumpf mit Fensterbändern, großem Gewächshaus,
-    Glaskuppel, Gitter-Andockrahmen, Hangar im Bug mit fünf Startplätzen und Triebwerksgondeln an Auslegern.
-  - Raumstation (`src/models/station.js`): zentraler Turm mit sechs rotierenden Ringen, Andockarmen und Lichtern.
+    Schild-Kuppeln, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), kompakter Hangar weit vorn an
+    der Unterseite mit Reaktor und Leitstrahl-Anlage, Bauchkuppel mit Rippen, gegliedertes Heck mit drei großen und
+    vier kleinen Triebwerken.
+  - Träger *Bastion* (`src/models/carrier.js`): weißer Rumpf aus geschwungenen Schalen mit Stufenkanten und
+    Fensterbändern, dichte Plattierung, großes Gewächshaus mit kräftigen Rahmen, Glaskuppel, Gitter-Andockrahmen, Hangar im Bug mit fünf Startplätzen und eiförmige Triebwerksgondeln mit Lufteinlass-Innenleben an
+    geformten Auslegern.
+  - Raumstation (`src/models/station.js`): breiter zentraler Turm mit Kuppel, Antennen und
+    Fusionsreaktor; sechs getrennte, gegenläufig rotierende Ringröhren mit Spalten und Streben dazwischen,
+    Fensterbändern und Gewächshausfenstern, Andockkapseln mit Schiffen an den Ringen 3 und 5.
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.

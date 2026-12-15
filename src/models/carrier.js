@@ -6,8 +6,82 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  rng, glowMaterial, glowSprite, panelTexture, seRing, ringAt, seSideX, smoothLoft, seColliders,
+  rng, glowMaterial, glowSprite, panelTexture, SE_SEG, seColliders,
 } from '../models.js';
+
+// ---------- Asymmetrische Superellipsen-Querschnitte ----------
+// Ring {z, hw, top, bot, n, nb}: n = Rundheit der oberen Hälfte, nb = der unteren Hälfte (kleiner → schräg
+// einziehende, breite Unterseite wie bei den Schalen der Vorlage). Ohne nb symmetrisch.
+function seRing(r, t) {
+  const a = -Math.PI / 2 + t * Math.PI * 2;
+  const c = Math.cos(a), s = Math.sin(a);
+  const e = 2 / (s < 0 ? (r.nb || r.n) : r.n);
+  const yc = (r.top + r.bot) / 2, hh = (r.top - r.bot) / 2;
+  return [Math.sign(c) * Math.abs(c) ** e * r.hw, yc + Math.sign(s) * Math.abs(s) ** e * hh];
+}
+function ringAt(rings, z) {
+  if (z <= rings[0].z) return rings[0];
+  for (let i = 0; i < rings.length - 1; i++) {
+    const a = rings[i], b = rings[i + 1];
+    if (z <= b.z) {
+      const t = (z - a.z) / (b.z - a.z);
+      const L = (k) => (a[k] || a.n) + ((b[k] || b.n) - (a[k] || a.n)) * t;
+      return { z, hw: L('hw'), top: L('top'), bot: L('bot'), n: L('n'), nb: L('nb') };
+    }
+  }
+  return rings[rings.length - 1];
+}
+function seSideX(r, y) {
+  const yc = (r.top + r.bot) / 2, hh = (r.top - r.bot) / 2;
+  const n = y < yc ? (r.nb || r.n) : r.n;
+  const v = Math.min(1, Math.abs((y - yc) / hh));
+  return r.hw * Math.pow(1 - Math.pow(v, n), 1 / n);
+}
+function smoothLoft(rings, { capStart = true, capEnd = true, vUnit = 100 } = {}) {
+  const pos = [], uv = [], idx = [];
+  const M = SE_SEG;
+  for (const r of rings) {
+    for (let j = 0; j <= M; j++) {
+      const [x, y] = seRing(r, j / M);
+      pos.push(x, y, r.z);
+      uv.push(j / M, r.z / vUnit);
+    }
+  }
+  const row = M + 1;
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < M; j++) {
+      const a = i * row + j, b = a + 1, d = a + row, c = d + 1;
+      idx.push(a, b, d, b, c, d);
+    }
+  }
+  const cap = (ri, front) => {
+    const r = rings[ri];
+    const base = pos.length / 3;
+    pos.push(0, (r.top + r.bot) / 2, r.z);
+    uv.push(0.5, 0.5);
+    for (let j = 0; j <= M; j++) {
+      const [x, y] = seRing(r, j / M);
+      pos.push(x, y, r.z);
+      uv.push(x / 200 + 0.5, y / 200 + 0.5);
+    }
+    for (let j = 0; j < M; j++) {
+      if (front) idx.push(base, base + 2 + j, base + 1 + j);
+      else idx.push(base, base + 1 + j, base + 2 + j);
+    }
+  };
+  if (capStart) cap(0, true);
+  if (capEnd) cap(rings.length - 1, false);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+// Kollisionsquader: mit der jeweils kleineren Rundheit gerechnet → liegen sicher innerhalb der Hülle
+function shellColliders(rings, step, col, cavity = null) {
+  seColliders(rings.map((r) => ({ ...r, n: Math.min(r.n, r.nb || r.n) })), step, col, cavity);
+}
 
 // ---------- Hilfen ----------
 function canvas(w, h) {
@@ -26,7 +100,7 @@ function tex(el, srgb = true) {
 
 // Dichte Querschnittsfolge aus Stützstellen [z, hw, top, bot, n] (Catmull-Rom je Größe, z linear)
 function dense(keys, step = 6) {
-  const K = keys.map(([z, hw, top, bot, n]) => ({ z, hw, top, bot, n }));
+  const K = keys.map(([z, hw, top, bot, n, nb]) => ({ z, hw, top, bot, n, nb: nb || n }));
   const out = [];
   const cr = (a, b, c, d, t) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
   for (let i = 0; i < K.length - 1; i++) {
@@ -35,9 +109,10 @@ function dense(keys, step = 6) {
     for (let k = 0; k < n; k++) {
       const t = k / n;
       const r = { z: p1.z + (p2.z - p1.z) * t };
-      for (const p of ['hw', 'top', 'bot', 'n']) r[p] = cr(p0[p], p1[p], p2[p], p3[p], t);
+      for (const p of ['hw', 'top', 'bot', 'n', 'nb']) r[p] = cr(p0[p], p1[p], p2[p], p3[p], t);
       r.hw = Math.max(0.5, r.hw);
       r.n = Math.max(2, r.n);
+      r.nb = Math.max(2, r.nb);
       if (r.top - r.bot < 1) r.top = r.bot + 1;
       out.push(r);
     }
@@ -54,66 +129,203 @@ function sideUV(geo, uUnit, vUnit, y0 = 0) {
   return geo;
 }
 
+// Hülle aus Superellipsen-Ringen mit eigenem Mittelpunkt {z, cx, cy, hw, hh, n}.
+// Die Ringfolge darf in z auch zurücklaufen (z. B. Einlauflippe, die nach innen in den Kanal umschlägt).
+function loftC(rings, { vUnit = 100, M = SE_SEG } = {}) {
+  const pos = [], uv = [], idx = [];
+  for (const r of rings) {
+    const e = 2 / r.n;
+    for (let j = 0; j <= M; j++) {
+      const a = -Math.PI / 2 + (j / M) * Math.PI * 2;
+      const c = Math.cos(a), s = Math.sin(a);
+      pos.push((r.cx || 0) + Math.sign(c) * Math.abs(c) ** e * r.hw, (r.cy || 0) + Math.sign(s) * Math.abs(s) ** e * r.hh, r.z);
+      uv.push(j / M, r.z / vUnit);
+    }
+  }
+  const row = M + 1;
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < M; j++) {
+      const a = i * row + j, b = a + 1, d = a + row, c = d + 1;
+      idx.push(a, b, d, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Dreiecksliste mit Vierecken, deren Umlaufsinn an einer gewünschten Außenrichtung ausgerichtet wird
+class QuadSoup {
+  constructor() { this.p = []; this.uv = []; }
+  quad(a, b, c, d, out, uvUnit = 20) {
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+    const flip = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0;
+    const tri = flip ? [a, c, b, a, d, c] : [a, b, c, a, c, d];
+    const ax = Math.abs(out[0]) > 0.5 ? 2 : 0;
+    for (const v of tri) {
+      this.p.push(...v);
+      this.uv.push(v[ax] / uvUnit, v[1] / uvUnit);
+    }
+  }
+  geo() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.computeVertexNormals();
+    return g;
+  }
+}
+
+// Längsleiste auf beiden Flanken einer Hülle: zwischen Höhe y0(r) und y1(r), Vorsprung unten oB / oben oT.
+// oB > oT ergibt eine keilförmige Stufe (überlappende Schale mit scharfer Unterkante),
+// oB = oT eine Scheuerleiste, sehr kleine Werte eine dunkle Fuge.
+function sideStrip(rings, y0f, y1f, oB, oT, inset = 0.8) {
+  const q = new QuadSoup();
+  for (const s of [-1, 1]) {
+    let prev = null;
+    for (const r of rings) {
+      const y0 = y0f(r), y1 = y1f(r);
+      const x0 = seSideX(r, y0), x1 = seSideX(r, y1);
+      const ok = y1 > y0 && x0 > 1.5 && x1 > 1.5 && y0 > r.bot && y1 < r.top;
+      const cur = ok ? {
+        IB: [s * (x0 - inset), y0, r.z], OB: [s * (x0 + oB), y0, r.z],
+        OT: [s * (x1 + oT), y1, r.z], IT: [s * (x1 - inset), y1, r.z],
+      } : null;
+      if (prev && cur) {
+        q.quad(prev.IB, prev.OB, cur.OB, cur.IB, [0, -1, 0]);
+        q.quad(prev.OB, prev.OT, cur.OT, cur.OB, [s, 0, 0]);
+        q.quad(prev.OT, prev.IT, cur.IT, cur.OT, [0, 1, 0]);
+      }
+      // Stirnflächen an Anfang und Ende einer Leiste
+      if (cur && !prev) q.quad(cur.IB, cur.OB, cur.OT, cur.IT, [0, 0, -1]);
+      if (prev && !cur) q.quad(prev.IB, prev.OB, prev.OT, prev.IT, [0, 0, 1]);
+      prev = cur;
+    }
+    if (prev) q.quad(prev.IB, prev.OB, prev.OT, prev.IT, [0, 0, 1]);
+  }
+  return q.geo();
+}
+
+// Querrippe (Fensterpfosten) entlang einer Querschnittskurve bei festem z, auf beiden Flanken
+function ribGeo(ring, ya, yb, z, w = 2.4, d = 1.4, steps = 10) {
+  const q = new QuadSoup();
+  for (const s of [-1, 1]) {
+    const pts = [];
+    for (let k = 0; k <= steps; k++) {
+      const y = ya + ((yb - ya) * k) / steps;
+      pts.push([seSideX(ring, y), y]);
+    }
+    const nrm = pts.map((p, k) => {
+      const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
+      let nx = b[1] - a[1], ny = -(b[0] - a[0]);
+      if (nx < 0) { nx = -nx; ny = -ny; }
+      const l = Math.hypot(nx, ny) || 1;
+      return [nx / l, ny / l];
+    });
+    const P = (k, off, zz) => [s * (pts[k][0] + nrm[k][0] * off), pts[k][1] + nrm[k][1] * off, zz];
+    for (let k = 0; k < steps; k++) {
+      const out = [s * nrm[k][0], nrm[k][1], 0];
+      q.quad(P(k, d, z - w / 2), P(k, d, z + w / 2), P(k + 1, d, z + w / 2), P(k + 1, d, z - w / 2), out);
+      q.quad(P(k, -0.4, z - w / 2), P(k, d, z - w / 2), P(k + 1, d, z - w / 2), P(k + 1, -0.4, z - w / 2), [0, 0, -1]);
+      q.quad(P(k, -0.4, z + w / 2), P(k, d, z + w / 2), P(k + 1, d, z + w / 2), P(k + 1, -0.4, z + w / 2), [0, 0, 1]);
+    }
+  }
+  return q.geo();
+}
+
 // ---------- Texturen ----------
-// Rumpfplatten: helle, leicht unterschiedlich getönte Platten mit Fugen, Luken und Markierungen
+// Rumpfplatten: dichtes, versetztes Plattenraster in Weiß bis Grau-Blau, mit Fugen, Luken und Markierungen
+// u = Umfang (Spalten), v = Länge (Reihen)
 function hullTextures() {
   const W = 1024, H = 1024;
   const r = rng(21);
   const C = canvas(W, H), B = canvas(W, H);
   const c = C.getContext('2d'), b = B.getContext('2d');
-  c.fillStyle = '#e3e5e8';
+  c.fillStyle = '#dfe3e8';
   c.fillRect(0, 0, W, H);
   b.fillStyle = '#808080';
   b.fillRect(0, 0, W, H);
-  // Plattenraster (versetzt), jede Platte leicht anders getönt
-  const pw = 128, ph = 512;
+  const tone = () => {
+    const k = r();
+    if (k < 0.12) { const v = 192 + Math.floor(r() * 14); return [v - 10, v - 2, v + 10]; } // grau-blaue Platte
+    if (k < 0.3) { const v = 208 + Math.floor(r() * 10); return [v - 6, v, v + 8]; }
+    const v = 222 + Math.floor(r() * 14);
+    return [v - 4, v, v + 4];
+  };
+  const rgb = (t, d = 0) => `rgb(${t[0] + d},${t[1] + d},${t[2] + d})`;
+  const seam = (x, y, w, h, strong) => {
+    c.fillStyle = strong ? 'rgba(58,68,84,0.75)' : 'rgba(80,90,106,0.55)';
+    c.fillRect(x, y, w, h);
+    b.fillStyle = strong ? '#2a2a2a' : '#484848';
+    b.fillRect(x, y, w, h);
+  };
+  const pw = 64, ph = 256;
   for (let col = 0; col < W / pw; col++) {
-    const off = (col % 2) * ph * 0.5;
+    const off = (col % 2) * ph * 0.5 + (col % 3) * 40;
     for (let row = -1; row < H / ph + 1; row++) {
       const x = col * pw, y = row * ph + off;
-      const v = 229 + Math.floor(r() * 8) - (r() < 0.06 ? 6 : 0);
-      c.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
+      const t = tone();
+      c.fillStyle = rgb(t);
       c.fillRect(x, y, pw, ph);
-      // Unterteilung mancher Platten
-      if (r() < 0.45) {
-        const sy = y + Math.floor(ph * (0.3 + r() * 0.4));
-        const v2 = v - 3 + Math.floor(r() * 6);
-        c.fillStyle = `rgb(${v2},${v2 + 2},${v2 + 4})`;
+      // Unterteilung in Längsrichtung (kürzere Platten) und quer (schmale Streifen)
+      if (r() < 0.55) {
+        const sy = y + Math.floor(ph * (0.25 + r() * 0.5));
+        c.fillStyle = rgb(tone());
         c.fillRect(x, sy, pw, y + ph - sy);
-        for (const g of [c, b]) {
-          g.fillStyle = g === c ? 'rgba(96,104,116,0.3)' : '#505050';
-          g.fillRect(x, sy, pw, 2);
-        }
+        seam(x, sy, pw, 2, false);
       }
-      for (const g of [c, b]) {
-        g.fillStyle = g === c ? 'rgba(84,92,104,0.5)' : '#3c3c3c';
-        g.fillRect(x, y, pw, 2);
-        g.fillRect(x, y, 2, ph);
+      if (r() < 0.25) {
+        const sx = x + (r() < 0.5 ? pw / 2 : pw / 3);
+        const sy0 = y + Math.floor(r() * ph * 0.5);
+        c.fillStyle = rgb(t, -6);
+        c.fillRect(sx, sy0, x + pw - sx, ph * 0.4);
+        seam(sx, sy0, 2, ph * 0.4, false);
+        seam(sx, sy0, x + pw - sx, 2, false);
       }
-      c.fillStyle = 'rgba(255,255,255,0.5)';
+      // Weiche Schattierung innerhalb der Platte (gewölbter Eindruck)
+      const gr = c.createLinearGradient(x, 0, x + pw, 0);
+      gr.addColorStop(0, 'rgba(255,255,255,0.10)');
+      gr.addColorStop(1, 'rgba(60,76,100,0.08)');
+      c.fillStyle = gr;
+      c.fillRect(x, y, pw, ph);
+      seam(x, y, pw, 2, col % 4 === 0);
+      seam(x, y, 2, ph, col % 4 === 0);
+      c.fillStyle = 'rgba(255,255,255,0.55)';
       c.fillRect(x + 2, y + 2, pw - 2, 1);
-      // Kleine Luken / Wartungsklappen
-      if (r() < 0.35) {
-        const hx = x + 14 + Math.floor(r() * (pw - 50)), hy = y + 20 + Math.floor(r() * (ph - 60));
-        const hw = 14 + Math.floor(r() * 22), hh = 8 + Math.floor(r() * 18);
-        c.strokeStyle = 'rgba(90,98,110,0.55)';
+      // Luken, Lüftungsschlitze, Markierungen
+      if (r() < 0.4) {
+        const hx = x + 8 + Math.floor(r() * (pw - 30)), hy = y + 16 + Math.floor(r() * (ph - 50));
+        const hw = 10 + Math.floor(r() * 14), hh = 10 + Math.floor(r() * 24);
+        c.strokeStyle = 'rgba(78,88,104,0.6)';
         c.lineWidth = 1.5;
         c.strokeRect(hx, hy, hw, hh);
-        b.strokeStyle = '#555';
+        b.strokeStyle = '#505050';
         b.strokeRect(hx, hy, hw, hh);
       }
-      if (r() < 0.12) {
-        c.fillStyle = 'rgba(70,76,86,0.7)';
-        const mx = x + 10 + Math.floor(r() * (pw - 30)), my = y + 10 + Math.floor(r() * (ph - 30));
-        for (let k = 0; k < 3; k++) c.fillRect(mx + k * 6, my, 4, 10);
+      if (r() < 0.14) {
+        const mx = x + 8 + Math.floor(r() * (pw - 24)), my = y + 10 + Math.floor(r() * (ph - 40));
+        for (let k = 0; k < 4; k++) {
+          c.fillStyle = 'rgba(64,72,84,0.75)';
+          c.fillRect(mx, my + k * 6, 14, 3);
+          b.fillStyle = '#3a3a3a';
+          b.fillRect(mx, my + k * 6, 14, 3);
+        }
+      }
+      if (r() < 0.05) {
+        c.fillStyle = r() < 0.5 ? 'rgba(160,50,40,0.7)' : 'rgba(70,90,120,0.7)';
+        c.fillRect(x + 10, y + 20 + Math.floor(r() * 100), 4, 4);
       }
     }
   }
-  // Leichte Verschmutzung
-  for (let i = 0; i < 90; i++) {
-    c.fillStyle = `rgba(120,126,136,${0.02 + r() * 0.03})`;
+  // Leichte, grau-blaue Verschmutzung und Anlauf
+  for (let i = 0; i < 140; i++) {
+    c.fillStyle = `rgba(${100 + Math.floor(r() * 30)},${112 + Math.floor(r() * 30)},${134 + Math.floor(r() * 30)},${0.025 + r() * 0.04})`;
     c.beginPath();
-    c.arc(r() * W, r() * H, 6 + r() * 40, 0, Math.PI * 2);
+    c.ellipse(r() * W, r() * H, 6 + r() * 30, 20 + r() * 90, 0, 0, Math.PI * 2);
     c.fill();
   }
   return { map: tex(C), bump: tex(B, false) };
@@ -181,82 +393,112 @@ function bandTextures() {
   return { map: tex(C), emissive: tex(E), bump: tex(B, false) };
 }
 
-// Gewächshaus: gerahmte, gewölbte Scheiben mit Pflanzen und hellem Innenraum
+// Gewächshaus: klare Verglasung mit Bäumen, Terrassen und hellem Innenraum (Rahmen sind echte Geometrie)
 // Kachel = 44 Einheiten Länge (u) × 48 Einheiten Höhe (v); v = (y − 20) / 48
-// Untere Reihe y 25…38, Gurt 38…41.5, obere Reihe darüber
+// Untere Reihe y 24…38, Kämpfer 38…41.5, obere Reihe darüber
 function greenhouseTextures() {
-  const W = 512, H = 512;
+  const W = 1024, H = 1024;
   const r = rng(13);
   const C = canvas(W, H), E = canvas(W, H);
   const c = C.getContext('2d'), e = E.getContext('2d');
   const py = (y) => Math.round((1 - (y - 20) / 48) * H);
-  c.fillStyle = '#d9dde1';
+  c.fillStyle = '#e4e8ec';
   c.fillRect(0, 0, W, H);
-  const pane = (x0, x1, y0, y1, upper) => {
+  const tree = (bx, by, rad) => {
+    // Stamm, dann Krone aus mehreren Kugeln mit Licht und Schatten
+    c.fillStyle = '#4a3c2c';
+    c.fillRect(bx - rad * 0.08, by - rad * 0.9, rad * 0.16, rad * 0.9);
+    for (let k = 0; k < 6; k++) {
+      const ox = (r() - 0.5) * rad * 1.3, oy = -rad * (0.9 + r() * 0.9);
+      const rr = rad * (0.45 + r() * 0.4);
+      const gv = 96 + Math.floor(r() * 70);
+      c.fillStyle = `rgb(${34 + Math.floor(r() * 30)},${gv},${38 + Math.floor(r() * 26)})`;
+      c.beginPath();
+      c.arc(bx + ox, by + oy, rr, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = 'rgba(178,226,128,0.45)';
+      c.beginPath();
+      c.arc(bx + ox - rr * 0.3, by + oy - rr * 0.35, rr * 0.42, 0, Math.PI * 2);
+      c.fill();
+    }
+  };
+  // Obere Reihe: hoher Hallenraum mit Bäumen auf Terrassen
+  {
+    const y0 = py(41.5), y1 = 0;
     const g = c.createLinearGradient(0, y1, 0, y0);
-    g.addColorStop(0, '#d8e8ee');
-    g.addColorStop(0.5, '#a9c6d0');
-    g.addColorStop(1, '#7d9ca8');
+    g.addColorStop(0, '#b4ccd3');
+    g.addColorStop(0.45, '#83a3ad');
+    g.addColorStop(1, '#5c7c86');
     c.fillStyle = g;
-    c.fillRect(x0, y1, x1 - x0, y0 - y1);
-    // Innenraum: helle Decke mit Lichtpunkten (untere Reihe) bzw. Himmel (obere Reihe)
-    if (!upper) {
-      c.fillStyle = '#e8eef0';
-      c.fillRect(x0, y1, x1 - x0, (y0 - y1) * 0.18);
-      for (let x = x0 + 8; x < x1 - 4; x += 22) {
+    c.fillRect(0, y1, W, y0 - y1);
+    // Innenstruktur: Galeriebänder, Lichtreihen
+    for (const yy of [64, 56]) {
+      c.fillStyle = 'rgba(240,244,246,0.85)';
+      c.fillRect(0, py(yy), W, 10);
+      for (let x = 6; x < W; x += 40) {
         c.fillStyle = '#ffffff';
-        c.fillRect(x, y1 + (y0 - y1) * 0.08, 12, 3);
+        c.fillRect(x, py(yy) + 12, 22, 4);
       }
     }
-    // Pflanzen: Bäume und Büsche im unteren Teil
-    const ph = (y0 - y1) * (upper ? 0.35 : 0.4);
-    for (let i = 0; i < (upper ? 14 : 10); i++) {
-      const bx = x0 + r() * (x1 - x0);
-      const by = y0 - r() * ph * 0.7;
-      const rad = (upper ? 8 : 6) + r() * (upper ? 14 : 8);
-      const gv = 90 + Math.floor(r() * 70);
-      c.fillStyle = `rgb(${40 + Math.floor(r() * 30)},${gv},${40 + Math.floor(r() * 25)})`;
+    // Hintere Baumreihe (heller, kleiner), vordere Reihe (größer, kräftiger)
+    for (let i = 0; i < 26; i++) tree(r() * W, py(50) + r() * 20, 22 + r() * 16);
+    c.fillStyle = 'rgba(150,182,192,0.28)';
+    c.fillRect(0, py(60), W, py(48) - py(60));
+    for (let i = 0; i < 22; i++) tree(r() * W, y0 - 6 - r() * 26, 34 + r() * 26);
+    // Bodenbewuchs
+    for (let i = 0; i < 120; i++) {
+      c.fillStyle = `rgb(${40 + Math.floor(r() * 30)},${110 + Math.floor(r() * 60)},${42 + Math.floor(r() * 30)})`;
       c.beginPath();
-      c.arc(bx, by - rad * 0.5, rad, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = `rgba(160,220,120,0.35)`;
-      c.beginPath();
-      c.arc(bx - rad * 0.3, by - rad * 0.8, rad * 0.45, 0, Math.PI * 2);
+      c.arc(r() * W, y0 - r() * 30, 8 + r() * 14, 0, Math.PI * 2);
       c.fill();
     }
-    c.fillStyle = '#41623a';
-    c.fillRect(x0, y0 - 6, x1 - x0, 6);
-    // Spiegelungen
-    c.save();
+  }
+  // Untere Reihe: helle Decke mit Lichtbändern, Pflanztröge
+  {
+    const y0 = py(24), y1 = py(38);
+    const g = c.createLinearGradient(0, y1, 0, y0);
+    g.addColorStop(0, '#c9d6da');
+    g.addColorStop(0.35, '#8ea9b1');
+    g.addColorStop(1, '#617f88');
+    c.fillStyle = g;
+    c.fillRect(0, y1, W, y0 - y1);
+    for (let x = 8; x < W; x += 48) {
+      c.fillStyle = '#ffffff';
+      c.fillRect(x, y1 + 18, 32, 5);
+      c.fillRect(x + 6, y1 + 44, 20, 4);
+    }
+    for (let i = 0; i < 30; i++) tree(r() * W, y0 - 18, 14 + r() * 12);
+    c.fillStyle = '#c4ced2';
+    c.fillRect(0, y0 - 18, W, 18);
+  }
+  // Spiegelungen auf dem Glas (diagonale Lichtstreifen)
+  c.save();
+  for (let k = 0; k < 7; k++) {
+    const sx = r() * W;
+    const wdt = 20 + r() * 60;
+    c.fillStyle = `rgba(255,255,255,${0.16 + r() * 0.18})`;
     c.beginPath();
-    c.rect(x0, y1, x1 - x0, y0 - y1);
-    c.clip();
-    c.strokeStyle = 'rgba(255,255,255,0.35)';
-    c.lineWidth = 10;
-    for (let k = 0; k < 2; k++) {
-      const sx = x0 + r() * (x1 - x0);
-      c.beginPath();
-      c.moveTo(sx, y1);
-      c.lineTo(sx + 90, y0);
-      c.stroke();
-    }
-    c.restore();
-  };
-  // Untere Reihe: zwei Felder je Kachel, obere Reihe: ein großes gewölbtes Feld
-  pane(10, 250, py(25.5), py(37.5), false);
-  pane(262, 502, py(25.5), py(37.5), false);
-  pane(14, 498, py(42), py(68), true);
-  // Emissiv: Innenraum leicht leuchtend, Rahmen dunkel
+    c.moveTo(sx, 0);
+    c.lineTo(sx + wdt, 0);
+    c.lineTo(sx + wdt + 260, H);
+    c.lineTo(sx + 260, H);
+    c.closePath();
+    c.fill();
+  }
+  c.restore();
+  // Kämpfer und Brüstung (falls die Geometrie Lücken lässt)
+  c.fillStyle = '#e8ecef';
+  c.fillRect(0, py(41.5), W, py(38) - py(41.5));
+  c.fillRect(0, py(24), W, H - py(24));
+  // Emissiv: Innenraum leicht leuchtend
   e.fillStyle = '#000';
   e.fillRect(0, 0, W, H);
-  e.globalAlpha = 0.55;
+  e.globalAlpha = 0.6;
   e.drawImage(C, 0, 0);
   e.globalAlpha = 1;
   e.fillStyle = '#000';
-  e.fillRect(0, 0, 14, H);
-  e.fillRect(250, py(37.5), 12, py(25.5) - py(37.5));
-  e.fillRect(498, 0, 14, H);
-  e.fillRect(0, py(42), W, py(37.5) - py(42));
+  e.fillRect(0, py(41.5), W, py(38) - py(41.5));
+  e.fillRect(0, py(24), W, H - py(24));
   return { map: tex(C), emissive: tex(E) };
 }
 
@@ -292,42 +534,39 @@ function nicheTextures() {
 // ---------- Rumpfprofile [z, hw, top, bot, n] ----------
 // Obere Rumpfschale (mit Oberdeck); im Bereich des Gewächshauses hebt sich ihre Unterkante (Glasbogen)
 const UPPER = [
-  [-252, 48, 46, 22, 3], [-228, 60, 60, 26, 4.4], [-180, 67, 70, 28, 5.6], [-100, 70, 76, 30, 5.8],
-  [-56, 70, 80, 34, 5.8], [-16, 70, 85, 52, 5.8], [30, 69, 89, 72, 5.8], [80, 67, 90, 76, 5.8], [120, 62, 85, 66, 5.6],
-  [156, 52, 72, 48, 5], [182, 38, 57, 34, 4], [200, 20, 43, 28, 2.6], [208, 6, 37, 30, 2.2],
+  [-252, 48, 46, 22, 3, 3], [-228, 60, 60, 26, 4.4, 3.4], [-180, 67, 70, 28, 5.6, 3.4], [-100, 70, 76, 30, 5.8, 3.4],
+  [-56, 70, 80, 34, 5.8, 3.4], [-16, 70, 85, 52, 5.8, 3.4], [30, 69, 88, 72, 5.8, 3.4], [80, 67, 87, 75, 5.8, 3.4], [120, 61, 80, 64, 5.6, 3.4],
+  [156, 50, 66, 46, 5, 3.4], [182, 36, 52, 33, 4, 3.4], [200, 20, 41, 28, 2.6, 2.6], [208, 6, 36, 30, 2.2, 2.2],
 ];
 // Mittlere Rumpfschale (breiteste Schale, reicht weit nach unten; Unterkante hinten angehoben → unteres Fensterband)
 const MIDDLE = [
-  [-252, 55, 28, -30, 3.2], [-228, 67, 26, -31, 4.6], [-180, 74, 20, -34, 6.2], [-80, 78, 16, -36, 6.6],
-  [-50, 78, 22, -34, 6.6], [-10, 78, 24, -26, 6.6], [100, 77, 25, -22, 6.6], [148, 68, 22, -22, 6],
-  [185, 52, 17, -22, 4.6], [212, 30, 11, -16, 3], [226, 10, 5, -8, 2.4],
+  [-252, 55, 24, -30, 3.2, 3], [-228, 67, 20, -31, 4.6, 3], [-180, 74, 14, -34, 6.2, 3], [-80, 78, 11, -36, 6.6, 3],
+  [-46, 78, 20, -33, 6.6, 3], [-10, 78, 24, -24, 6.6, 3], [100, 77, 25, -18, 6.6, 3], [148, 68, 22, -18, 6, 3],
+  [185, 52, 17, -18, 4.6, 3], [212, 30, 11, -13, 3, 3], [226, 10, 5, -6, 2.4, 2.4],
 ];
 // Untere Rumpfschale (flacher Unterbau); vorn eingezogen für die Bauchnische
 const LOWER = [
-  [-252, 50, -24, -56, 3], [-228, 61, -24, -60, 4], [-180, 64, -24, -60, 4.8], [-132, 64, -24, -58, 4.8],
-  [-104, 48, -24, -50, 4], [-66, 46, -26, -50, 4], [-34, 62, -34, -56, 4.6], [0, 65, -36, -60, 4.8], [70, 64, -37, -61, 4.8],
-  [130, 59, -38, -59, 4.6], [170, 46, -37, -53, 4], [198, 29, -31, -44, 2.6], [214, 11, -26, -34, 2.2],
+  [-150, 22, -28, -36, 3, 2.6], [-132, 50, -26, -52, 4, 2.8], [-110, 57, -26, -62, 4.4, 2.8], [-66, 58, -27, -64, 4.4, 2.8],
+  [-34, 60, -30, -58, 4.6, 2.8], [0, 63, -30, -54, 4.8, 2.8], [70, 62, -30, -54, 4.8, 2.8],
+  [130, 57, -30, -52, 4.6, 2.8], [170, 45, -29, -46, 4, 2.8], [198, 29, -25, -38, 2.6, 2.6], [214, 11, -21, -29, 2.2, 2.2],
 ];
 // Dunkler Kern: in den Lücken zwischen den Schalen sichtbar (Fensterbänder)
 const CORE = [
-  [-250, 46, 30, -28, 5], [-200, 59, 34, -32, 6], [-60, 61, 36, -38, 6], [0, 61, 36, -42, 6],
-  [130, 58, 34, -43, 6], [172, 44, 28, -40, 5], [205, 26, 20, -30, 4], [222, 8, 10, -20, 3],
+  [-250, 46, 30, -22, 5], [-200, 59, 34, -23, 6], [-140, 61, 35, -25, 6], [-60, 61, 36, -38, 6], [0, 61, 36, -36, 6],
+  [130, 58, 34, -36, 6], [172, 44, 28, -34, 5], [205, 26, 20, -26, 4], [222, 8, 10, -16, 3],
 ];
 // Gewächshaus-Verglasung (unter der angehobenen Oberschale)
 const GLASS = [
   [-84, 22, 34, 24, 4], [-60, 61, 52, 22, 5], [-10, 63, 80, 22, 5], [100, 62, 82, 22, 5],
   [140, 54, 64, 22, 5], [170, 40, 48, 22, 4], [186, 16, 34, 24, 3],
 ];
-// Bauchnische (dunkel) unter der mittleren Schale und weiße Kielwulst darunter
+// Bauchnische (dunkel): eingelassene Technikfläche in der Flanke der vorderen Bauchwölbung
 const NICHE = [
-  [-126, 18, -38, -52, 3], [-108, 52, -36, -60, 3.6], [-66, 56, -36, -62, 3.6], [-42, 50, -38, -62, 3.4], [-24, 18, -42, -58, 3],
-];
-const KEEL = [
-  [-132, 18, -50, -60, 2.6], [-110, 56, -55, -69, 3.6], [-66, 60, -56, -71, 3.6], [-40, 52, -57, -69, 3.4], [-18, 16, -58, -64, 2.6],
+  [-130, 20, -38, -50, 3], [-118, 57, -35, -56, 5], [-100, 61, -35, -57, 6], [-70, 61, -35, -57, 6], [-46, 58, -37, -55, 5.4], [-32, 22, -40, -50, 3],
 ];
 
 // Triebwerksgondeln: Abstand zur Mittelachse, Längsposition, Höhe der oberen/unteren Gondel, Größe
-const NAC = { x: 86, z: 238, yUp: 14, yLo: -76, k: 1.1 };
+const NAC = { x: 96, z: 240, yUp: 16, yLo: -72, k: 1.1 };
 
 // ---------- Eigener Träger „Bastion“ ----------
 export function buildCarrier() {
@@ -343,9 +582,17 @@ export function buildCarrier() {
   };
 
   // Materialien
+  // Rumpfschalen: Plattentextur plus Vertexfarben (Unterseiten grau-blau abgeschattet wie in der Vorlage)
   const white = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: rep(ht.map, 3, 0.8), bumpMap: rep(ht.bump, 3, 0.8), bumpScale: 0.6, metalness: 0.12, roughness: 0.55,
+    color: 0xffffff, map: rep(ht.map, 2, 0.8), bumpMap: rep(ht.bump, 2, 0.8), bumpScale: 0.7, metalness: 0.14, roughness: 0.52,
+    vertexColors: true,
   });
+  white.userData.shade = true;
+  const seamMat = new THREE.MeshStandardMaterial({ color: 0x46505e, metalness: 0.5, roughness: 0.6 });
+  // Kanten, Leisten und Fensterrahmen: glattes Weiß ohne Textur, ebenfalls abgeschattet
+  const trim = new THREE.MeshStandardMaterial({ color: 0xf2f4f6, metalness: 0.15, roughness: 0.45, vertexColors: true });
+  trim.userData.shade = true;
+  const inner = new THREE.MeshStandardMaterial({ color: 0x4c545e, metalness: 0.6, roughness: 0.5 });
   const plain = new THREE.MeshStandardMaterial({
     color: 0xeef0f2, map: ht.map, bumpMap: ht.bump, bumpScale: 0.5, metalness: 0.15, roughness: 0.5,
   });
@@ -354,8 +601,8 @@ export function buildCarrier() {
     bumpMap: bt.bump, bumpScale: 0.8, metalness: 0.4, roughness: 0.6,
   });
   const glass = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: gt.map, emissive: 0xffffff, emissiveMap: gt.emissive, emissiveIntensity: 0.55,
-    metalness: 0.35, roughness: 0.12,
+    color: 0xffffff, map: gt.map, emissive: 0xffffff, emissiveMap: gt.emissive, emissiveIntensity: 0.5,
+    metalness: 0.45, roughness: 0.08,
   });
   const niche = new THREE.MeshStandardMaterial({
     color: 0xffffff, map: rep(nt.map, 3, 2), emissive: 0xffffff, emissiveMap: rep(nt.emissive, 3, 2), emissiveIntensity: 1.2,
@@ -375,11 +622,22 @@ export function buildCarrier() {
 
   // Geometrien je Material sammeln und am Ende zusammenführen
   const buckets = new Map();
+  const UNDER = [0.54, 0.6, 0.7]; // grau-blaue Unterseite
   const put = (mat, geo) => {
     if (!buckets.has(mat)) buckets.set(mat, []);
     const ng = geo.index ? geo.toNonIndexed() : geo;
     for (const k of Object.keys(ng.attributes)) if (!['position', 'normal', 'uv'].includes(k)) ng.deleteAttribute(k);
     if (!ng.attributes.normal) ng.computeVertexNormals();
+    if (mat.userData.shade) {
+      // Vertexfarbe aus der Flächenneigung: oben weiß, Flanken hellgrau, Unterseite grau-blau
+      const nrm = ng.attributes.normal, n = nrm.count, col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        let f = Math.min(1, Math.max(0, (0.45 - nrm.getY(i)) / 1.3));
+        f = f * f * (3 - 2 * f);
+        for (let k = 0; k < 3; k++) col[i * 3 + k] = 1 + (UNDER[k] - 1) * f;
+      }
+      ng.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
     buckets.get(mat).push(ng);
   };
   const _o = new THREE.Object3D();
@@ -413,22 +671,70 @@ export function buildCarrier() {
 
   // ----- Rumpfschalen -----
   const up = dense(UPPER), mid = dense(MIDDLE), low = dense(LOWER), core = dense(CORE);
-  const gl = dense(GLASS), ni = dense(NICHE), ke = dense(KEEL);
+  const gl = dense(GLASS), ni = dense(NICHE);
   put(white, smoothLoft(up, { capStart: false, vUnit: 100 }));
   put(white, smoothLoft(mid, { capStart: false, vUnit: 100 }));
-  put(white, smoothLoft(low, { capStart: false, vUnit: 100 }));
-  put(white, smoothLoft(ke, { vUnit: 100 }));
+  put(white, smoothLoft(low, { vUnit: 100 }));
   put(band, sideUV(smoothLoft(core, { capStart: false }), 64, 32));
   put(glass, sideUV(smoothLoft(gl), 44, 48, 20));
   put(niche, smoothLoft(ni, { vUnit: 100 }));
-  for (const rings of [up, mid, low, core]) seColliders(rings, 46, col, cavityOpen);
-  seColliders(ke, 56, col);
+  for (const rings of [up, mid, low, core]) shellColliders(rings, 46, col, cavityOpen);
+
+  // ----- Schalenkanten: keilförmige Stufen (scharfe, lange Unterkanten), Scheuerleisten und dunkle Fugen -----
+  // Alle folgen den Profilkurven der Schalen und zeichnen so die geschwungenen S-Linien der Vorlage nach.
+  const at = (k) => (r) => r.bot + (r.top - r.bot) * k;
+  const plus = (k, d) => (r) => r.bot + (r.top - r.bot) * k + d;
+  const wedge = (rings, k, h, o) => {
+    put(trim, sideStrip(rings, at(k), plus(k, h), o, 0.05));
+    put(seamMat, sideStrip(rings, plus(k, -0.7), at(k), 0.12, 0.12, 0.3));
+  };
+  const seamLine = (rings, k, h = 0.5) => put(seamMat, sideStrip(rings, at(k), plus(k, h), 0.1, 0.1, 0.3));
+  wedge(up, 0.18, 5, 1.8);
+  seamLine(up, 0.42);
+  wedge(mid, 0.74, 6, 2.4);
+  put(trim, sideStrip(mid, at(0.32), plus(0.32, 1.6), 1.1, 1.1));
+  seamLine(mid, 0.52);
+  // Langer dunkler Schlitz an der Unterkante der Mittelschale (Vorlage: vorderer Rumpfboden)
+  put(seamMat, sideStrip(mid.filter((r) => r.z < -40), at(0.1), at(0.15), 0.15, 0.15, 0.3));
+  wedge(low, 0.6, 4, 1.6);
+  seamLine(low, 0.32);
+  // Schräg über die Schalen laufende, geschwungene Plattenfugen (Vorlage: lange S-Linien quer zur Schalenkante)
+  const sweep = (z0, k0, z1, k1, h = 0.55) => {
+    const kz = (z) => {
+      const t = Math.min(1, Math.max(0, (z - z0) / (z1 - z0)));
+      return k0 + (k1 - k0) * t * t * (3 - 2 * t);
+    };
+    return [(r) => r.bot + (r.top - r.bot) * kz(r.z), (r) => r.bot + (r.top - r.bot) * kz(r.z) + h];
+  };
+  const sweepSeam = (rings, z0, k0, z1, k1, zA = -1e9, zB = 1e9) => {
+    const [f0, f1] = sweep(z0, k0, z1, k1);
+    put(seamMat, sideStrip(rings.filter((r) => r.z >= zA && r.z <= zB), f0, f1, 0.1, 0.1, 0.3));
+  };
+  sweepSeam(mid, -230, 0.66, 40, 0.24, -236, 120);
+  sweepSeam(mid, -60, 0.92, 170, 0.42, -40, 190);
+  sweepSeam(up, -240, 0.3, -70, 0.78, -246, -40);
+  sweepSeam(up, 20, 0.95, 170, 0.45, 40, 186);
+  sweepSeam(low, -40, 0.85, 160, 0.35, -20, 190);
+
+  // ----- Gewächshaus: echte, kräftige weiße Fensterrahmen -----
+  const gStart = gl[0].z + 6, gEnd = gl[gl.length - 1].z - 4;
+  for (let z = gStart + 10; z < gEnd; z += 29) {
+    const gr = ringAt(gl, z);
+    const yTop = Math.min(gr.top - 1.5, ringAt(up, z).bot + 3);
+    if (yTop > 45) put(trim, ribGeo(gr, 41, yTop, z, 2.6, 1.6));
+  }
+  for (let z = gStart + 4; z < gEnd; z += 27) {
+    const gr = ringAt(gl, z);
+    const yTop = Math.min(gr.top - 1, ringAt(up, z).bot + 3);
+    put(trim, ribGeo(gr, Math.max(gr.bot + 0.5, ringAt(mid, z).top - 1.5), Math.min(38.5, yTop), z, 2.4, 1.4, 6));
+  }
+  put(trim, sideStrip(gl.filter((r) => r.top > 44 && r.z > gStart), () => 38, () => 41.6, 1.8, 1.8));
 
   // ----- Bugring mit Hangaröffnung -----
-  const BOW = [[-268, 52, 40, -47, 2.8], [-264, 60, 47, -55, 3], [-256, 63, 50, -58, 3.2], [-244, 62, 50, -58, 3.2]];
+  const BOW = [[-268, 52, 40, -38, 2.8], [-264, 60, 47, -42, 3], [-256, 63, 50, -44, 3.2], [-244, 62, 50, -43, 3.2]];
   const bow = dense(BOW, 3);
   put(white, smoothLoft(bow, { capStart: false, capEnd: false, vUnit: 100 }));
-  seColliders(bow, 12, col, cavityOpen);
+  shellColliders(bow, 12, col, cavityOpen);
   const front = new THREE.Shape();
   for (let j = 0; j <= 64; j++) {
     const [x, y] = seRing(bow[0], j / 64);
@@ -537,16 +843,16 @@ export function buildCarrier() {
     }
   };
   // Vorderes Dock: zwei leere Portalrahmen hinter der Bauchnische
-  const fr = { cy: -78, R: 28, zs: [-68, -36] };
+  const fr = { cy: -70, R: 28, zs: [-68, -36] };
   for (const z of fr.zs) portal(0, fr.cy, z, fr.R);
   for (const a of [Math.PI / 8 + Math.PI, -Math.PI / 8, Math.PI + Math.PI * 3 / 8, -Math.PI * 3 / 8]) {
     const x = Math.cos(a) * (fr.R - 1.6), y = fr.cy + Math.sin(a) * (fr.R - 1.6);
     put(truss, beamGeo([x, y, fr.zs[0]], [x, y, fr.zs[1]], 1.8));
   }
   put(truss, beamGeo([-fr.R + 3, fr.cy - 6, fr.zs[0]], [fr.R - 3, fr.cy + 6, fr.zs[1]], 1.2));
-  col([-fr.R, fr.cy - fr.R, fr.zs[0] - 4], [fr.R, -58, fr.zs[1] + 4]);
+  col([-fr.R, fr.cy - fr.R, fr.zs[0] - 4], [fr.R, -52, fr.zs[1] + 4]);
   // Hinteres Dock: vier Portalrahmen um eine lange Kapsel, vorn eine Kapselnase am Rumpf
-  const ar = { cy: -86, R: 35, zs: [62, 90, 118, 146] };
+  const ar = { cy: -76, R: 35, zs: [62, 90, 118, 146] };
   for (const z of ar.zs) portal(0, ar.cy, z, ar.R);
   for (let i = 0; i < 8; i++) {
     const a = Math.PI / 8 + (i * Math.PI) / 4;
@@ -559,34 +865,36 @@ export function buildCarrier() {
     }
   }
   // Mechanik-Gehäuse am Rumpfboden über dem Dock
-  put(dark, boxGeo([-22, -66, 56], [22, -58, 152]));
-  for (let z = 60; z < 150; z += 9) put(grey, boxGeo([-20, -69, z], [20, -64, z + 4]));
+  put(dark, boxGeo([-22, -56, 56], [22, -48, 152]));
+  for (let z = 60; z < 150; z += 9) put(grey, boxGeo([-20, -59, z], [20, -54, z + 4]));
   // Lange Kapsel durch die Rahmen
   put(plain, place(new THREE.CapsuleGeometry(20, 74, 10, 24), [0, ar.cy - 4, 104], [Math.PI / 2, 0, 0], [1.1, 1, 1]));
   put(blue, boxGeo([-22.2, ar.cy - 5, 70], [-21.8, ar.cy - 3, 140]));
   put(blue, boxGeo([21.8, ar.cy - 5, 70], [22.2, ar.cy - 3, 140]));
   // Kapselnase vor dem Dock (am Rumpf)
-  put(plain, place(new THREE.CapsuleGeometry(15, 20, 8, 20), [0, -64, 40], [Math.PI / 2, 0, 0], [1.4, 1, 1]));
-  col([-ar.R, ar.cy - ar.R, ar.zs[0] - 4], [ar.R, -60, ar.zs[3] + 4]);
+  put(plain, place(new THREE.CapsuleGeometry(15, 20, 8, 20), [0, -56, 40], [Math.PI / 2, 0, 0], [1.4, 1, 1]));
+  col([-ar.R, ar.cy - ar.R, ar.zs[0] - 4], [ar.R, -52, ar.zs[3] + 4]);
 
-  // Geschwungene Ausleger vom Rumpf zu den Gondeln
-  const boom = (pts, r0) => {
-    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
-    put(plain, new THREE.TubeGeometry(curve, 32, r0, 16));
-    for (let t = 0.1; t < 0.9; t += 0.2) {
-      const p = curve.getPoint(t);
-      col([p.x - r0 * 0.7, p.y - r0 * 0.7, p.z - r0 * 0.7], [p.x + r0 * 0.7, p.y + r0 * 0.7, p.z + r0 * 0.7]);
-    }
-  };
-  // ----- Triebwerksgondeln: je Seite zwei übereinanderliegende Gondeln, verbunden durch einen Pylon -----
+  // ----- Triebwerksgondeln: je Seite zwei übereinanderliegende, bauchige Gondeln mit abgerundet-rechteckigem Einlass -----
   // (Vorlage: von der Seite sieht man ein Paar; das zweite Paar liegt spiegelbildlich auf der anderen Seite)
-  const prof = [
-    [22, -54], [25.5, -55], [28.5, -51], [30.5, -42], [31, -30], [30.5, -6], [29.5, 12], [27, 26], [22, 38], [16, 46], [12, 52], [0, 53],
-  ];
-  const naceGeo = () => {
-    const geo = new THREE.LatheGeometry(prof.map(([rr, z]) => new THREE.Vector2(rr, z)), 48);
-    geo.rotateX(Math.PI / 2);
-    return geo;
+  // Außenhaut von der Einlauflippe nach hinten; Querschnitt Superellipse (n ≈ 3 → „Squircle“)
+  const NAC_OUT = [
+    [-50, 18.5, 12.5, 3.4], [-53, 19.8, 13.8, 3.3], [-55.2, 22.2, 16.2, 3.1], [-55.6, 25, 19, 2.9], [-54.2, 27.8, 21.8, 2.7],
+    [-50.5, 30.2, 24.6, 2.6], [-42, 32.4, 27, 2.5], [-24, 33.6, 28.4, 2.4], [-4, 33.4, 28.4, 2.35], [14, 31.4, 27, 2.3],
+    [28, 27, 23.6, 2.2], [39, 20.5, 18.4, 2.1], [47, 13, 12, 2],
+  ].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
+  // Dunkler Einlaufkanal (schließt nahtlos an die Lippe an)
+  const NAC_DUCT = [[-28, 17, 11.2, 3.5], [-40, 17.8, 11.8, 3.5], [-50, 18.5, 12.5, 3.4]].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
+  const sqShape = (hw, hh, n, holeK = 0) => {
+    const sh = new THREE.Shape(), hole = new THREE.Path();
+    for (let j = 0; j <= 64; j++) {
+      const a = (j / 64) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), e = 2 / n;
+      const x = Math.sign(c) * Math.abs(c) ** e, y = Math.sign(sn) * Math.abs(sn) ** e;
+      if (j === 0) { sh.moveTo(x * hw, y * hh); hole.moveTo(x * hw * holeK, y * hh * holeK); }
+      else { sh.lineTo(x * hw, y * hh); hole.lineTo(x * hw * holeK, y * hh * holeK); }
+    }
+    if (holeK > 0) sh.holes.push(hole);
+    return sh;
   };
   const NZ = NAC.z, NX = NAC.x, K = NAC.k;
   for (const side of [-1, 1]) {
@@ -597,45 +905,73 @@ export function buildCarrier() {
         place(geo, pos, rot, sc);
         put(mat, place(geo, [nx, n.y, NZ], [0, 0, 0], [K, K, K]));
       };
-      const S = [1.12, 0.94, 1];
-      putN(plain, naceGeo(), [0, 0, 0], [0, 0, 0], S);
-      // Dunkler Einlass vorn (vertieft) mit Ringlippe
-      putN(dark, new THREE.CylinderGeometry(22, 22, 22, 40, 1, true), [0, 0, -45], [Math.PI / 2, 0, 0], S);
-      putN(dark, new THREE.CircleGeometry(22.2, 40), [0, 0, -35], [0, Math.PI, 0], S);
-      putN(dark, new THREE.CylinderGeometry(6, 9, 5, 24), [0, 0, -37], [-Math.PI / 2, 0, 0], S);
-      putN(grey, new THREE.TorusGeometry(23.6, 2, 10, 48), [0, 0, -54.5], [0, 0, 0], S);
-      // Dunkles Band und Haube außen
-      putN(dark, new THREE.CylinderGeometry(30.9, 30.9, 5, 48, 1, true), [0, 0, 4], [Math.PI / 2, 0, 0], S);
-      putN(plain, new THREE.SphereGeometry(14, 20, 12), [side * 20, n.s * 12, 4], [0, 0, 0], [0.7, 0.7, 2.7]);
-      // Düse, Heckkegel und Positionslicht
-      putN(grey, new THREE.CylinderGeometry(12, 9, 10, 32, 1, true), [0, 0, 56], [Math.PI / 2, 0, 0]);
+      putN(white, loftC(NAC_OUT, { vUnit: 60 }));
+      putN(dark, loftC(NAC_DUCT));
+      // Innenleben des Einlasses: Rückwand, eingesetzter Innenrahmen, senkrechte Leitschaufeln, Querholm, Nabe
+      putN(dark, new THREE.ShapeGeometry(sqShape(17.2, 11.4, 3.5), 2), [0, 0, -28.2], [0, Math.PI, 0]);
+      putN(inner, new THREE.ShapeGeometry(sqShape(18, 12, 3.5, 0.8), 2), [0, 0, -41], [0, Math.PI, 0]);
+      putN(inner, new THREE.ShapeGeometry(sqShape(18, 12, 3.5, 0.8), 2), [0, 0, -41], [0, 0, 0]);
+      for (let k = -2; k <= 2; k++) {
+        const x = k * 5.2;
+        const hy = 11.8 * Math.pow(1 - Math.pow(Math.abs(x) / 17.8, 3.5), 1 / 3.5);
+        putN(inner, new THREE.BoxGeometry(0.9, hy * 2, 10), [x, 0, -34]);
+      }
+      putN(inner, new THREE.BoxGeometry(34, 1.4, 8), [0, 0, -33]);
+      putN(inner, new THREE.SphereGeometry(4.5, 16, 10), [0, 0, -30], [0, 0, 0], [1, 1, 1.3]);
+      // Außen: dunkler Schlitz hinter der Lippe, Fuge, seitlicher Heckwulst, Positionslicht
+      putN(seamMat, new THREE.BoxGeometry(1.2, 18, 2), [side * 32.2, 0, -38]);
+      putN(seamMat, new THREE.BoxGeometry(18, 1.2, 1.2), [0, n.s * 28.3, -18]);
+      putN(white, new THREE.SphereGeometry(10, 20, 12), [side * 30.5, -n.s * 2, 20], [0, 0, 0], [0.8, 0.9, 2.5]);
+      putN(grey, new THREE.ConeGeometry(6.5, 11, 16), [side * 30.5, -n.s * 2, 47.5], [Math.PI / 2, 0, 0]);
+      putN(blue, new THREE.BoxGeometry(7, 3, 4), [-side * 4, -n.s * 27.6, -40]);
+      // Düse, Heckkegel
+      putN(grey, new THREE.CylinderGeometry(12.5, 9, 10, 32, 1, true), [0, 0, 53], [Math.PI / 2, 0, 0]);
+      putN(dark, new THREE.CircleGeometry(12.4, 32), [0, 0, 48.5]);
       putN(plain, new THREE.ConeGeometry(7, 22, 20), [0, 0, 64], [Math.PI / 2, 0, 0]);
-      putN(blue, new THREE.BoxGeometry(5, 3, 6), [-side * 2, -n.s * 27, -6]);
       const glow = new THREE.Mesh(new THREE.CircleGeometry(10 * K, 32), glowMaterial(0xa8dcff));
-      glow.position.set(nx, n.y, NZ + 60.5 * K);
+      glow.position.set(nx, n.y, NZ + 58.5 * K);
       g.add(glow);
       for (const [size, z, color] of [[120, 92, 0x5aa8ff], [50, 66, 0xcfeaff]]) {
         const sp = glowSprite(color, size * K);
         sp.position.set(nx, n.y, NZ + z * K);
         g.add(sp);
       }
-      col([nx - 32 * K, n.y - 28 * K, NZ - 56 * K], [nx + 32 * K, n.y + 28 * K, NZ + 52 * K]);
+      col([nx - 33 * K, n.y - 27 * K, NZ - 55 * K], [nx + 33 * K, n.y + 27 * K, NZ + 48 * K]);
     }
-    // Verbindungspylon zwischen den Gondeln mit Gelenk
-    const yA = NAC.yLo + 24 * K, yB = NAC.yUp - 24 * K, ym = (yA + yB) / 2;
-    put(plain, boxGeo([nx - 8, yA, NZ - 4], [nx + 8, yB, NZ + 28]));
-    put(grey, boxGeo([nx - 10, ym - 6, NZ - 2], [nx + 10, ym + 6, NZ + 26]));
-    put(dark, boxGeo([nx - 8.4, ym - 11, NZ + 4], [nx + 8.4, ym - 9, NZ + 20]));
-    col([nx - 8, yA, NZ - 4], [nx + 8, yB, NZ + 28]);
-    // Geschwungene Ausleger vom Rumpf zu den Gondeln
-    boom([[side * 38, 34, 110], [side * 52, NAC.yUp + 8, 168], [side * (NX - 36), NAC.yUp + 2, NZ - 22], [side * (NX - 20), NAC.yUp, NZ + 6]], 13);
-    boom([[side * 38, -42, 110], [side * 52, NAC.yLo + 12, 168], [side * (NX - 36), NAC.yLo + 2, NZ - 22], [side * (NX - 20), NAC.yLo, NZ + 6]], 13);
+    // Verbindungspylon zwischen den Gondeln: geschwungener, taillierter Steg mit Gelenkkasten
+    const yA = NAC.yLo + 22 * K, yB = NAC.yUp - 22 * K, ym = (yA + yB) / 2;
+    const py = [[yA - 4, 11.5, 19], [yA + 6, 9.5, 16.5], [ym, 8.5, 14.5], [yB - 6, 9.5, 16.5], [yB + 4, 11.5, 19]]
+      .map(([z, hw, hh]) => ({ z, hw, hh, n: 3 }));
+    const pylon = loftC(py, { vUnit: 40 });
+    pylon.rotateX(-Math.PI / 2);
+    put(white, place(pylon, [nx, 0, NZ + 12]));
+    put(grey, boxGeo([nx - 9, ym - 7, NZ - 1], [nx + 9, ym + 7, NZ + 25]));
+    put(seamMat, boxGeo([nx - 9.4, ym - 1, NZ - 1.4], [nx + 9.4, ym + 1, NZ + 25.4]));
+    put(grey, boxGeo([nx - 4, ym + 7, NZ + 4], [nx + 4, ym + 11, NZ + 20]));
+    col([nx - 7, yA, NZ - 3], [nx + 7, yB, NZ + 27]);
+    // Geformte Hälse vom Heck zu den Gondeln (oben kräftig aus der Oberschale, unten schlanker aus dem Unterbau)
+    const neck = (keys) => {
+      const rings = keys.map(([z, cx, cy, hw, hh, nn]) => ({ z, cx: side * cx, cy, hw, hh, n: nn }));
+      put(white, loftC(rings, { vUnit: 60 }));
+      for (let i = 0; i < rings.length - 1; i++) {
+        const a = rings[i], b = rings[i + 1];
+        const hw = Math.min(a.hw, b.hw) * 0.7, hh = Math.min(a.hh, b.hh) * 0.7;
+        const cx = (a.cx + b.cx) / 2, cy = (a.cy + b.cy) / 2;
+        col([cx - hw, cy - hh, a.z], [cx + hw, cy + hh, b.z]);
+      }
+    };
+    neck([[140, 26, 46, 20, 20, 3], [166, 36, 35, 17, 16, 2.9], [190, 49, 26, 14, 13, 2.7], [208, 60, 20, 12.5, 12, 2.6],
+      [222, 69, 17, 13, 13, 2.5], [234, 74, 16.5, 15, 15, 2.5]]);
+    neck([[150, 26, -38, 14, 11, 3], [178, 40, -48, 11, 10, 2.8], [204, 57, -61, 10, 10, 2.6], [222, 69, -69, 11, 11, 2.5],
+      [234, 74, -71, 13, 13, 2.5]]);
+    // Kragen am Übergang Hals → Gondel
+    put(grey, loftC([[218, 15.6], [221, 16.4], [224, 16.4], [227, 15.6]].map(([z, r]) => ({ z, cx: side * 68, cy: 17, hw: r, hh: r, n: 2.5 }))));
   }
 
   // ----- Nach unten hängende Antennen vorn am Rumpfboden -----
   for (const [x, z, h] of [[-30, -214, 24], [-22, -206, 18], [-36, -160, 20], [30, -214, 24], [22, -206, 18], [36, -160, 20]]) {
-    const r = ringAt(low, z);
-    const y = r.bot + (r.top - r.bot) * 0.2;
+    const r = ringAt(mid, z);
+    const y = r.bot + 2;
     put(grey, place(new THREE.CylinderGeometry(0.8, 1.2, h, 6), [x, y - h / 2, z]));
     put(grey, place(new THREE.CylinderGeometry(1.6, 1.6, 2, 8), [x, y - h * 0.7, z]));
   }
