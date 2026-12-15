@@ -580,46 +580,6 @@ export function buildMissile() {
 // Rundinstrument, Schubhebel und Steuerknüppel mit behandschuhten Händen (folgen der Eingabe), Knie des Piloten.
 const EYE = new THREE.Vector3(0, 0.85, -0.45);
 
-export function consoleTexture() {
-  const r = rng(42);
-  const W = 256, H = 512;
-  const mk = () => {
-    const el = document.createElement('canvas');
-    el.width = W;
-    el.height = H;
-    return el;
-  };
-  const C = mk(), E = mk();
-  const c = C.getContext('2d'), e = E.getContext('2d');
-  c.fillStyle = '#2a2e34';
-  c.fillRect(0, 0, W, H);
-  e.fillStyle = '#000';
-  e.fillRect(0, 0, W, H);
-  c.strokeStyle = '#15181c';
-  for (let y = 0; y < H; y += 64) c.strokeRect(4.5, y + 4.5, W - 9, 56);
-  const cols = ['#ff5030', '#40ff80', '#ffd040', '#40c0ff', '#ffffff'];
-  for (let y = 12; y < H - 12; y += 64) {
-    for (let k = 0; k < 10; k++) {
-      const x = 14 + (k % 5) * 46, yy = y + (k < 5 ? 6 : 30);
-      c.fillStyle = '#4a5058';
-      c.fillRect(x, yy, 30, 16);
-      c.fillStyle = '#111';
-      c.fillRect(x + 3, yy + 3, 24, 10);
-      if (r() < 0.6) {
-        const col = cols[Math.floor(r() * cols.length)];
-        e.fillStyle = col;
-        e.fillRect(x + 4, yy + 4, 22, 8);
-        c.fillStyle = col;
-        c.fillRect(x + 4, yy + 4, 22, 8);
-      }
-    }
-  }
-  const t1 = new THREE.CanvasTexture(C);
-  const t2 = new THREE.CanvasTexture(E);
-  t1.colorSpace = t2.colorSpace = THREE.SRGBColorSpace;
-  return { map: t1, emissive: t2 };
-}
-
 export function buildCockpit() {
   const g = new THREE.Group();
   // Platzierung in Bildschirmkoordinaten der Vorlage (sx, sy ∈ 0..1 bei 16:9 und 74° Bildwinkel) und Tiefe dz vor dem Auge
@@ -658,18 +618,34 @@ export function buildCockpit() {
   }, false);
   hoseTex.wrapS = hoseTex.wrapT = THREE.RepeatWrapping;
   const hoseMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, metalness: 0.5, roughness: 0.45, bumpMap: hoseTex, bumpScale: 1.2 });
-  const panelMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.6, roughness: 0.55, map: panelTexture(), side: THREE.DoubleSide });
+  // Verkleidungsplatten: glattes Metall mit wenigen Fugen und Nieten (statt kleinteiliger Rumpftextur)
+  const plateTex = makeCanvas(256, 256, (c, w, h) => {
+    const r = rng(7);
+    c.fillStyle = '#9aa0a8';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) {
+      c.fillStyle = r() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)';
+      c.fillRect(r() * w, r() * h, 2 + r() * 30, 1 + r() * 2);
+    }
+    c.strokeStyle = '#4a4f55';
+    c.lineWidth = 3;
+    c.strokeRect(1.5, 1.5, w - 3, h - 3);
+    c.beginPath();
+    c.moveTo(0, h * 0.55);
+    c.lineTo(w, h * 0.55);
+    c.stroke();
+    c.fillStyle = '#5c6168';
+    for (const [x, y] of [[10, 10], [w - 10, 10], [10, h - 10], [w - 10, h - 10], [10, h * 0.55 - 9], [w - 10, h * 0.55 - 9]]) {
+      c.beginPath();
+      c.arc(x, y, 3, 0, Math.PI * 2);
+      c.fill();
+    }
+  });
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x5a6068, metalness: 0.5, roughness: 0.58, map: plateTex, side: THREE.DoubleSide });
   const panelDark = new THREE.MeshStandardMaterial({ color: 0x23272c, metalness: 0.5, roughness: 0.55, side: THREE.DoubleSide });
   const bezelMat = new THREE.MeshStandardMaterial({ color: 0x2a2f35, metalness: 0.6, roughness: 0.45 });
-  const ct = consoleTexture();
-  const consoleMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: ct.map, emissive: 0xffffff, emissiveMap: ct.emissive, emissiveIntensity: 1.3, metalness: 0.3, roughness: 0.6, side: THREE.DoubleSide,
-  });
   const lamp = (color) => new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 2.2 });
   const lampMats = [lamp(0xff3020), lamp(0xff9020), lamp(0x30ff70), lamp(0xffd040)];
-  const glove = new THREE.MeshStandardMaterial({ color: 0x4a4538, metalness: 0.05, roughness: 0.85 });
-  const gloveDark = new THREE.MeshStandardMaterial({ color: 0x24221f, metalness: 0.2, roughness: 0.6 });
-  const sleeve = new THREE.MeshStandardMaterial({ color: 0x57533f, metalness: 0.05, roughness: 0.95 });
 
   // ---------- Haubenstreben: gebogene Profilträger (abgeflachter Querschnitt, breite Seite zum Piloten) ----------
   const strut = (pts, w, h = w * 0.8, mat = frameMat, seg = 48) => {
@@ -856,14 +832,13 @@ export function buildCockpit() {
 
   // ---------- Armaturenbrett ----------
   const DZ = 0.58;
-  poly([[0.3, 0.668, DZ], [0.7, 0.668, DZ], [0.745, 0.73, DZ - 0.02], [0.75, 0.86, DZ - 0.03], [0.25, 0.86, DZ - 0.03], [0.255, 0.73, DZ - 0.02]], panelMat);
+  const dashMat = panelMat.clone();
+  dashMat.color.setHex(0x3e444b);
+  poly([[0.3, 0.668, DZ], [0.7, 0.668, DZ], [0.745, 0.73, DZ - 0.02], [0.75, 0.86, DZ - 0.03], [0.25, 0.86, DZ - 0.03], [0.255, 0.73, DZ - 0.02]], dashMat);
   // Verkleidung darunter (zwischen den Knien) und Mittelsockel
   poly([[0.25, 0.86, DZ - 0.03], [0.75, 0.86, DZ - 0.03], [0.75, 1.1, 0.68], [0.25, 1.1, 0.68]], panelDark);
   const ped = boxAt(0.5, 0.95, 0.5, 0.075, 0.16, 0.04, panelMat);
   ped.rotateX(-0.5);
-  const pedBtn = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.11), consoleMat);
-  pedBtn.position.z = 0.021;
-  ped.add(pedBtn);
   // Haube mit Warnlampen-Reihe und Lüftungsgittern
   const hood = boxAt(0.5, 0.676, DZ - 0.04, 0.27, 0.022, 0.08, panelDark);
   for (let i = 0; i < 7; i++) {
@@ -888,8 +863,13 @@ export function buildCockpit() {
     grp.lookAt(EYE);
     grp.rotateY(yaw);
     g.add(grp);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, h + 0.03, 0.02), bezelMat);
+    // wuchtige Einfassung: helle gefaste Außenkante, dunkler Innenrahmen
+    const frame = new THREE.Mesh(softBox(w + 0.05, h + 0.048, 0.034, 0.008), frameBevel);
+    frame.position.z = -0.01;
     grp.add(frame);
+    const inner = new THREE.Mesh(softBox(w + 0.02, h + 0.018, 0.012, 0.003), bezelMat);
+    inner.position.z = 0.004;
+    grp.add(inner);
     const cv = document.createElement('canvas');
     cv.width = cw;
     cv.height = chh;
@@ -926,137 +906,271 @@ export function buildCockpit() {
     const k = boxAt(sx, 0.835, DZ - 0.035, 0.016, 0.016, 0.012, bezelMat);
     k.geometry = new THREE.CylinderGeometry(0.009, 0.01, 0.012, 14).rotateX(Math.PI / 2);
   }
-  // Tastenfelder links/rechts auf dem Armaturenbrett
-  for (const sx of [0.3, 0.7]) {
-    const pad = boxAt(sx, 0.76, DZ - 0.03, 0.05, 0.08, 0.006, consoleMat);
-    void pad;
+  // ---------- Armaturen-Flügel links/rechts (Digitalanzeige, Mini-Instrument, Lampenreihen) ----------
+  const btnMat = (col, glow = 0.45) => new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: glow, metalness: 0.1, roughness: 0.65 });
+  const capMats = {
+    red: btnMat(0xff3a2a), green: btnMat(0x5ae8a0, 0.35), yellow: btnMat(0xf0d890, 0.4), orange: btnMat(0xff8a30), blue: btnMat(0x3a90ff),
+    grey: new THREE.MeshStandardMaterial({ color: 0x8a9098, metalness: 0.5, roughness: 0.45 }),
+  };
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x31363d, metalness: 0.45, roughness: 0.6 });
+  const plateMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, metalness: 0.45, roughness: 0.55 });
+  const consoleBody = new THREE.MeshStandardMaterial({ color: 0x666d76, metalness: 0.4, roughness: 0.58 });
+  const knobMat = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.4, roughness: 0.45 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xdddddd, emissive: 0xffffff, emissiveIntensity: 0.4 });
+  // Baugruppe an Bildschirmposition, zum Auge gedreht und um tilt nach hinten gekippt
+  const unit = (sx, sy, dz, tilt = 0, yaw = 0) => {
+    const u = new THREE.Group();
+    u.position.copy(S(sx, sy, dz));
+    u.lookAt(EYE);
+    u.rotateX(tilt);
+    u.rotateY(yaw);
+    g.add(u);
+    return u;
+  };
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    parent.add(m);
+    return m;
+  };
+  const bolts = (parent, w, h, z, r = 0.0022) => {
+    for (const bx of [-1, 1]) for (const by of [-1, 1]) add(parent, boltGeo, boltMat, bx * w / 2, by * h / 2, z).scale.set(r, r, r * 1.2);
+  };
+  // Beleuchtete Quadrattaste mit Rahmen
+  const button = (parent, x, y, z, col, w = 0.02, h = 0.017) => {
+    add(parent, softBox(w + 0.007, h + 0.007, 0.007, 0.002), knobMat, x, y, z);
+    add(parent, softBox(w, h, 0.008, 0.0025), capMats[col], x, y, z + 0.003);
+  };
+  // Drehknopf mit Zeiger und Skalenring
+  const cylZ = (r1, r2, h, n = 16) => new THREE.CylinderGeometry(r1, r2, h, n).rotateX(Math.PI / 2);
+  const knob = (parent, x, y, z, r = 0.011, rot = 0.6) => {
+    add(parent, cylZ(r * 1.5, r * 1.5, 0.002, 20), plateMat, x, y, z);
+    const ring = add(parent, new THREE.RingGeometry(r * 1.55, r * 1.75, 20, 1, Math.PI * 0.75, Math.PI * 1.5), whiteMat, x, y, z + 0.0015);
+    ring.rotation.z = -Math.PI * 0.25 + 0.0;
+    add(parent, cylZ(r, r * 1.08, r * 1.2, 16), knobMat, x, y, z + r * 0.6);
+    const ptr = add(parent, new THREE.BoxGeometry(r * 0.2, r * 0.8, 0.001), whiteMat, x, y, z + r * 1.21);
+    ptr.geometry.translate(0, r * 0.45, 0);
+    ptr.rotation.z = rot;
+  };
+
+  // Mittelsockel: Reihen beleuchteter Tasten und Kippschalter
+  ['red', 'yellow', 'red', 'red'].forEach((col, k) => button(ped, -0.024 + k * 0.016, 0.055, 0.021, col, 0.011, 0.016));
+  ['grey', 'blue', 'grey', 'green'].forEach((col, k) => button(ped, -0.024 + k * 0.016, 0.028, 0.021, col, 0.011, 0.012));
+  for (let k = 0; k < 4; k++) {
+    add(ped, cylZ(0.004, 0.004, 0.004, 10), boltMat, -0.024 + k * 0.016, 0.002, 0.021);
+    add(ped, new THREE.CylinderGeometry(0.0013, 0.0018, 0.014, 6), boltMat, -0.024 + k * 0.016, 0.007, 0.026).rotation.x = -0.6;
+  }
+  add(ped, softBox(0.06, 0.03, 0.006, 0.002), housingMat, 0, -0.035, 0.021);
+
+  // Linker Flügel: rote Digitalanzeige, kleines Rundinstrument, rote Taste
+  const ampTex = makeCanvas(128, 40, (c, w, h) => {
+    c.fillStyle = '#140604';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#ff5a20';
+    c.font = 'bold 26px monospace';
+    c.fillText('1:0 8.80', 6, 30);
+  });
+  const lw = unit(0.322, 0.8, DZ - 0.04, 0, 0.35);
+  add(lw, softBox(0.07, 0.026, 0.02, 0.004), housingMat, 0, 0, -0.008);
+  add(lw, new THREE.PlaneGeometry(0.056, 0.016), new THREE.MeshBasicMaterial({ map: ampTex, toneMapped: false }), 0, 0, 0.0025);
+  const lw2 = unit(0.33, 0.755, DZ - 0.03, 0, 0.35);
+  add(lw2, softBox(0.05, 0.04, 0.014, 0.005), housingMat, 0, 0, -0.006);
+  add(lw2, cylZ(0.013, 0.014, 0.006, 20), frameDark, 0.006, 0, 0.002);
+  add(lw2, new THREE.CircleGeometry(0.011, 20), new THREE.MeshStandardMaterial({ color: 0x101010, emissive: 0xffffff, emissiveIntensity: 0.5, emissiveMap: gaugeTexture() }), 0.006, 0, 0.0055);
+  add(lw2, cylZ(0.004, 0.004, 0.006, 12), capMats.red, -0.016, -0.01, 0.002);
+  // Rechter Flügel: grüne Lampenreihe und Kippschalter
+  const rw = unit(0.678, 0.78, DZ - 0.04, 0, -0.35);
+  add(rw, softBox(0.03, 0.07, 0.016, 0.004), housingMat, 0, 0, -0.007);
+  for (let k = 0; k < 4; k++) add(rw, softBox(0.01, 0.008, 0.006, 0.002), k < 3 ? capMats.green : capMats.orange, -0.006, 0.024 - k * 0.014, 0.002);
+  for (let k = 0; k < 3; k++) {
+    add(rw, cylZ(0.003, 0.003, 0.004, 10), boltMat, 0.008, 0.02 - k * 0.018, 0.002);
+    const tog = add(rw, new THREE.CylinderGeometry(0.0012, 0.0016, 0.012, 6), boltMat, 0.008, 0.02 - k * 0.018 + 0.004, 0.006);
+    tog.rotation.x = -0.7;
   }
 
-  // ---------- Seitenkonsolen ----------
+  // ---------- Seitenkonsolen (wuchtige Gehäuse mit Tastenfeldern, Drehknöpfen, Instrument und Lüftung) ----------
   for (const s of [-1, 1]) {
     const X = (x) => (s < 0 ? x : 1 - x);
+    // Konsolenoberfläche (schräge Ablage bis zur Bordwand)
     poly([[X(0.255), 0.73, DZ - 0.02], [X(0.25), 0.86, DZ - 0.03], [X(0.2), 0.98, 0.42], [X(0.05), 1.05, 0.3], [X(0.0), 0.9, 0.32], [X(0.12), 0.78, 0.46]], panelMat);
-    const btn = boxAt(X(0.225), 0.86, 0.47, 0.07, 0.05, 0.005, consoleMat);
-    btn.rotateX(-0.6);
-    // Große Leuchttasten (rot/grün/gelb wie in der Vorlage)
-    const cols = s < 0 ? [0, 2, 3, 1] : [2, 0, 3, 0];
-    for (let k = 0; k < 4; k++) {
-      const b = boxAt(X(0.2 + (k % 2) * 0.035), 0.92 + Math.floor(k / 2) * 0.035, 0.4, 0.016, 0.012, 0.008, lampMats[cols[k]]);
-      b.rotateX(-0.6);
-    }
+    // Hauptgehäuse: dicker Block mit erhabener Tastenplatte
+    const cu = unit(X(s < 0 ? 0.236 : 0.24), 0.895, 0.43, -0.55, -s * 0.28);
+    add(cu, softBox(0.2, 0.13, 0.07, 0.01), consoleBody, s * 0.012, 0, -0.035);
+    add(cu, softBox(0.205, 0.012, 0.075, 0.005), frameBevel, s * 0.012, 0.068, -0.033);
+    add(cu, softBox(0.125, 0.09, 0.01, 0.004), plateMat, 0, -0.003, 0.002);
+    bolts(cu, 0.11, 0.075, 0.0075);
+    // Tastenanordnung wie in der Vorlage (links: grün/rot/orange/gelb, rechts: grün/rot/gelb/gelb)
+    const keys = s < 0
+      ? [[-0.008, 0.012, 'green'], [0.022, 0.026, 'red'], [0.032, -0.004, 'orange'], [0.004, -0.02, 'yellow']]
+      : [[0.008, 0.026, 'green'], [-0.026, 0.006, 'red'], [0.03, 0.008, 'yellow'], [0.002, -0.012, 'yellow']];
+    for (const [x, y, col] of keys) button(cu, x, y, 0.008, col, 0.021, 0.018);
+    knob(cu, s < 0 ? -0.04 : 0.034, s < 0 ? -0.006 : -0.026, 0.007, 0.011, s * 0.8);
+    // Beschriftungsstreifen
+    for (let k = 0; k < 2; k++) add(cu, new THREE.PlaneGeometry(0.03, 0.002), whiteMat, s < 0 ? -0.004 : 0.034, -0.036 + k * 0.004, 0.0075);
+
+    // Lüftungskasten an der Bordwand mit gerippter Leitung nach unten
+    const vb = unit(X(0.16), 0.875, 0.34, 0, s * 0.7);
+    add(vb, softBox(0.04, 0.044, 0.035, 0.005), frameBevel, 0, 0, -0.012);
+    add(vb, softBox(0.028, 0.03, 0.01, 0.002), frameGroove, 0, 0, 0.004);
+    for (let k = 0; k < 5; k++) add(vb, new THREE.BoxGeometry(0.0022, 0.026, 0.008), frameBevel, -0.0112 + k * 0.0056, 0, 0.006);
+    hose([[X(0.155), 0.9, 0.33], [X(0.12), 0.94, 0.33], [X(0.06), 0.98, 0.32], [X(-0.02), 1.02, 0.3]], 0, 0, 0.011);
   }
-  // Rundinstrument links unten
+  // Links unten: Rundinstrument in eigener verschraubter Platte (Zeiger folgt dem Tempo)
+  const gU = unit(0.183, 0.962, 0.37, -0.45, 0.3);
+  add(gU, softBox(0.085, 0.075, 0.04, 0.008), consoleBody, 0, 0, -0.02);
+  add(gU, softBox(0.072, 0.062, 0.008, 0.003), plateMat, 0, 0, 0.001);
+  bolts(gU, 0.06, 0.05, 0.0055);
   const gauge = new THREE.Group();
-  gauge.position.copy(S(0.16, 0.95, 0.36));
-  gauge.lookAt(EYE);
-  g.add(gauge);
-  const gBez = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.012, 24), frameDark);
+  gauge.position.set(0, 0, 0.004);
+  gU.add(gauge);
+  const gBez = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.008, 24), frameDark);
   gBez.rotation.x = Math.PI / 2;
   gauge.add(gBez);
   const gFace = new THREE.Mesh(
-    new THREE.CircleGeometry(0.028, 24),
+    new THREE.CircleGeometry(0.022, 24),
     new THREE.MeshStandardMaterial({ color: 0x101010, emissive: 0xffffff, emissiveIntensity: 0.8, emissiveMap: gaugeTexture() })
   );
-  gFace.position.z = 0.007;
+  gFace.position.z = 0.0045;
   gauge.add(gFace);
-  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.024, 0.001), lampMats[1]);
-  needle.geometry.translate(0, 0.01, 0);
-  needle.position.z = 0.008;
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.019, 0.001), lampMats[1]);
+  needle.geometry.translate(0, 0.008, 0);
+  needle.position.z = 0.005;
   gauge.add(needle);
+  // Rechts unten: zweites Schaltfeld mit Drehknopf und kleinen Tasten
+  const r2 = unit(0.812, 0.955, 0.38, -0.5, -0.3);
+  add(r2, softBox(0.1, 0.075, 0.045, 0.008), consoleBody, 0, 0, -0.022);
+  add(r2, softBox(0.088, 0.062, 0.008, 0.003), plateMat, 0, 0, 0.001);
+  bolts(r2, 0.078, 0.052, 0.0055);
+  knob(r2, -0.02, 0.008, 0.005, 0.01, -0.5);
+  const smallKeys = ['orange', 'grey', 'yellow', 'grey', 'orange', 'grey'];
+  for (let k = 0; k < 6; k++) button(r2, 0.006 + (k % 3) * 0.014, 0.012 - Math.floor(k / 3) * 0.014 - (k % 3) * 0.004, 0.004, smallKeys[k], 0.009, 0.007);
 
   // ---------- Schubhebel (links) und Steuerknüppel (rechts) mit Händen ----------
-  // Fingerkuppen: geschlossene Handschuhe (etwas heller vernähtes Leder)
-  const skin = new THREE.MeshStandardMaterial({ color: 0x5a5446, metalness: 0.05, roughness: 0.8 });
-  const HS = 1.2; // Handgröße
+  // Handschuhe dunkel graubraun/oliv, Knöchelplatten fast schwarz; leichte Eigenhelligkeit, damit sie im Schatten nicht absaufen
+  const cloth = (col, glow, rough = 0.85, metal = 0.05) => new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: glow, metalness: metal, roughness: rough });
+  const handMats = {
+    glove: cloth(0x4a4538, 0.12),
+    gloveLight: cloth(0x5a5240, 0.12),
+    guard: cloth(0x1b1b1c, 0.15, 0.45, 0.35),
+    skin: cloth(0xb88a6c, 0.12, 0.7, 0),
+    sleeve: cloth(0x534e3c, 0.12, 0.95, 0.02),
+    cuff: cloth(0x29271f, 0.15, 0.7, 0.15),
+  };
+  const HS = 1.35; // Handgröße (Hände und Griffe wirken so groß wie in der Vorlage)
+  const GR = 0.019 * HS; // Griffradius
   const throttle = new THREE.Group();
-  throttle.position.copy(S(0.335, 0.97, 0.42));
+  throttle.position.copy(S(0.318, 0.975, 0.5));
   g.add(throttle);
-  const tBase = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, 0.14), frameDark);
-  throttle.add(tBase);
-  const slot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.004, 0.11), panelDark);
-  slot.position.y = 0.016;
-  throttle.add(slot);
+  add(throttle, softBox(0.075, 0.04, 0.15, 0.008), housingMat, 0, -0.01, 0);
+  add(throttle, new THREE.BoxGeometry(0.014, 0.004, 0.12), panelDark, 0, 0.011, 0);
   const lever = new THREE.Group();
   throttle.add(lever);
-  const tShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.05, 8), frameMat);
-  tShaft.position.y = 0.025;
-  lever.add(tShaft);
-  const tGrip = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.06, 4, 12), gloveDark);
-  tGrip.position.y = 0.09;
+  add(lever, new THREE.CylinderGeometry(0.008, 0.011, 0.07, 8), frameMat, 0, 0.035, 0);
+  // Griff quer nach innen (zur Mitte), leicht nach oben und zum Piloten, roter Knauf am Ende
+  const tGrip = new THREE.Group();
+  tGrip.position.set(0.012, 0.075, 0);
+  tGrip.rotation.set(0, -0.3, -Math.PI / 2 + 0.15);
   lever.add(tGrip);
-  const tCap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.022, 0.016, 16), lampMats[0]);
-  tCap.position.y = 0.135;
-  lever.add(tCap);
-  const lh = hand(glove, gloveDark, sleeve, skin);
-  lh.scale.set(-HS, HS, HS);
-  lh.position.y = 0.088;
-  lh.rotation.y = -0.25;
-  lever.add(lh);
+  add(tGrip, new THREE.CylinderGeometry(GR * 0.95, GR, 0.12, 14), handMats.guard, 0, 0.0, 0);
+  add(tGrip, new THREE.CylinderGeometry(GR * 1.25, GR * 1.15, 0.026, 18), knobMat, 0, 0.07, 0);
+  add(tGrip, new THREE.CylinderGeometry(GR, GR * 1.2, 0.005, 18), frameBevel, 0, 0.085, 0);
+  add(tGrip, new THREE.CylinderGeometry(GR * 0.58, GR * 0.58, 0.007, 16), capMats.red, 0, 0.087, 0);
+  // Linke Hand = gespiegelte rechte Hand, um die Griffachse gedreht: Handrücken nach oben zum Piloten, Fingerkuppen unten
+  const lhWrap = new THREE.Group();
+  lhWrap.scale.set(-HS, HS, HS);
+  lhWrap.position.y = -0.012;
+  tGrip.add(lhWrap);
+  const lhRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.6);
+  const armL = new THREE.Vector3(-0.5, -1, 0.45).normalize().applyQuaternion(tGrip.quaternion.clone().invert());
+  armL.x = -armL.x;
+  armL.applyQuaternion(lhRot.clone().invert());
+  const lh = hand(handMats, 0.019, armL);
+  lh.quaternion.copy(lhRot);
+  lhWrap.add(lh);
 
   const stick = new THREE.Group();
-  stick.position.copy(S(0.68, 1.02, 0.46));
+  stick.position.copy(S(0.663, 1.12, 0.44));
   g.add(stick);
-  const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.045, 0.05, 12), gloveDark);
-  stick.add(boot);
+  add(stick, softBox(0.09, 0.03, 0.09, 0.008), housingMat, 0, -0.012, 0);
+  add(stick, new THREE.CylinderGeometry(0.024, 0.042, 0.04, 12), knobMat, 0, 0.012, 0);
   const sGrp = new THREE.Group();
   stick.add(sGrp);
-  const sShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.1, 8), frameMat);
-  sShaft.position.y = 0.05;
-  sGrp.add(sShaft);
-  const sGrip = new THREE.Mesh(new THREE.CapsuleGeometry(0.019, 0.075, 4, 12), frameDark);
-  sGrip.position.y = 0.13;
-  sGrp.add(sGrip);
-  const sHead = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.024, 4, 12), frameDark);
-  sHead.rotation.x = Math.PI / 2;
-  sHead.position.set(0, 0.19, -0.01);
-  sGrp.add(sHead);
-  for (const [x, y, z, m] of [[-0.012, 0.207, -0.026, 0], [0.012, 0.207, -0.022, 1], [0, 0.214, 0.004, 1]]) {
-    const bt = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, 0.008, 10), m === 0 ? lampMats[0] : bezelMat);
-    bt.position.set(x, y, z);
-    sGrp.add(bt);
+  add(sGrp, new THREE.CylinderGeometry(0.009, 0.011, 0.08, 8), frameMat, 0, 0.05, 0);
+  add(sGrp, new THREE.CapsuleGeometry(GR, 0.085, 4, 14), handMats.guard, 0, 0.13, 0);
+  // Knüppelkopf: nach vorn geneigt, Tasten zum Piloten (rote Taste, Coolie-Hat, gerippte Daumentaste)
+  const head = new THREE.Group();
+  head.position.set(0, 0.195, -0.004);
+  head.rotation.x = 0.25;
+  head.scale.setScalar(1.3);
+  sGrp.add(head);
+  add(head, softBox(0.046, 0.05, 0.044, 0.014), handMats.guard, 0, 0, 0);
+  add(head, softBox(0.05, 0.016, 0.03, 0.006), knobMat, 0, -0.026, 0.004);
+  const btnUp = (x, y, geo, mat) => {
+    const b = add(head, geo, mat, x, 0.025 + y, 0.008 - y * 0.3);
+    b.rotation.x = 0.3;
+    return b;
+  };
+  btnUp(-0.011, 0, new THREE.CylinderGeometry(0.0065, 0.0065, 0.006, 14), capMats.red);
+  btnUp(0.011, 0.001, new THREE.CylinderGeometry(0.0075, 0.0085, 0.006, 14), boltMat);
+  btnUp(0.011, 0.005, new THREE.SphereGeometry(0.005, 10, 6), frameMat);
+  for (const [x, y, k] of [[-0.011, -0.012, 0], [0.011, -0.014, 1]]) {
+    const b = add(head, cylZ(0.0065, 0.0065, 0.006, 14), k ? frameDark : knobMat, x, y, 0.023);
+    if (k) for (let r = 0; r < 3; r++) add(head, new THREE.BoxGeometry(0.009, 0.0012, 0.002), boltMat, x, y - 0.003 + r * 0.003, 0.0265);
+    void b;
   }
-  const trig = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.02, 0.012), lampMats[0]);
-  trig.position.set(0, 0.165, -0.026);
-  sGrp.add(trig);
-  const rh = hand(glove, gloveDark, sleeve, skin);
+  add(sGrp, softBox(0.012, 0.022, 0.012, 0.004), capMats.red, 0, 0.17, -GR - 0.004);
+  // Handrücken zum Piloten gedreht, Knöchel rechts am Griff (wie in der Vorlage)
+  const rhRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -1.0);
+  const rhInv = rhRot.clone().invert();
+  // Handgelenk hinten rechts unten: Handrücken zeigt zum Piloten, Unterarm kommt von rechts unten
+  const rh = hand(handMats, 0.019, new THREE.Vector3(0.55, -1, 0.5).normalize().applyQuaternion(rhInv), new THREE.Vector3(0.55, -0.45, 0.7).applyQuaternion(rhInv));
+  rh.position.y = 0.12;
   rh.scale.setScalar(HS);
-  rh.position.y = 0.125;
-  rh.rotation.y = 0.2;
+  rh.quaternion.copy(rhRot);
   sGrp.add(rh);
 
-  // Oberschenkel und Knie des Piloten (unten in der Mitte)
-  const trousers = new THREE.MeshStandardMaterial({ color: 0x3e3c2f, metalness: 0, roughness: 0.95 });
-  const trousersDark = new THREE.MeshStandardMaterial({ color: 0x2c2b22, metalness: 0, roughness: 0.95 });
-  const kneeGeo = new THREE.SphereGeometry(1, 18, 12);
-  for (const sx of [0.415, 0.585]) {
-    const knee = S(sx, 0.965, 0.46);
-    const hip = new THREE.Vector3(knee.x * 0.85, knee.y - 0.1, EYE.z + 0.15);
+  // Oberschenkel und Knie des Piloten (unten in der Mitte, olivgrüne Fliegerhose)
+  const trousers = new THREE.MeshStandardMaterial({ color: 0x4a4834, metalness: 0, roughness: 0.95 });
+  const trousersDark = new THREE.MeshStandardMaterial({ color: 0x35342a, metalness: 0, roughness: 0.95 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x2a2620, metalness: 0.1, roughness: 0.8 });
+  for (const sx of [0.418, 0.588]) {
+    const knee = S(sx, 0.93, 0.56);
+    const hip = new THREE.Vector3(knee.x * 1.15, knee.y - 0.12, EYE.z + 0.2);
     const dir = new THREE.Vector3().subVectors(knee, hip);
     const len = dir.length();
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, len, 6, 16), trousers);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, len, 6, 16), trousers);
     thigh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     thigh.position.copy(hip).addScaledVector(dir, len * 0.5);
     g.add(thigh);
-    // Kniepolster und Falten der Fliegerhose
-    const pad = new THREE.Mesh(kneeGeo, trousersDark);
-    pad.scale.set(0.058, 0.03, 0.05);
-    pad.position.copy(knee).add(new THREE.Vector3(0, 0.055, 0.01));
+    // Kniepolster, Beintasche und Falten der Fliegerhose
+    const pad = new THREE.Mesh(softBox(0.07, 0.02, 0.06, 0.01), trousersDark);
+    pad.quaternion.copy(thigh.quaternion);
+    pad.position.copy(knee).addScaledVector(dir, -0.03).add(new THREE.Vector3(0, 0.05, 0));
     g.add(pad);
+    const pocket = new THREE.Mesh(softBox(0.05, 0.08, 0.02, 0.006), trousersDark);
+    pocket.quaternion.copy(thigh.quaternion);
+    pocket.position.copy(hip).addScaledVector(dir, len * 0.62).add(new THREE.Vector3(sx < 0.5 ? -0.05 : 0.05, 0.02, 0));
+    pocket.rotateY(sx < 0.5 ? -1.1 : 1.1);
+    g.add(pocket);
     for (let k = 0; k < 3; k++) {
-      const fold = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.006, 6, 18, Math.PI), trousersDark);
+      const fold = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.005, 6, 18, Math.PI), trousersDark);
       fold.quaternion.copy(thigh.quaternion);
       fold.rotateX(Math.PI / 2);
-      fold.position.copy(hip).addScaledVector(dir, len * (0.55 + k * 0.1));
+      fold.position.copy(hip).addScaledVector(dir, len * (0.45 + k * 0.12));
       g.add(fold);
     }
-    // Unterschenkel unter das Armaturenbrett
-    const foot = S(sx + (sx < 0.5 ? 0.02 : -0.02), 1.15, 0.75);
+    // Unterschenkel unter das Armaturenbrett, Stiefel im Fußraum
+    const foot = S(sx + (sx < 0.5 ? 0.02 : -0.02), 1.15, 0.85);
     const sd = new THREE.Vector3().subVectors(foot, knee);
     const sl = sd.length();
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, sl, 6, 14), trousers);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, sl, 6, 14), trousers);
     shin.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sd.normalize());
     shin.position.copy(knee).addScaledVector(sd, sl * 0.5);
     g.add(shin);
+    const boot = new THREE.Mesh(softBox(0.09, 0.07, 0.14, 0.03), bootMat);
+    boot.position.copy(S(sx + (sx < 0.5 ? 0.01 : -0.01), 0.885, 0.95));
+    boot.lookAt(EYE);
+    g.add(boot);
   }
 
   // Innenlicht (dezent) – leuchtet Armaturen und Hände aus
@@ -1216,11 +1330,11 @@ export function buildCockpit() {
     ctx.fillText('STAFFEL ' + sq + '/4', 10, 170);
     screens[2].tex.needsUpdate = true;
 
-    // Hebel folgen der Eingabe
-    lever.rotation.x = -0.35 + p.throttle * 0.7;
+    // Hebel folgen der Eingabe: Schub nach vorn = mehr Schub; Knüppel ziehen = Nase hoch, nach links = Rollen/Gieren links
+    lever.rotation.x = 0.35 - p.throttle * 0.7;
     const inp = p.input || { pitch: 0, roll: 0, yaw: 0 };
-    sGrp.rotation.x = THREE.MathUtils.clamp(-inp.pitch, -1, 1) * 0.25;
-    sGrp.rotation.z = THREE.MathUtils.clamp(-inp.roll - inp.yaw * 0.5, -1, 1) * 0.25;
+    sGrp.rotation.x = THREE.MathUtils.clamp(inp.pitch, -1, 1) * 0.25;
+    sGrp.rotation.z = THREE.MathUtils.clamp(inp.roll + inp.yaw * 0.5, -1, 1) * 0.25;
     needle.rotation.z = 2.2 - (p.speed / 175) * 4.4;
   };
   g.userData.eye = EYE.clone();
@@ -1248,67 +1362,119 @@ function gaugeTexture() {
   });
 }
 
-// Behandschuhte rechte Hand um einen senkrechten Griff (Achse Y, Radius ~0,019) mit Unterarm Richtung Pilot.
+// Quader mit abgerundeten Kanten (Radius r); die Kantennormalen werden geglättet. Ist r größer als die halbe Kante, entsteht ein Polster.
+function softBox(w, h, d, r, seg = 4) {
+  const geo = new THREE.BoxGeometry(w, h, d, seg, seg, seg);
+  const p = geo.attributes.position, n = geo.attributes.normal;
+  const hx = Math.max(0, w / 2 - r), hy = Math.max(0, h / 2 - r), hz = Math.max(0, d / 2 - r);
+  const v = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    c.set(THREE.MathUtils.clamp(v.x, -hx, hx), THREE.MathUtils.clamp(v.y, -hy, hy), THREE.MathUtils.clamp(v.z, -hz, hz));
+    v.sub(c);
+    if (v.lengthSq() < 1e-14) continue;
+    v.normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+    p.setXYZ(i, c.x + v.x * r, c.y + v.y * r, c.z + v.z * r);
+  }
+  return geo;
+}
+
+// Behandschuhte rechte Hand (Maße in Metern) um einen senkrechten Griff (Achse Y durch den Ursprung, Radius R):
+// Handrücken außen rechts, Finger einzeln aus drei Gliedern um die Vorderseite, offene Fingerkuppen, Knöchelschutz,
+// Daumen hinten herum, Stulpe und Unterarm entlang armDir (lokal). wristDir (optional, lokal) legt die Richtung Knöchel→Handgelenk fest.
 // Die linke Hand entsteht durch Spiegeln (scale.x = −1).
-function hand(glove, gloveDark, sleeve, skin) {
+function hand(m, R, armDir, wristDir = null) {
   const h = new THREE.Group();
-  // Handfläche/Handrücken: hinten außen am Griff
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), glove);
-  palm.scale.set(0.026, 0.043, 0.03);
-  palm.position.set(0.026, -0.004, 0.02);
-  h.add(palm);
-  // Polster auf dem Handrücken
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.06, 0.036), gloveDark);
-  pad.position.set(0.045, -0.002, 0.024);
-  pad.rotation.y = -0.6;
-  h.add(pad);
-  // Vier Finger als Bögen um den Griff (von außen hinten über vorn nach innen), fingerlose Handschuhe
-  for (let i = 0; i < 4; i++) {
-    const y = 0.03 - i * 0.02;
-    const r = 0.03 - (i === 3 ? 0.002 : 0);
-    const f = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0105, 8, 16, Math.PI * 1.05), i % 2 ? glove : gloveDark);
-    f.rotation.set(Math.PI / 2, 0, 0);
-    f.rotation.order = 'YXZ';
-    f.rotation.y = Math.PI * 0.95;
-    f.position.y = y;
-    h.add(f);
-    const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.0118, 10, 8), gloveDark);
-    knuckle.position.set(0.026, y, -0.016);
-    h.add(knuckle);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.0098, 10, 8), skin);
-    tip.position.set(r * Math.cos(-Math.PI * 0.95), y, r * Math.sin(-Math.PI * 0.95));
-    h.add(tip);
-  }
-  // Knöchelschutz: harte Platte über den Knöcheln, Riemen am Handgelenk
-  const armor = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.05, 4, 8), gloveDark);
-  armor.position.set(0.034, 0.0, -0.02);
-  h.add(armor);
-  for (let i = 0; i < 4; i++) {
-    const seg = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.012, 0.016), glove);
-    seg.position.set(0.006, 0.03 - i * 0.02, -0.031);
-    seg.rotation.y = 0.5;
-    h.add(seg);
-  }
-  // Daumen schräg über dem Griff
-  const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.035, 4, 10), glove);
-  th.position.set(-0.004, 0.055, 0.016);
-  th.rotation.set(0.5, 0, 1.0);
-  h.add(th);
-  // Stulpe und Unterarm (nach hinten, unten, außen zum Ellbogen)
-  const d = new THREE.Vector3(0.35, -0.5, 1.0).normalize();
   const up = new THREE.Vector3(0, 1, 0);
-  const wrist = new THREE.Vector3(0.024, -0.035, 0.04);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.034, 0.06, 14), gloveDark);
-  cuff.quaternion.setFromUnitVectors(up, d);
-  cuff.position.copy(wrist).addScaledVector(d, 0.035);
-  h.add(cuff);
-  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.005, 6, 18), skin);
-  strap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
-  strap.position.copy(wrist).addScaledVector(d, 0.02);
-  h.add(strap);
-  const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.043, 0.28, 6, 14), sleeve);
-  arm.quaternion.setFromUnitVectors(up, d);
-  arm.position.copy(wrist).addScaledVector(d, 0.21);
-  h.add(arm);
+  const tmp = new THREE.Vector3();
+  // Glied als Kapsel zwischen zwei Gelenkpunkten
+  const limb = (a, b, r, mat) => {
+    tmp.subVectors(b, a);
+    const len = tmp.length();
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 8), mat);
+    mesh.quaternion.setFromUnitVectors(up, tmp.normalize());
+    mesh.position.addVectors(a, b).multiplyScalar(0.5);
+    h.add(mesh);
+    return mesh;
+  };
+  // Quader mit Achsen x (Breite), y (Höhe), Rest senkrecht
+  const block = (geo, mat, pos, xAxis, yAxis) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    const x = xAxis.clone().normalize();
+    const z = new THREE.Vector3().crossVectors(x, yAxis).normalize();
+    const y = new THREE.Vector3().crossVectors(z, x);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    mesh.position.copy(pos);
+    h.add(mesh);
+    return mesh;
+  };
+  const P = (a, rad, y) => new THREE.Vector3(rad * Math.cos(a), y, rad * Math.sin(a));
+  // Finger: Zeige-, Mittel-, Ring-, kleiner Finger (Höhe am Griff, Dicke, Gliedlängen)
+  const fingers = [
+    [0.026, 0.0077, [0.04, 0.025, 0.019]],
+    [0.009, 0.0081, [0.044, 0.028, 0.02]],
+    [-0.008, 0.0077, [0.041, 0.026, 0.019]],
+    [-0.024, 0.0068, [0.032, 0.02, 0.017]],
+  ];
+  const ak = -0.25, rk = R + 0.017; // Knöchellinie vorn rechts am Griff
+  for (const [y, r, L] of fingers) {
+    const rc = R + r * 0.6; // Glieder liegen fest am Griff (leicht eingedrückt), Finger umschließen ihn weit
+    const pts = [P(ak, rk, y)];
+    let a = ak;
+    for (const l of L) {
+      a -= 2 * Math.asin(Math.min(0.98, l / (2 * rc)));
+      pts.push(P(a, rc, y - 0.001 * pts.length));
+    }
+    limb(pts[0], pts[1], r, m.glove);
+    limb(pts[1], pts[2], r * 0.93, m.glove);
+    // offene Fingerkuppe (Haut) mit Saum des Handschuhs
+    const tipStart = pts[2].clone().lerp(pts[3], 0.12);
+    limb(tipStart, pts[3], r * 0.82, m.skin);
+    const hem = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.98, r * 0.98, 0.004, 10), m.gloveLight);
+    hem.quaternion.setFromUnitVectors(up, tmp.subVectors(pts[3], pts[2]).normalize());
+    hem.position.copy(pts[2]).lerp(pts[3], 0.08);
+    h.add(hem);
+    // Knöchelplatte und Polster auf dem Grundglied
+    const out = P(ak, 1, 0).setY(0);
+    const tan = new THREE.Vector3(-out.z, 0, out.x);
+    block(softBox(0.018, 0.0155, 0.011, 0.0045), m.guard, P(ak, rk + 0.008, y), tan, up);
+    const mid = pts[0].clone().lerp(pts[1], 0.55);
+    const outMid = mid.clone().setY(0).normalize();
+    block(softBox(0.012, 0.012, 0.005, 0.0022), m.guard, mid.clone().addScaledVector(outMid, r * 0.9), new THREE.Vector3(-outMid.z, 0, outMid.x), up);
+  }
+  // Knöchelband unter den Platten
+  const outK = P(ak + 0.25, 1, 0);
+  block(softBox(0.016, 0.068, 0.008, 0.004), m.guard, P(ak + 0.25, rk + 0.003, 0.001), new THREE.Vector3(-outK.z, 0, outK.x), up);
+  // Handrücken/Mittelhand: Polster von der Knöchellinie zum Handgelenk
+  const K = P(ak, rk - 0.004, 0.0);
+  const W = wristDir ? K.clone().addScaledVector(wristDir.clone().normalize(), 0.088) : new THREE.Vector3(0.042, -0.026, 0.078);
+  const dirKW = new THREE.Vector3().subVectors(W, K).normalize();
+  const outX = new THREE.Vector3(1, 0, 0).addScaledVector(dirKW, -dirKW.x).normalize();
+  const yAx = new THREE.Vector3().crossVectors(dirKW, outX);
+  const back = block(softBox(0.08, 0.072, 0.026, 0.011), m.glove, K.clone().addScaledVector(dirKW, 0.04), dirKW, yAx);
+  void back;
+  // helleres Polster auf dem Handrücken
+  block(softBox(0.05, 0.048, 0.006, 0.003), m.gloveLight, K.clone().addScaledVector(dirKW, 0.044).addScaledVector(outX, 0.012), dirKW, yAx);
+  // Handballen hinten rechts am Griff
+  block(softBox(0.04, 0.046, 0.026, 0.012), m.glove, new THREE.Vector3(0.03, -0.012, 0.03), new THREE.Vector3(1, 0, -0.6), up);
+  // Daumen: oberhalb des Zeigefingers hinten um den Griff herum, offene Kuppe links (die Fingerkuppen darunter bleiben sichtbar)
+  const T = [new THREE.Vector3(0.026, 0.02, 0.036), new THREE.Vector3(0.006, 0.042, 0.03), new THREE.Vector3(-0.018, 0.05, 0.022), new THREE.Vector3(-0.031, 0.053, 0.004)];
+  limb(T[0], T[1], 0.0112, m.glove);
+  limb(T[1], T[2], 0.0098, m.glove);
+  limb(T[2].clone().lerp(T[3], 0.15), T[3], 0.0086, m.skin);
+  // Stulpe mit Klettriemen und Unterarm (Ärmel der Fliegerkombi)
+  const d = armDir.clone().normalize();
+  const cyl = (r1, r2, len, mat, at) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, 14), mat);
+    mesh.quaternion.setFromUnitVectors(up, d);
+    mesh.position.copy(W).addScaledVector(d, at);
+    h.add(mesh);
+    return mesh;
+  };
+  cyl(0.03, 0.033, 0.055, m.glove, 0.008);
+  cyl(0.0345, 0.0345, 0.016, m.cuff, 0.022);
+  cyl(0.037, 0.046, 0.3, m.sleeve, 0.185);
+  for (let k = 0; k < 3; k++) cyl(0.04 + k * 0.002, 0.041 + k * 0.002, 0.01, m.sleeve, 0.07 + k * 0.07);
   return h;
 }

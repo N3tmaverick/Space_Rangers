@@ -1,8 +1,9 @@
 // Feindlicher Jäger „Blutfalke“ (Vorlage templates/Jaeger_feindlich.jpg).
 // Abfangjäger mit geschwungenem, ins Rumpfprofil übergehendem Deltaflügel (Flügelspitzen nach hinten gezogen),
-// rote Lackierung mit dunklen Partien und rot leuchtenden Linien, zwei kastenförmige Triebwerksgondeln mit
-// Rücken-Hutzen und Bauch-Einlässen, schlanke facettierte Haube mit dunklem Rahmen, je zwei schräg gestellte
-// Rücken- und Bauchfinnen, Wabenheck mit 2 großen + 2 kleinen Düsen, vier Plasmakanonen.
+// rote Lackierung mit dunklen Partien und rot leuchtenden Linien, zwei gerundete, über Kehlen in den Flügel
+// übergehende Triebwerksgondeln mit eingelassenen, schräg nach hinten gezogenen Rücken-Hutzen und Bauch-Einlässen,
+// schlanke facettierte Haube mit dunklem Rahmen, je zwei schräg gestellte, gepfeilte Rücken- und Bauchfinnen,
+// gerundetes Wabenheck mit 2 großen + 2 kleinen Düsen, vier Plasmakanonen.
 // Lokale Achsen: Blick −Z, oben +Y. 1 Einheit = 1 m. Länge ≈12,1 m (Nase z = −6 … Düsen z = +6,1), Spannweite ≈12,5 m.
 
 import * as THREE from 'three';
@@ -84,15 +85,28 @@ const CANOPY_RINGS = [
 const CANOPY_PROF = [[1, 0], [1, 0.32], [0.92, 0.58], [0.74, 0.8], [0.45, 0.95], [0, 1]];
 
 const NAC_X = 1.5; // Mitte der Triebwerksgondeln
-const NAC_RINGS = [
-  { z: -0.5, hw: 0.6, top: 0.3, bot: -0.62, n: 3 },
-  { z: -0.15, hw: 0.68, top: 0.7, bot: -0.76, n: 3 },
-  { z: 0.5, hw: 0.73, top: 1.4, bot: -0.8, n: 2.85 },
-  { z: 1.3, hw: 0.74, top: 1.6, bot: -0.82, n: 2.85 },
-  { z: 3.5, hw: 0.74, top: 1.62, bot: -0.78, n: 2.85 },
-  { z: 4.5, hw: 0.74, top: 1.58, bot: -0.64, n: 2.85 },
-  { z: 4.95, hw: 0.72, top: 1.52, bot: -0.52, n: 3 },
+// Gondel in zwei Lofts: Unterteil (unter dem Flügel, mit Bauch-Einlass) und
+// Oberteil (gerundeter Buckel über dem Flügel, dessen schräg gestellte Vorderkante die Rücken-Hutze bildet).
+// Beide schneiden sich innerhalb der Flügelplatte, so dass die Gondel ohne Kante aus dem Flügel wächst.
+const NAC_LOW = [
+  { z: -0.6, hw: 0.6, top: 0.28, bot: -0.64, n: 2.6 },
+  { z: -0.2, hw: 0.62, top: 0.5, bot: -0.76, n: 2.5 },
+  { z: 0.4, hw: 0.66, top: 0.56, bot: -0.82, n: 2.45 },
+  { z: 3.5, hw: 0.66, top: 0.56, bot: -0.78, n: 2.45 },
+  { z: 4.5, hw: 0.66, top: 0.56, bot: -0.64, n: 2.45 },
+  { z: 4.95, hw: 0.64, top: 0.56, bot: -0.52, n: 2.5 },
 ];
+const NAC_UP = [
+  { z: 0.35, hw: 0.62, top: 1.5, bot: 0.25, n: 3.0 },
+  { z: 0.5, hw: 0.64, top: 1.54, bot: 0.25, n: 2.9 },
+  { z: 1.3, hw: 0.66, top: 1.61, bot: -0.1, n: 2.5 },
+  { z: 3.5, hw: 0.66, top: 1.62, bot: -0.1, n: 2.5 },
+  { z: 4.5, hw: 0.66, top: 1.58, bot: -0.1, n: 2.5 },
+  { z: 4.95, hw: 0.64, top: 1.52, bot: 0.0, n: 2.5 },
+];
+// Schrägstellung der Hutzen-Öffnung: Oberlippe nach hinten gezogen, Unterlippe läuft spitz nach vorn auf den
+// Flügel aus – die Öffnung zeigt schräg nach vorn-oben (z += RAKE·(y − RAKE_Y))
+const RAKE = 1.0, RAKE_Y = 1.0;
 const NOZ_X = 1.45, NOZ_Y = 0.42;
 
 // Kanonen (rechte Seite; links gespiegelt): innen unter der Rumpfkante, außen als Plasma-Pod unter dem Flügel
@@ -362,8 +376,8 @@ function enemyTextures() {
     // dunkles Schwungband an der Nase entlang der Rumpfkante
     fill(S, [[-5.6, -0.16], [-4.4, -0.02], [-3.0, 0.16], [-1.6, 0.26], [-1.6, 0.06], [-3.0, -0.06], [-4.4, -0.24], [-5.5, -0.34]], '#3a3a40', 'rgba(20,20,24,0.9)');
     // dunkle Leitkante der Rückenfinne, Düsenkragen, Leitkante Bauchfinne
-    fill(S, [[2.85, 1.35], [3.25, 1.35], [4.95, 2.95], [4.6, 2.95]], '#3a3a40');
-    fill(S, [[3.6, 1.35], [3.85, 1.35], [5.4, 2.85], [5.2, 2.9]], '#45454c');
+    fill(S, [[2.68, 1.3], [3.05, 1.3], [5.2, 2.78], [4.83, 2.78]], '#3a3a40');
+    fill(S, [[3.55, 1.3], [3.8, 1.3], [5.65, 2.75], [5.4, 2.78]], '#45454c');
     fill(S, [[2.95, -0.65], [3.3, -0.65], [4.6, -1.6], [4.35, -1.65]], '#3a3a40');
     // Fugen an Rumpf und Gondel
     panel(S, [[-4.5, 0.5], [-4.3, 0.05], [-1.6, 0.0]]);
@@ -511,6 +525,16 @@ function refine(rings, k = 3) {
   return sm;
 }
 const loft = (rings, cx = 0, opts = {}) => smoothLoft(rings, opts).translate(cx, 0, 0);
+// Vorderkante schräg stellen (Hutzen-Öffnung): bis z0 volle Scherung, danach über `fade` m auslaufend
+function rake(geo, z0, fade) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i), f = Math.min(1, Math.max(0, 1 - (z - z0) / fade));
+    p.setZ(i, z + RAKE * (p.getY(i) - RAKE_Y) * f);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 // Rotationskörper entlang z: Profil [[r, z], ...]
 function lathe(profile, seg = 16) {
   const g = new THREE.LatheGeometry(profile.map((p) => new THREE.Vector2(p[0], p[1])).reverse(), seg);
@@ -705,8 +729,9 @@ function enemyGeometries() {
   const { wing, le: wingLE } = wingGeometry();
   dark.push(wingLE);
 
-  // Triebwerksgondeln (kastenförmig) mit Bauch-Einlass vorn und Rücken-Hutzen
-  hull.push(...both(loft(refine(NAC_RINGS, 2), NAC_X)));
+  // Triebwerksgondeln: gerundetes Unterteil mit Bauch-Einlass, darüber der Buckel mit eingelassener Hutze
+  hull.push(...both(loft(refine(NAC_LOW, 2), NAC_X, { capStart: false })));
+  hull.push(...both(rake(loft(refine(NAC_UP, 2), NAC_X, { capStart: false }), 0.5, 1.0)));
   // dunkler Einlass-Kragen vorn an der Gondel, schwarze Öffnung
   const lip = [
     { z: -0.66, hw: 0.64, top: 0.26, bot: -0.68, n: 2.6 },
@@ -714,32 +739,46 @@ function enemyGeometries() {
   ];
   dark.push(...both(loft(lip, NAC_X, { capStart: false, capEnd: false })));
   black.push(...both(seDisc(0.56, 0.38, 2.4, NAC_X, -0.2, -0.56)));
-  // Rücken-Hutzen: kastenförmig, Oberlippe nach vorn gezogen
+  // Rücken-Hutze: dunkler, gerundeter Rahmen (Außenband + Stirnfläche), dahinter schwarzer Schacht, dessen Boden
+  // knapp über der Flügelhaut liegt (von oben sieht man in die Öffnung hinein)
   {
-    const scoop = [
-      { z: -0.05, hw: 0.62, top: 1.68, bot: 0.8, n: 3.4 },
-      { z: 0.15, hw: 0.64, top: 1.7, bot: 0.84, n: 3.4 },
-      { z: 0.6, hw: 0.64, top: 1.68, bot: 0.95, n: 3.4 },
-      { z: 1.1, hw: 0.6, top: 1.64, bot: 1.2, n: 3.2 },
-    ];
-    const sg = loft(scoop, NAC_X, { capStart: false });
-    const p = sg.attributes.position;
-    for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0) p.setZ(i, p.getZ(i) + (p.getY(i) - 1.24) * 0.75);
-    sg.computeVertexNormals();
-    dark.push(...both(sg));
-    const op = seDisc(0.46, 0.42, 3.2, 0, 0, 0);
-    op.rotateX(Math.atan(0.75));
-    op.translate(NAC_X, 1.24, 0.03);
-    black.push(...both(op));
+    const o = NAC_UP[0], ins = 0.13;
+    const inner = { hw: o.hw - ins, top: o.top - ins, bot: 0.66, n: 2.8 };
+    const upR = refine(NAC_UP, 2);
+    const band = (dz, d) => {
+      const r = ringAt(upR, o.z + dz);
+      return { ...r, hw: r.hw + d, top: r.top + d, bot: r.bot - d };
+    };
+    dark.push(...both(rake(loft([band(-0.005, 0.012), band(0.2, 0.014), band(0.42, 0.008)], NAC_X, { capStart: false, capEnd: false }), 2, 1)));
+    dark.push(...both(rake(loft([{ ...o, z: o.z - 0.004 }, { ...inner, z: o.z - 0.004 }], NAC_X, { capStart: false, capEnd: false }), 2, 1)));
+    black.push(...both(rake(loft([{ ...inner, z: o.z }, { ...inner, z: o.z + 0.9, top: inner.top - 0.12, bot: inner.bot + 0.05 }], NAC_X, { capStart: false }), 2, 1)));
   }
+  // Übergang Gondel → Flügel: rautenförmige Verkleidung mit leicht eingezogenen Flanken, die oben und unten als
+  // Kehle aus der Gondelflanke in die Flügelhaut läuft (Innenseite steckt in der Gondel)
+  hull.push(...both(loft([
+    { z: 0.1, hw: 0.1, top: 0.55, bot: 0.35, n: 0.8 },
+    { z: 0.6, hw: 0.6, top: 1.0, bot: -0.15, n: 0.8 },
+    { z: 1.3, hw: 0.8, top: 1.15, bot: -0.3, n: 0.8 },
+    { z: 3.6, hw: 0.8, top: 1.15, bot: -0.3, n: 0.8 },
+    { z: 4.4, hw: 0.56, top: 1.08, bot: -0.26, n: 0.8 },
+    { z: 4.9, hw: 0.36, top: 0.95, bot: -0.15, n: 0.8 },
+  ], NAC_X + 0.5)));
 
-  // Finnen: zwei Rückenfinnen schräg nach außen (~22°), zwei Bauchfinnen (~37°)
-  hull.push(...both(fin([1.82, 1.3], [0.47, 0.88], [[2.85, 0], [4.55, 1.62], [5.8, 1.62], [5.75, 0]], 0.2)));
-  hull.push(...both(fin([1.75, -0.6], [0.6, -0.8], [[2.95, 0], [4.4, 1.22], [4.78, 1.22], [4.95, 0]], 0.17)));
+  // Finnen: zwei Rückenfinnen schräg nach außen (~23°), zwei Bauchfinnen (~37°)
+  // Umriss stark gepfeilt; Hinterkante ebenfalls nach hinten gezogen (Spitze ragt über die Düsen hinaus)
+  hull.push(...both(fin([1.8, 1.3], [0.4, 0.92], [[2.7, 0], [4.85, 1.62], [6.0, 1.66], [5.95, 1.3], [5.2, 0]], 0.2)));
+  hull.push(...both(fin([1.75, -0.6], [0.6, -0.8], [[2.95, 0], [4.55, 1.22], [5.15, 1.24], [4.95, 0]], 0.17)));
 
   // Heck: dunkle Wabenplatte (in den roten Rumpf eingelassen), 2 große + 2 kleine Düsen in Waben-Zellen
   {
-    const half = [[0, 1.03], [0.55, 1.03], [0.82, 1.2], [2.02, 1.2], [2.32, 0.86], [2.52, 0.44], [2.32, 0.04], [2.02, -0.3], [0.95, -0.32], [0.55, -0.5], [0, -0.5]];
+    // Umriss: Kreisbögen um die großen Düsen, außen zur Spitze ausgezogen (dreieckige Leuchtpunkte), in der Mitte
+    // oben und unten eingezogen
+    const half = [[0, 1.04], [0.42, 1.04], [0.66, 0.98]];
+    for (let a = 140; a >= -140; a -= 14) {
+      const r = 0.86 + 0.24 * Math.max(0, 1 - Math.abs(a) / 30);
+      half.push([NOZ_X + Math.cos((a * Math.PI) / 180) * r, NOZ_Y + Math.sin((a * Math.PI) / 180) * r]);
+    }
+    half.push([0.66, -0.16], [0.45, -0.5], [0, -0.5]);
     const sh = new THREE.Shape();
     const ring = [...half, ...half.slice(1, -1).reverse().map((p) => [-p[0], p[1]])];
     ring.forEach((p, i) => (i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1])));
@@ -748,8 +787,8 @@ function enemyGeometries() {
     plateGeo.translate(0, 0, 5.08);
     plate.push(prep(plateGeo));
   }
-  // Zellen: Sechsecke in der Mitte, Achteck-Rahmen um die großen Düsen
-  for (const [x, y, r, seg, rot] of [[NOZ_X, NOZ_Y, 0.8, 8, Math.PI / 8], [0, 0.66, 0.44, 6, 0], [0, -0.1, 0.44, 6, 0]]) {
+  // Zellen: Sechsecke in der Mitte, runde Rahmen um die großen Düsen
+  for (const [x, y, r, seg, rot] of [[NOZ_X, NOZ_Y, 0.8, 20, 0], [0, 0.66, 0.44, 6, 0], [0, -0.1, 0.44, 6, 0]]) {
     const cell = new THREE.CircleGeometry(r * 0.92, seg).rotateZ(rot).translate(x, y, 5.31);
     const fr = new THREE.RingGeometry(r * 0.92, r * 1.04, seg).rotateZ(rot).translate(x, y, 5.315);
     if (x) {
@@ -788,7 +827,7 @@ function enemyGeometries() {
   for (const s of [1, -1]) {
     const tri = new THREE.CircleGeometry(0.1, 3);
     tri.rotateZ(s > 0 ? 0 : Math.PI);
-    glow.push(prep(tri.translate(s * 2.32, NOZ_Y + 0.02, 5.33)));
+    glow.push(prep(tri.translate(s * 2.36, NOZ_Y + 0.02, 5.33)));
   }
 
   // Kanonen

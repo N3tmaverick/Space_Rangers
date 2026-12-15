@@ -1,8 +1,9 @@
 // Jäger der eigenen Staffel „X-90 Spearhead“ (Vorlagen templates/Jaeger_ausgeklappt.jpg, templates/Jaeger_zusammengeklappt.jpg).
-// Lokale Achsen: Blick −Z, oben +Y. 1 Einheit = 1 m. Länge ≈12,5 m (Nase z=−6,62 … Düsen z=+5,9), Spannweite offen ≈12,5 m, zu ≈13,2 m.
-// Aufbau: Rumpf als ein Mesh mit gemaltem Atlas (Ober-, Unter-, Seiten-, Front- und Heckprojektion), Haube (Glas + Rahmen)
-// und je Flügelviertel EIN zusammengeführtes Mesh (Flügel, Wurzelverkleidung, Triebwerk mit Lüfter und Sechseckdüse, Kanone mit Mündungsdorn)
-// mit eigenem Atlas. Geometrien und Texturen werden zwischen allen Instanzen geteilt; Materialien bekommt jede Instanz
+// Lokale Achsen: Blick −Z, oben +Y. 1 Einheit = 1 m. Länge ≈12,5 m (Nase z=−6,62 … Düsen z=+5,9), Spannweite offen ≈12,7 m, zu ≈13,2 m.
+// Aufbau: Rumpf als ein Mesh mit gemaltem Atlas (Ober-, Unter-, Seiten-, Front- und Heckprojektion; stumpfe, facettierte Nase,
+// gerippter Rücken), Haube (Glas + Rahmen) und je Flügelviertel EIN zusammengeführtes Mesh (trapezförmiger Flügel, Wurzelverkleidung,
+// Triebwerk mit Lüfterschaufeln und Sechseckdüse, Kanone mit Mündungsdorn) mit gemeinsamem Atlas; obere und untere Flügel haben
+// je eine eigene (geteilte) Geometrie mit unterschiedlichem Grundriss. Geometrien und Texturen werden zwischen allen Instanzen geteilt; Materialien bekommt jede Instanz
 // selbst, weil Wracks ihre Materialfarbe verändern.
 
 import * as THREE from 'three';
@@ -39,29 +40,46 @@ const FOIL_OPEN = 0.32; // rad je Flügel (~18,3°) – X-Stellung
 const FOIL_CLOSED = 0.015; // flach (Reiseflug); obere und untere Flügel liegen knapp übereinander
 const PIV = { x: 0.8, y: 0.12 }; // Drehachse der Flügel im Rumpf
 const QOFF = 0.45; // Versatz des Flügelviertels zur Drehachse (Viertel-Koordinaten x − QOFF = Drehpunkt-Koordinaten)
-const ENG = { x: 1.5, y: 0.48 }; // Triebwerksachse im Flügelviertel (kanonisch: oben rechts)
+const ENG = { x: 1.58, y: 0.55 }; // Triebwerksachse im Flügelviertel (kanonisch: oben rechts)
 const GUN = { x: 6.0, y: 0.22 }; // Kanonenachse an der Flügelspitze
 const MUZZLE_Z = -2.47;
 const WING_TIP = 5.88;
-const zLE = (x) => 1.85 + (0.5 * x) / WING_TIP; // Vorderkante gepfeilt
-const zTE = (x) => 4.72 - (1.06 * x) / WING_TIP; // Hinterkante nach außen vorgezogen
-const wingT = (x) => 0.118 - (0.052 * x) / WING_TIP; // halbe Flügeldicke (Wurzel ≈23 cm, Spitze 13 cm)
+// Trapezförmiger Grundriss je Flügelpaar: Vorder- und Hinterkante als Polylinie [x, z] von der Wurzel zur Spitze.
+// Obere Flügel schlanker mit stark vorgezogener Hinterkante, untere Flügel tiefer – von oben ragt der untere
+// Flügel vor dem oberen hervor, von unten zeigt sich die breite Fläche (Vorlage Drauf- und Unteransicht).
+// Die Vorderkante des unteren Flügels bleibt bis zum Knick (unter der Wurzelverkleidung) hinter dem Lüfter.
+const PLAN = {
+  upper: { le: [[0, 1.45], [WING_TIP, 2.22]], te: [[0, 4.95], [WING_TIP, 3.36]] },
+  lower: { le: [[0, 1.43], [2.3, 1.43], [WING_TIP, 1.02]], te: [[0, 4.9], [WING_TIP, 3.32]] },
+};
+const lerpX = (pts, x) => {
+  let i = 0;
+  while (i < pts.length - 2 && x > pts[i + 1][0]) i++;
+  const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+  return z0 + ((z1 - z0) * (x - x0)) / (x1 - x0);
+};
+const wingT = (x) => 0.19 - (0.05 * x) / WING_TIP; // halbe Flügeldicke (Wurzel 38 cm, Spitze 28 cm)
+const WING_FLOOR = -0.105; // Unterseite der Flügelplatte (kanonisch): zugeklappt bleibt Luft zum Gegenflügel
 const WING_ROOT = 0.48; // Flügelwurzel (knapp außerhalb der Drehachse, im Rumpf verborgen)
+const wingTop = (x) => WING_FLOOR + 2 * wingT(x);
 // Wurzelverkleidung zwischen Triebwerk und Flügel: [x, Vorderkante, Hinterkante, Höhe]
-const FAIR = [[1.45, 1.7, 4.64, 0.5], [3.05, 2.1, 4.2, 0.095]];
+const fairing = (pl) => [
+  [1.45, lerpX(pl.le, 1.45) + 0.1, lerpX(pl.te, 1.45) - 0.08, 0.6],
+  [3.05, lerpX(pl.le, 3.05) + 0.2, lerpX(pl.te, 3.05) - 0.06, wingTop(3.05) + 0.03],
+];
 
 // Rumpfquerschnitte: [z, hw, yc, hs, tw, yt, sw, ys, bw, yb, ti, yw]
 // hw/yc/hs = Seitenkante (halbe Breite, Mitte, halbe Höhe), tw/yt = Oberkante, sw/ys = Schulter,
 // bw/yb = Unterseite, ti/yw = innerer Oberpunkt (im Cockpit: Wanne, dahinter: erhabener Rücken).
 const HULL = [
-  [-6.62, 0.12, 0, 0.03, 0.05, 0.07, 0.09, 0.05, 0.06, -0.06, 0.02, 0.07],
-  [-6.35, 0.27, 0, 0.05, 0.12, 0.17, 0.22, 0.12, 0.15, -0.16, 0.05, 0.17],
-  [-5.7, 0.43, 0, 0.07, 0.2, 0.29, 0.37, 0.2, 0.25, -0.3, 0.08, 0.29],
-  [-5.0, 0.56, 0, 0.09, 0.26, 0.4, 0.48, 0.27, 0.32, -0.44, 0.1, 0.4],
-  [-3.5, 0.72, 0, 0.1, 0.34, 0.56, 0.62, 0.37, 0.42, -0.53, 0.12, 0.56],
-  [-2.2, 0.82, 0, 0.11, 0.44, 0.7, 0.72, 0.45, 0.5, -0.58, 0.15, 0.7],
-  [-1.26, 0.88, 0, 0.12, 0.6, 0.735, 0.8, 0.5, 0.55, -0.62, 0.3, 0.735],
-  [-1.18, 0.885, 0, 0.12, 0.6, 0.735, 0.805, 0.5, 0.55, -0.625, 0.5, 0.46],
+  [-6.62, 0.24, 0, 0.03, 0.11, 0.07, 0.2, 0.05, 0.14, -0.05, 0.04, 0.075],
+  [-6.42, 0.37, 0, 0.05, 0.18, 0.16, 0.33, 0.11, 0.23, -0.15, 0.06, 0.165],
+  [-5.7, 0.54, 0, 0.07, 0.26, 0.3, 0.47, 0.2, 0.33, -0.31, 0.08, 0.3],
+  [-4.75, 0.68, 0, 0.09, 0.32, 0.44, 0.6, 0.29, 0.41, -0.46, 0.1, 0.44],
+  [-3.5, 0.79, 0, 0.1, 0.37, 0.56, 0.69, 0.37, 0.46, -0.53, 0.12, 0.56],
+  [-2.2, 0.87, 0, 0.11, 0.46, 0.7, 0.77, 0.45, 0.54, -0.58, 0.15, 0.7],
+  [-1.26, 0.91, 0, 0.12, 0.6, 0.735, 0.83, 0.5, 0.57, -0.62, 0.3, 0.735],
+  [-1.18, 0.915, 0, 0.12, 0.6, 0.735, 0.835, 0.5, 0.57, -0.625, 0.5, 0.46],
   [0.4, 0.98, 0, 0.14, 0.6, 0.76, 0.9, 0.52, 0.62, -0.72, 0.5, 0.46],
   [0.48, 0.99, 0, 0.15, 0.55, 0.86, 0.91, 0.53, 0.62, -0.73, 0.3, 0.88],
   [1.25, 1.12, 0, 0.2, 0.58, 1.02, 1.02, 0.62, 0.68, -0.98, 0.42, 1.1],
@@ -90,17 +108,17 @@ const CANOPY = [
 
 // Triebwerk (kanonisch, Achse bei ENG): [z, r, Farbschlüssel des folgenden Abschnitts]
 const ENG_PROF = [
-  [1.34, 0.43, 'intake'], [1.2, 0.54, 'lip'], [1.18, 0.59, 'lip2'], [1.27, 0.6, 'band'], [1.9, 0.6, 'white'],
-  [3.4, 0.59, 'white2'], [3.58, 0.48, 'step'], [3.6, 0.45, 'rear'], [5.16, 0.45, 'blue'], [5.32, 0.45, null],
+  [1.36, 0.5, 'intake'], [1.2, 0.61, 'lip'], [1.18, 0.65, 'lip2'], [1.27, 0.66, 'band'], [1.9, 0.66, 'white'],
+  [3.4, 0.65, 'white2'], [3.58, 0.53, 'step'], [3.6, 0.5, 'rear'], [5.16, 0.5, 'blue'], [5.32, 0.5, null],
 ];
 // Sechseckige Düse am Ende (6 Segmente, Ecken links/rechts, flache Ober- und Unterseite)
-const NOZ_PROF = [[5.3, 0.41, 'collar'], [5.3, 0.535, 'nozzle'], [5.9, 0.5, 'rim'], [5.9, 0.39, 'inner'], [5.8, 0.38, null]];
+const NOZ_PROF = [[5.3, 0.46, 'collar'], [5.3, 0.585, 'nozzle'], [5.9, 0.55, 'rim'], [5.9, 0.43, 'inner'], [5.8, 0.42, null]];
 // Kanone (kanonisch, Achse bei GUN)
 const GUN_PROF = [
   [-1.97, 0, 'metal'], [-1.97, 0.042, 'metal'], [0.3, 0.046, 'dark'], [0.3, 0.082, 'collar'], [0.52, 0.082, 'dark'],
-  [0.52, 0.066, 'dark'], [0.95, 0.066, 'glow'], [1.7, 0.066, 'dark'], [1.7, 0.115, 'cone'], [1.84, 0.19, 'rib'],
-  [2.12, 0.19, 'white2'], [2.18, 0.23, 'white'], [3.32, 0.23, 'white2'], [3.4, 0.2, 'white'], [3.95, 0.2, 'ring'],
-  [4.0, 0.22, 'white'], [4.1, 0.22, 'cap'], [4.34, 0.17, 'dark'], [4.36, 0, null],
+  [0.52, 0.066, 'dark'], [0.95, 0.066, 'glow'], [1.7, 0.066, 'dark'], [1.7, 0.125, 'cone'], [1.84, 0.21, 'rib'],
+  [2.12, 0.21, 'white2'], [2.18, 0.26, 'white'], [3.32, 0.26, 'white2'], [3.4, 0.22, 'white'], [3.95, 0.22, 'ring'],
+  [4.0, 0.245, 'white'], [4.1, 0.245, 'cap'], [4.34, 0.19, 'dark'], [4.36, 0, null],
 ];
 const profileT = (prof) => {
   const t = [0];
@@ -113,14 +131,18 @@ const profileT = (prof) => {
 const HA = { W: 2048, H: 1536, S: 160 };
 const HSW = ['hull', 'hull2', 'dark', 'darker', 'metal', 'nose', 'edge', 'blue'];
 const hullSwatch = (k) => [916 + HSW.indexOf(k) * 40, 1166];
-// Flügelviertel: 2048×1024. Flügel außen/innen (115 px/m), Triebwerks-, Düsen- und Kanonenabwicklung, Scheiben, Farbfelder.
-const QA = { W: 2048, H: 1024, SW: 115 };
+// Flügelviertel: 2048×1536. Vier Flügelflächen (obere/untere Flügel, je außen und innen; 94 px/m, X = x, Y = z ab WZ0),
+// Triebwerks-, Düsen- und Kanonenabwicklung, Scheiben, Farbfelder.
+const QA = { W: 2048, H: 1536, SW: 94 };
+const WZ0 = 0.98;
+const WREG = { upper: { out: 4, in: 388 }, lower: { out: 772, in: 1156 } };
+const wingPx = (oy, x, z) => [16 + x * QA.SW, oy + (z - WZ0) * QA.SW];
 const Q_ENG = { x: 760, y: 0, w: 400, h: 1024 };
 const Q_HEX = { x: 1170, y: 0, w: 108, h: 400 };
 const Q_GUN = { x: 1290, y: 0, w: 256, h: 1024 };
 const Q_FAN = { cx: 1720, cy: 140, r: 120 };
 const Q_NOZ = { cx: 1720, cy: 410, r: 120 };
-const Q_FF = { x: 1580, y: 700, S: 120 }; // Stirnseite der Wurzelverkleidung: X = (x − 1,4)·S, Y = (0,45 − y)·S
+const Q_FF = { x: 1580, y: 700, S: 120 }; // Stirnseite der Wurzelverkleidung: X = (x − 1,4)·S, Y = (0,64 − y)·S
 const QSW = ['hull', 'hull2', 'dark', 'darker', 'metal', 'edge'];
 const qSwatch = (k) => [1616 + QSW.indexOf(k) * 40, 620];
 
@@ -212,8 +234,11 @@ function paintHull(P) {
   for (const s of [1, -1]) {
     line(g, P.panel, lw, [[-4.7, s * 0.2], [-2.25, s * 0.2]]);
     line(g, P.panel, lw, [[-4.7, s * 0.36], [-2.25, s * 0.5], [-1.3, s * 0.62]]);
-    // Blaugraue Streifen entlang der Oberkante bis zur Haube
+    // Blaugraue Streifen entlang der Oberkante bis zur Haube und breite Bänder auf der Schulterfase (Vorlage Drauf-/Frontansicht)
     fillP(g, P.blue, zs(-3.9, -1.35, 12).map((z) => [z, s * (hullAt(z, 4) - 0.02)]).concat(zs(-1.35, -3.9, 12).map((z) => [z, s * (hullAt(z, 4) - 0.13)])));
+    const sh = (z, f) => s * (hullAt(z, 4) + (hullAt(z, 6) - hullAt(z, 4)) * f);
+    fillP(g, P.blue, zs(-4.5, -2.4, 12).map((z) => [z, sh(z, 0.22)]).concat(zs(-2.4, -4.5, 12).map((z) => [z, sh(z, 0.62)])));
+    line(g, P.blueDark, lw, zs(-4.5, -2.4, 12).map((z) => [z, sh(z, 0.62)]));
     // Platten neben dem Rücken
     for (const [z, w] of [[0.55, 0.65], [1.25, 1.2], [2.5, 1.0], [3.55, 0.88]]) strokeR(g, P.panel, lw, z, s * 0.6, w, s * 0.4);
     fillR(g, P.accent, 1.45, s * 0.66, 0.42, s * 0.1);
@@ -224,12 +249,13 @@ function paintHull(P) {
     edgeLine(6, s, -4.9, 5.05);
   }
   for (const z of [-3.6, -2.9]) line(g, P.panel, lw, [[z, -0.36], [z, 0.36]]);
-  // Nasenkegel (dunkel) mit leicht gepfeilter Grenze, Fasen und Sensorschlitz
-  fillP(g, P.nose, [[-6.8, -1.2], [-5.22, -1.2], [-4.8, 0], [-5.22, 1.2], [-6.8, 1.2]]);
-  line(g, P.noseDark, 0.03, [[-5.22, -1.2], [-4.8, 0], [-5.22, 1.2]]);
-  for (const s of [1, -1]) line(g, P.noseDark, lw, [[-4.9, s * 0.25], [-6.45, s * 0.07]]);
-  fillR(g, P.noseDark, -5.62, -0.085, 0.52, 0.17);
-  fillR(g, '#8a929b', -5.56, -0.04, 0.4, 0.08);
+  // Nasenkappe (dunkel, stumpf) mit gerader Grenze und abgeschrägten Ecken, Facettenkanten und Sensorschlitz
+  fillP(g, P.nose, [[-6.8, -1.2], [-4.92, -1.2], [-4.74, -0.42], [-4.74, 0.42], [-4.92, 1.2], [-6.8, 1.2]]);
+  line(g, P.noseDark, 0.03, [[-4.92, -1.2], [-4.74, -0.42], [-4.74, 0.42], [-4.92, 1.2]]);
+  for (const s of [1, -1]) line(g, P.noseDark, lw, [[-4.76, s * 0.3], [-6.6, s * 0.1]]);
+  fillR(g, P.noseDark, -5.95, -0.15, 0.78, 0.3);
+  fillR(g, '#7d858e', -5.88, -0.09, 0.62, 0.18);
+  fillR(g, P.noseDark, -5.8, -0.05, 0.22, 0.1);
   // Orange Kennung hinter der Nase, blaugraues Feld vor der Haube
   fillR(g, P.accent, -4.5, -0.16, 0.46, 0.32);
   strokeR(g, 'rgba(120,60,10,0.5)', lw, -4.5, -0.16, 0.46, 0.32);
@@ -270,8 +296,9 @@ function paintHull(P) {
   grime(g, r, -6.7, -1.2, 11.8, 2.4, 320, 0.25);
   // Helle Mittelbahn mit Platten
   fillR(g, P.hull, -4.6, -0.27, 9.6, 0.54);
-  fillR(g, P.nose, -6.8, -1.2, 2.2, 2.4);
-  line(g, P.noseDark, 0.03, [[-4.6, -0.9], [-4.6, 0.9]]);
+  fillP(g, P.nose, [[-6.8, -1.2], [-4.92, -1.2], [-4.72, -0.4], [-4.72, 0.4], [-4.92, 1.2], [-6.8, 1.2]]);
+  line(g, P.noseDark, 0.03, [[-4.92, -1.2], [-4.72, -0.4], [-4.72, 0.4], [-4.92, 1.2]]);
+  for (const s of [1, -1]) line(g, P.noseDark, lw, [[-4.74, s * 0.3], [-6.6, s * 0.1]]);
   fillR(g, P.noseDark, -5.6, -0.05, 0.4, 0.1);
   for (const s of [1, -1]) {
     line(g, P.panel, lw, [[-4.6, s * 0.27], [5.0, s * 0.27]]);
@@ -353,8 +380,8 @@ function paintHull(P) {
   // ----- Front (Nasenspitze) -----
   clip(0, 1136, 384, 352);
   region(192, 1136 + 1.2 * S, true);
-  fillR(g, P.nose, -1.2, -1.0, 2.4, 2.2);
-  line(g, P.noseDark, lw, [[-0.3, 0.0], [0.3, 0.0]]);
+  fillR(g, P.noseDark, -1.2, -1.0, 2.4, 2.2);
+  line(g, P.darker, lw, [[-0.3, 0.0], [0.3, 0.0]]);
   g.restore();
 
   // ----- Heck: Sechseck-Wabenfeld -----
@@ -391,86 +418,121 @@ function paintQuarter(P) {
   QSW.forEach((k) => fillR(g, P[k], 1600 + QSW.indexOf(k) * 40, 604, 32, 32));
   const lw = 0.014;
   const EL = 'rgba(52,58,66,0.75)';
-  const te = (x) => zTE(x), le = (x) => zLE(x);
   const X1 = 6.1;
+  const wingRegion = (oy) => g.setTransform(QA.SW, 0, 0, QA.SW, 16, oy - WZ0 * QA.SW);
+  const clipRegion = (oy, col) => {
+    g.save();
+    g.beginPath();
+    g.rect(0, oy - 4, 760, 384);
+    g.clip();
+    fillR(g, col, 0, oy - 4, 760, 384);
+  };
 
-  // ----- Flügel außen (X = x, Y = z) -----
-  const wingRegion = (oy) => g.setTransform(SW, 0, 0, SW, 16, oy - 1.75 * SW);
-  wingRegion(16);
-  grime(g, r, 0, 1.75, X1, 3.1, 220, 0.25);
-  // Wurzel (im Rumpf und unter dem Triebwerk) etwas dunkler
-  fillR(g, P.hull2, 0, 1.75, 1.45, 3.1);
-  // Vorderkante: graue Leiste
-  fillP(g, P.edge, [[0, le(0) - 0.05], [X1, le(X1) - 0.05], [X1, le(X1) + 0.22], [0, le(0) + 0.22]]);
-  line(g, P.panel, lw, [[0, le(0) + 0.22], [X1, le(X1) + 0.22]]);
-  // Wurzelverkleidung: weißer Block mit drei Schlitzen, dunkles Lochgitter dahinter
-  fillR(g, P.hull, 1.55, 2.12, 0.95, 1.12);
-  strokeR(g, P.panel, lw, 1.55, 2.12, 0.95, 1.12);
-  for (const x of [1.7, 1.86, 2.02, 2.18]) fillR(g, P.dark, x, 2.68, 0.08, 0.46);
-  fillP(g, P.dark, [[1.5, 3.32], [2.95, 3.32], [2.95, 3.92], [1.5, 4.55]]);
-  for (let i = 0; i < 30; i++) for (let j = 0; j < 26; j++) {
-    const x = 1.53 + i * 0.047, z = 3.35 + j * 0.047;
-    if (z < 3.92 + ((4.55 - 3.92) * (2.95 - x)) / 1.45 - 0.03) circle(g, P.darker, x, z, 0.014);
+  for (const kind of ['upper', 'lower']) {
+    const pl = PLAN[kind];
+    const le = (x) => lerpX(pl.le, x), te = (x) => lerpX(pl.te, x);
+    const F = fairing(pl);
+    const fz = F[0][1] + 0.32; // Beginn des weißen Verkleidungsblocks
+
+    // ----- Flügel außen (Oberseite der oberen, Unterseite der unteren Flügel) -----
+    clipRegion(WREG[kind].out, P.hull);
+    wingRegion(WREG[kind].out);
+    grime(g, r, 0, WZ0, X1, 4.0, 240, 0.25);
+    // Wurzel (im Rumpf und unter dem Triebwerk) etwas dunkler
+    fillR(g, P.hull2, 0, WZ0, 1.45, 4.0);
+    // Vorderkante: graue Leiste, Hinterkante: helle Kante mit dunkler Fuge
+    fillP(g, P.edge, [[0, le(0) - 0.05], [X1, le(X1) - 0.05], [X1, le(X1) + 0.2], [0, le(0) + 0.2]]);
+    line(g, P.panel, lw, [[0, le(0) + 0.2], [X1, le(X1) + 0.2]]);
+    fillP(g, P.hull2, [[0, te(0) - 0.16], [X1, te(X1) - 0.16], [X1, te(X1) + 0.05], [0, te(0) + 0.05]]);
+    line(g, P.panel, lw, [[0, te(0) - 0.16], [X1, te(X1) - 0.16]]);
+    // Wurzelverkleidung neben dem Triebwerk (wie Vorlage): vorn glatt, Mitte dunkles Lochgitter mit schräger
+    // Vorderkante, hinten weißer Block mit drei Längsschlitzen
+    const bz0 = te(2.2) - 0.86, bz1 = te(3.0) - 0.1;
+    const mz0 = fz + 0.35;
+    fillP(g, P.dark, [[1.5, mz0 + 0.5], [2.2, mz0], [3.0, mz0], [3.0, bz0 - 0.06], [1.5, bz0 - 0.06]]);
+    for (let i = 0; i < 32; i++) for (let j = 0; j < 40; j++) {
+      const x = 1.53 + i * 0.047, z = mz0 + 0.03 + j * 0.047;
+      if (z < bz0 - 0.09 && z > mz0 + 0.03 + Math.max(0, (2.2 - x) * 0.72)) circle(g, P.darker, x, z, 0.014);
+    }
+    line(g, P.metal, 0.02, [[1.5, mz0 + 0.5], [2.2, mz0], [3.0, mz0]]);
+    fillR(g, P.hull, 1.5, bz0, 1.5, bz1 - bz0);
+    strokeR(g, P.panel, lw, 1.5, bz0, 1.5, bz1 - bz0);
+    for (const x of [2.36, 2.54, 2.72]) fillR(g, P.dark, x, bz0 + 0.1, 0.09, bz1 - bz0 - 0.2);
+    line(g, EL, 0.02, [[3.05, le(3.05)], [3.05, te(3.05)]]);
+    line(g, P.panel, lw, [[2.53, fz], [3.05, fz + 0.06]]);
+    // Plattenfugen und abgesetzte Felder
+    for (const x of [3.85, 5.15, 5.72]) line(g, P.panel, lw, [[x, le(x) + 0.2], [x, te(x) - 0.16]]);
+    line(g, P.panel, lw, [[3.05, le(3.05) + 1.0], [3.85, le(3.85) + 1.0], [3.85, le(3.85) + 1.25], [5.15, le(5.15) + 1.1]]);
+    line(g, P.panel, lw, [[3.4, le(3.4) + 0.2], [3.4, le(3.4) + 0.75]]);
+    strokeR(g, P.panel, lw, 3.15, te(3.15) - 0.62, 0.4, 0.2);
+    fillR(g, 'rgba(0,0,0,0.05)', 5.15, le(5.15) + 0.2, 0.57, te(5.15) - le(5.15) - 0.36);
+    if (kind === 'upper') {
+      // Blaugraues L-Feld: Querbalken zur Hinterkante, Längsbalken außen bis zur Vorderkante (wie Vorlage)
+      const L = [[4.5, le(4.5) + 0.22], [5.08, le(5.08) + 0.22], [5.08, te(5.08) - 0.62], [3.7, te(3.7) - 0.7], [3.7, te(3.7) - 0.98], [4.5, te(4.5) - 0.92]];
+      fillP(g, P.blue, L);
+      line(g, P.blueDark, lw, L, true);
+      line(g, 'rgba(255,255,255,0.8)', 0.02, [[4.62, le(4.62) + 0.78], [4.86, le(4.86) + 0.55]]);
+      line(g, 'rgba(255,255,255,0.8)', 0.02, [[4.76, le(4.76) + 0.54], [4.86, le(4.86) + 0.55], [4.86, le(4.86) + 0.65]]);
+    } else {
+      // Unterseite: blaues Feld nahe der Vorderkante, schmales Feld außen
+      const B = [[3.15, le(3.15) + 0.24], [3.8, le(3.8) + 0.24], [3.8, le(3.8) + 0.72], [3.15, le(3.15) + 0.72]];
+      fillP(g, P.blue, B);
+      line(g, P.blueDark, lw, B, true);
+      fillP(g, P.blue, [[5.2, le(5.2) + 0.24], [5.62, le(5.62) + 0.24], [5.62, le(5.62) + 1.25], [5.2, le(5.2) + 1.25]]);
+      line(g, 'rgba(255,255,255,0.8)', 0.02, [[4.55, le(4.55) + 0.75], [4.75, le(4.75) + 0.55]]);
+    }
+    // Streifen an der Hinterkante: einer in Akzentfarbe (wurzelseitig), drei blaugrau
+    const stripe = (x, col) => fillP(g, col, [[x, te(x) - 0.62], [x + 0.14, te(x + 0.14) - 0.62], [x + 0.14, te(x + 0.14) - 0.02], [x, te(x) - 0.02]]);
+    stripe(3.62, P.accent);
+    for (const x of [3.9, 4.18, 4.46]) stripe(x, P.blue);
+    // Kleinteile
+    fillR(g, P.panel, 3.25, le(3.25) + 0.45, 0.18, 0.06);
+    fillR(g, P.accent, 5.3, te(5.3) - 0.42, 0.22, 0.08);
+    fillR(g, P.hull2, 5.72, WZ0, 0.4, 4.0);
+    line(g, P.dark, 0.035, [[0, te(0) - 0.02], [X1, te(X1) - 0.02]]);
+    g.restore();
+
+    // ----- Flügel innen (zur anderen Flügelfläche hin; beim unteren Flügel von oben sichtbar) -----
+    clipRegion(WREG[kind].in, P.hull2);
+    fillR(g, 'rgba(40,50,60,0.28)', 0, WREG[kind].in - 4, 760, 384);
+    wingRegion(WREG[kind].in);
+    grime(g, r, 0, WZ0, X1, 4.0, 240, 0.25);
+    fillP(g, P.edge, [[0, le(0) - 0.05], [X1, le(X1) - 0.05], [X1, le(X1) + 0.2], [0, le(0) + 0.2]]);
+    const ch = (x) => te(x) - le(x);
+    // abgesetztes, dunkleres Innenfeld (Trapez) mit Rahmen
+    const IP = [[3.15, le(3.15) + 0.36], [5.5, le(5.5) + 0.3], [5.5, te(5.5) - 0.22], [3.15, te(3.15) - 0.3]];
+    fillP(g, 'rgba(40,46,54,0.16)', IP);
+    line(g, EL, 0.02, IP, true);
+    // Kästen und Längsschlitze in Flugrichtung
+    for (const [x, f, w, h] of [[3.35, 0.2, 0.6, 0.42], [4.3, 0.18, 0.5, 0.36], [1.6, 0.2, 0.5, 0.5], [1.6, 0.55, 0.9, 0.5]]) {
+      const z = le(x) + f * ch(x);
+      fillR(g, P.dark, x, z, w, h);
+      line(g, P.metal, 0.02, [[x, z], [x + w, z]]);
+      fillR(g, P.darker, x + 0.05, z + 0.08, w - 0.1, 0.06);
+    }
+    for (const x of [3.5, 3.95, 4.4, 4.85]) {
+      const z = le(x) + 0.5 * ch(x);
+      fillR(g, P.darker, x, z, 0.13, Math.min(0.85, te(x) - 0.45 - z));
+    }
+    fillR(g, P.accent, 5.05, le(5.05) + 0.3, 0.1, 0.26);
+    fillR(g, P.accent, 3.9, te(3.9) - 0.25, 0.25, 0.08);
+    line(g, P.panel, lw, [[1.3, le(1.3) + 0.2], [X1, le(X1) + 0.2]]);
+    for (const x of [1.45, 3.05, 3.85, 5.15, 5.72]) line(g, P.panel, lw, [[x, le(x) + 0.2], [x, te(x)]]);
+    line(g, P.dark, 0.035, [[0, te(0) - 0.02], [X1, te(X1) - 0.02]]);
+    g.restore();
   }
-  line(g, EL, 0.02, [[3.05, le(3.05)], [3.05, te(3.05)]]);
-  line(g, P.panel, lw, [[2.22, 2.12], [3.05, 2.2]]);
-  // Fugen
-  line(g, P.panel, lw, [[3.85, le(3.85) + 0.22], [3.85, te(3.85)]]);
-  line(g, P.panel, lw, [[5.15, le(5.15) + 0.22], [5.15, te(5.15)]]);
-  line(g, P.panel, lw, [[5.72, le(5.72) + 0.22], [5.72, te(5.72)]]);
-  line(g, P.panel, lw, [[3.05, 3.3], [3.85, 3.3], [3.85, 3.6], [5.15, 3.6]]);
-  line(g, P.panel, lw, [[3.4, le(3.4) + 0.22], [3.4, 2.95]]);
-  strokeR(g, P.panel, lw, 3.15, 3.85, 0.4, 0.22);
-  // Blaugraues L-Feld
-  const L = [[4.42, 2.53], [4.97, 2.55], [4.97, 3.3], [3.9, 3.3], [3.9, 3.13], [4.42, 3.13]];
-  fillP(g, P.blue, L);
-  line(g, P.blueDark, lw, L, true);
-  // kleiner Pfeil
-  line(g, 'rgba(255,255,255,0.8)', 0.02, [[4.54, 3.02], [4.76, 2.8]]);
-  line(g, 'rgba(255,255,255,0.8)', 0.02, [[4.66, 2.8], [4.76, 2.8], [4.76, 2.9]]);
-  // Streifen an der Hinterkante: einer in Akzentfarbe (wurzelseitig), drei blaugrau
-  const stripe = (x, col) => fillP(g, col, [[x, te(x) - 0.6], [x + 0.14, te(x + 0.14) - 0.6], [x + 0.14, te(x + 0.14) + 0.1], [x, te(x) + 0.1]]);
-  stripe(3.45, P.accent);
-  for (const x of [3.71, 3.97, 4.23]) stripe(x, P.blue);
-  // Kleinteile
-  fillR(g, P.panel, 3.25, 2.55, 0.18, 0.06);
-  fillR(g, P.accent, 5.3, te(5.3) - 0.32, 0.22, 0.08);
-  fillR(g, P.hull2, 5.72, 1.75, 0.4, 3.1);
-  // Hinterkante dunkler
-  line(g, P.dark, 0.035, [[0, te(0) - 0.02], [X1, te(X1) - 0.02]]);
   g.setTransform(1, 0, 0, 1, 0, 0);
-
-  // ----- Flügel innen (zur anderen Flügelfläche hin) -----
-  g.save();
-  g.beginPath();
-  g.rect(0, 420, 760, 400);
-  g.clip();
-  fillR(g, P.hull2, 0, 420, 760, 400);
-  wingRegion(436);
-  grime(g, r, 0, 1.75, X1, 3.1, 220, 0.25);
-  fillP(g, P.edge, [[0, le(0) - 0.05], [X1, le(X1) - 0.05], [X1, le(X1) + 0.22], [0, le(0) + 0.22]]);
-  for (const [x, z, w, h] of [[3.1, 3.0, 0.65, 0.55], [4.1, 2.62, 0.5, 0.45], [4.35, 3.3, 0.45, 0.3], [1.6, 2.4, 0.5, 0.55], [1.6, 3.4, 0.9, 0.5]]) {
-    fillR(g, P.dark, x, z, w, h);
-    line(g, P.metal, 0.02, [[x, z], [x + w, z]]);
-    fillR(g, P.darker, x + 0.05, z + 0.08, w - 0.1, 0.06);
-  }
-  fillR(g, P.accent, 5.05, le(5.05) + 0.3, 0.1, 0.26);
-  fillR(g, P.accent, 3.9, te(3.9) - 0.25, 0.25, 0.08);
-  line(g, P.panel, lw, [[1.3, le(1.3) + 0.22], [X1, le(X1) + 0.22]]);
-  for (const x of [1.45, 3.05, 3.85, 5.15, 5.72]) line(g, P.panel, lw, [[x, le(x) + 0.22], [x, te(x)]]);
-  line(g, P.dark, 0.035, [[0, te(0) - 0.02], [X1, te(X1) - 0.02]]);
-  g.restore();
 
   // ----- Stirnseite der Wurzelverkleidung (X = x, Y = y) -----
   g.save();
   g.beginPath();
   g.rect(Q_FF.x, Q_FF.y, 220, 90);
   g.clip();
-  g.setTransform(Q_FF.S, 0, 0, -Q_FF.S, Q_FF.x - 1.4 * Q_FF.S, Q_FF.y + 0.45 * Q_FF.S);
-  fillR(g, P.hull2, 1.4, -0.3, 1.6, 0.8);
-  fillP(g, P.dark, [[2.12, 0.34], [2.9, 0.12], [2.12, 0.09]]);
-  line(g, P.metal, 0.014, [[2.12, 0.34], [2.9, 0.12], [2.12, 0.09]], true);
-  line(g, EL, 0.012, [[1.4, 0.0], [2.9, 0.0]]);
+  g.setTransform(Q_FF.S, 0, 0, -Q_FF.S, Q_FF.x - 1.4 * Q_FF.S, Q_FF.y + 0.64 * Q_FF.S);
+  fillR(g, P.hull2, 1.4, -0.2, 1.7, 0.9);
+  fillP(g, P.dark, [[2.12, 0.44], [2.95, 0.3], [2.12, 0.18]]);
+  line(g, P.metal, 0.014, [[2.12, 0.44], [2.95, 0.3], [2.12, 0.18]], true);
+  line(g, EL, 0.012, [[1.4, 0.08], [3.0, 0.08]]);
   g.restore();
   g.setTransform(1, 0, 0, 1, 0, 0);
 
@@ -709,6 +771,10 @@ function hullGeometry() {
     parts.push(mapUV(at(dome, 0, y0 + 0.07, z), W, H, sw('metal')));
     parts.push(mapUV(flat(at(new THREE.CylinderGeometry(rr * 0.45, rr * 0.45, 0.04, 12), 0, y0 + 0.07 + rr * 0.75, z)), W, H, sw('dark')));
   }
+  // Gerippter Rücken: Querspanten hinter der Haube und vor dem Heck
+  for (const z of [1.72, 1.9, 2.08, 3.3, 3.54, 3.78, 4.02, 4.26, 4.5, 4.74]) {
+    parts.push(mapUV(flat(at(new THREE.BoxGeometry(0.56, 0.07, 0.08), 0, spine(z) + 0.02, z)), W, H, sw('dark')));
+  }
   // Leitungen neben den Kuppeln
   for (const s of [1, -1]) {
     const pipe = flat(new THREE.CylinderGeometry(0.035, 0.035, 3.7, 6));
@@ -756,35 +822,38 @@ function canopyGeometry() {
 }
 
 // ---------- Flügelviertel (kanonisch oben rechts; andere Viertel gespiegelt) ----------
-let _quarterGeo = null;
-function quarterGeometry() {
-  if (_quarterGeo) return _quarterGeo;
-  const { W, H, SW } = QA;
+// kind 'upper' = obere Flügel, 'lower' = untere Flügel (eigener Grundriss, sonst gleich)
+const _quarterGeo = {};
+function quarterGeometry(kind) {
+  if (_quarterGeo[kind]) return _quarterGeo[kind];
+  const { W, H } = QA;
+  const pl = PLAN[kind], reg = WREG[kind];
   const sw = (k) => () => qSwatch(k);
   const parts = [];
   const wingMap = (n, c, p) => {
-    if (Math.abs(n.y) > 0.7) return [16 + p.x * SW, (n.y > 0 ? 16 : 436) + (p.z - 1.75) * SW];
+    if (Math.abs(n.y) > 0.7) return wingPx(n.y > 0 ? reg.out : reg.in, p.x, p.z);
     return qSwatch('edge');
   };
-  // Flügelplatte: Loft entlang der Spannweite (Ringe in (−z, y), danach um y gedreht)
+  // Flügelplatte: Loft entlang der Spannweite (Ringe in (−z, y), danach um y gedreht).
+  // Unterseite auf WING_FLOOR, die Platte wächst nach außen (oben); kräftige Fase an Vorder- und Hinterkante.
   const sec = (x, tt = wingT(x)) => {
-    const t = tt, l = zLE(x), tr = zTE(x);
-    return { z: x, pts: [[-l, 0], [-(l + 0.18), t], [-(tr - 0.14), t * 0.65], [-tr, 0], [-(tr - 0.14), -t * 0.65], [-(l + 0.18), -t]] };
+    const t = tt, y = WING_FLOOR + t, l = lerpX(pl.le, x), tr = lerpX(pl.te, x);
+    return { z: x, pts: [[-l, y], [-(l + 0.22), y + t], [-(tr - 0.18), y + t * 0.7], [-tr, y], [-(tr - 0.18), y - t * 0.85], [-(l + 0.22), y - t]] };
   };
   // im Rumpf verborgene Wurzel dünner, damit sich oberer und unterer Flügel auch zugeklappt nicht berühren
-  const wing = loftGeometry([sec(WING_ROOT, 0.085), sec(0.8), sec(WING_TIP)]);
+  const wing = loftGeometry([sec(WING_ROOT, 0.085), sec(0.8), sec(2.3), sec(WING_TIP)]);
   wing.rotateY(Math.PI / 2);
   parts.push(mapUV(wing, W, H, wingMap));
   // Wurzelverkleidung: Keil vom Triebwerk nach außen, Oberseite im Flügelatlas, Stirnseite mit dunklem Dreieck
   const fsec = ([x, a, b, h]) => ({ z: x, pts: [[-a, 0.0], [-(a + 0.3), h], [-(b - 0.25), h], [-b, 0.03], [-(b - 0.1), -0.04], [-(a + 0.1), -0.04]] });
-  const fair = loftGeometry(FAIR.map(fsec));
+  const fair = loftGeometry(fairing(pl).map(fsec));
   fair.rotateY(Math.PI / 2);
   parts.push(mapUV(fair, W, H, (n, c, p) => {
-    if (n.y > 0.6) return [16 + p.x * SW, 16 + (p.z - 1.75) * SW];
-    if (n.z < -0.4) return [Q_FF.x + (p.x - 1.4) * Q_FF.S, Q_FF.y + (0.45 - p.y) * Q_FF.S];
+    if (n.y > 0.6) return wingPx(reg.out, p.x, p.z);
+    if (n.z < -0.4) return [Q_FF.x + (p.x - 1.4) * Q_FF.S, Q_FF.y + (0.64 - p.y) * Q_FF.S];
     return qSwatch('hull2');
   }));
-  // Triebwerk mit Lüfter (Scheibe, Nabe, drei Schaufeln), sechseckiger Düse und Düsenkern
+  // Triebwerk mit Lüfter (Scheibe, Nabe, sieben angestellte Schaufeln), sechseckiger Düse und Düsenkern
   parts.push(lathe(ENG_PROF, ENG.x, ENG.y, 24, Q_ENG, W, H));
   const hex = lathe(NOZ_PROF, ENG.x, ENG.y, 6, Q_HEX, W, H);
   hex.deleteAttribute('normal');
@@ -796,15 +865,16 @@ function quarterGeometry() {
     at(geo, ENG.x, ENG.y, z);
     return mapUV(geo, W, H, (n, c, p) => [D.cx + ((p.x - ENG.x) / r) * D.r, D.cy - ((p.y - ENG.y) / r) * D.r]);
   };
-  parts.push(disc(0.43, 1.34, true, Q_FAN, 24));
-  parts.push(disc(0.38, 5.8, false, Q_NOZ, 6));
-  const hub = flat(new THREE.ConeGeometry(0.11, 0.2, 12));
+  parts.push(disc(0.5, 1.36, true, Q_FAN, 24));
+  parts.push(disc(0.42, 5.8, false, Q_NOZ, 6));
+  const hub = flat(new THREE.ConeGeometry(0.13, 0.24, 12));
   hub.rotateX(-Math.PI / 2);
-  parts.push(mapUV(at(hub, ENG.x, ENG.y, 1.24), W, H, sw('metal')));
-  for (let k = 0; k < 3; k++) {
-    const blade = flat(new THREE.BoxGeometry(0.33, 0.05, 0.025));
-    blade.translate(0.2, 0, 0);
-    blade.rotateZ(Math.PI / 2 + (k * Math.PI * 2) / 3);
+  parts.push(mapUV(at(hub, ENG.x, ENG.y, 1.22), W, H, sw('metal')));
+  for (let k = 0; k < 7; k++) {
+    const blade = flat(new THREE.BoxGeometry(0.38, 0.1, 0.02));
+    blade.rotateX(0.55);
+    blade.translate(0.27, 0, 0);
+    blade.rotateZ(Math.PI / 2 + (k * Math.PI * 2) / 7);
     parts.push(mapUV(at(blade, ENG.x, ENG.y, 1.3), W, H, sw('metal')));
   }
   // Kanone mit Mündungsdorn (Mittelspitze, drei Zinken)
@@ -823,8 +893,8 @@ function quarterGeometry() {
     prong.rotateZ(a);
     parts.push(mapUV(at(prong, GUN.x, GUN.y, -1.97), W, H, sw('metal')));
   }
-  _quarterGeo = mergeGeometries(parts).translate(-QOFF, 0, 0);
-  return _quarterGeo;
+  _quarterGeo[kind] = mergeGeometries(parts).translate(-QOFF, 0, 0);
+  return _quarterGeo[kind];
 }
 
 // ---------- Texturen je Lackierung (geteilt) ----------
@@ -862,8 +932,8 @@ function buildFighter(variant) {
   // Teile, die in der Cockpit-Perspektive ausgeblendet werden (der Innenraum ersetzt sie)
   g.userData.canopyParts = [glass, frame];
 
-  // Flügelviertel: Drehpunkt an der Rumpfseite, Inhalt kanonisch (oben rechts) und per Skalierung gespiegelt
-  const qGeo = quarterGeometry();
+  // Flügelviertel: Drehpunkt an der Rumpfseite, Inhalt kanonisch (oben rechts) und per Skalierung gespiegelt;
+  // die unteren Viertel nutzen die Geometrie der unteren Flügel (tieferer Grundriss)
   const pivots = [];
   const engines = [];
   const muzzleRefs = [];
@@ -874,7 +944,7 @@ function buildFighter(variant) {
       pivot.userData.sign = side * up;
       g.add(pivot);
       pivots.push(pivot);
-      const q = new THREE.Mesh(qGeo, quarterMat);
+      const q = new THREE.Mesh(quarterGeometry(up > 0 ? 'upper' : 'lower'), quarterMat);
       q.scale.set(side, up, 1);
       pivot.add(q);
       // Triebwerksflamme (Sprite direkt im Drehpunkt, nicht gespiegelt)

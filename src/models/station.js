@@ -12,12 +12,12 @@ import { makeCanvas, rng, planarUV } from '../models.js';
 
 // ---------- Maße ----------
 const RM = 254; // Mittenradius der Ringröhre
-const TA = 26, TB = 25, TN = 2.4; // Röhre: halbe Breite (radial), halbe Höhe, Superellipsen-Exponent
+const TA = 26, TB = 24, TN = 2.4; // Röhre: halbe Breite (radial), halbe Höhe, Superellipsen-Exponent
 const RI = RM - TA, RO = RM + TA; // 228 / 280
-const SP = 78; // Ringabstand → echte Lücke von 28 m zwischen den Röhren
+const SP = 90; // Ringabstand → echte Lücke von 42 m zwischen den Röhren (auch in der Schrägansicht offen)
 const LEVELS = [2.5, 1.5, 0.5, -0.5, -1.5, -2.5].map((k) => k * SP); // Ringebenen (y) von oben nach unten
 const DOCK_LEVELS = [2, 4]; // 3. und 5. Ring von oben
-const HUB_R = 78, HUB_H = 33; // Turmnabe je Ebene (Radius, halbe Höhe)
+const HUB_R = 78, HUB_H = 35; // Turmnabe je Ebene (Radius, halbe Höhe)
 const IR0 = 128, IR1 = 176; // innerer Ring (Innen-/Außenradius)
 const PROF_N = 40; // Punkte des Röhrenquerschnitts
 const TH0 = -0.75 * Math.PI; // Startwinkel des Querschnitts (Naht an der unteren Innenkante)
@@ -92,7 +92,7 @@ function collarGeo(a0, a1, da, db, ein, ch) {
   const st = [[a0, ein], [a0 + ch, 1], [a1 - ch, 1], [a1, ein]];
   // Zwischenstationen für eine glatte Krümmung
   const samples = [st[0], st[1]];
-  const nMid = Math.max(2, Math.ceil((a1 - a0 - 2 * ch) / 0.025));
+  const nMid = Math.max(2, Math.ceil((a1 - a0 - 2 * ch) / 0.034));
   for (let i = 1; i < nMid; i++) samples.push([st[1][0] + ((st[2][0] - st[1][0]) * i) / nMid, 1]);
   samples.push(st[2], st[3]);
   const n = PROF_N + 1;
@@ -230,14 +230,18 @@ function ringTextures(seed, greenOuter, greenTop, litOuter) {
   }
   // Eingebrannte Verschattung: Innenseite (zur Nabe) dunkel, Unterseite leicht dunkler
   band(c, 0, 1, 0.75 * Math.PI, 1.249 * Math.PI, 'rgba(28,38,54,0.5)');
+  // Innere Oberkante zunehmend dunkler (Schatten zur Lücke hin → Ringe wirken in der Schrägansicht getrennt)
+  for (let t = 0; t < 6; t++) band(c, 0, 1, Math.PI / 2 + 0.5 + t * 0.045, 0.75 * Math.PI, 'rgba(22,30,44,0.07)');
   band(c, 0, 1, -0.75 * Math.PI, -0.25 * Math.PI, 'rgba(28,38,54,0.28)');
   band(c, 0, 1, -0.25 * Math.PI, -0.56, 'rgba(28,38,54,0.12)');
+  // Untere Außenkante zunehmend dunkler (Eigenschatten wie in der Vorlage → klare Trennung zur Lücke darunter)
+  for (let t = 0; t < 6; t++) band(c, 0, 1, -1.12, -0.42 - t * 0.09, 'rgba(22,30,44,0.07)');
   // Abgerundete Kanten der Röhre etwas abdunkeln (Rundungseindruck auch bei Licht von oben)
   for (const tc of [Math.PI / 4, 0.75 * Math.PI, -Math.PI / 4]) band(c, 0, 1, tc - 0.2, tc + 0.2, 'rgba(28,38,54,0.16)');
   // Längsfugen (dunkle Linie + Lichtkante) an den Flächengrenzen der Röhre
-  const lline = (th, wpx = 3) => {
+  const lline = (th, wpx = 5) => {
     const y = Y(th);
-    c.fillStyle = 'rgba(52,60,72,0.9)';
+    c.fillStyle = 'rgba(26,31,40,0.95)';
     c.fillRect(0, y - wpx / 2, W, wpx);
     c.fillStyle = 'rgba(236,240,245,0.7)';
     c.fillRect(0, y + wpx / 2, W, 1.5);
@@ -248,8 +252,8 @@ function ringTextures(seed, greenOuter, greenTop, litOuter) {
   // Querfugen (doppelt) an den Feldgrenzen und in der Feldmitte
   const vjoint = (u, dbl = true) => {
     for (const d of dbl ? [-4, 4] : [0]) {
-      c.fillStyle = 'rgba(52,60,72,0.9)';
-      c.fillRect(X(u) + d - 1.5, 0, 3, H);
+      c.fillStyle = 'rgba(26,31,40,0.95)';
+      c.fillRect(X(u) + d - 2, 0, 4, H);
       c.fillStyle = 'rgba(236,240,245,0.55)';
       c.fillRect(X(u) + d + 1.5, 0, 1.5, H);
       b.fillStyle = '#383838';
@@ -261,12 +265,12 @@ function ringTextures(seed, greenOuter, greenTop, litOuter) {
   // Fensterfeld: heller Rahmen, dunkle Kontur, mehrere Scheiben mit Sprossen
   const panel = (u0, u1, th0, th1, nWin, greenP, litP, frame = 6) => {
     const x0 = X(u0), x1 = X(u1), y0 = Y(th1), y1 = Y(th0);
-    c.fillStyle = '#2c333c';
-    c.fillRect(x0 - frame - 3, y0 - frame - 3, x1 - x0 + 2 * frame + 6, y1 - y0 + 2 * frame + 6);
+    c.fillStyle = '#181d24';
+    c.fillRect(x0 - frame - 5, y0 - frame - 5, x1 - x0 + 2 * frame + 10, y1 - y0 + 2 * frame + 10);
     c.fillStyle = '#d5dade';
     c.fillRect(x0 - frame, y0 - frame, x1 - x0 + 2 * frame, y1 - y0 + 2 * frame);
-    c.fillStyle = '#323a44';
-    c.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+    c.fillStyle = '#1e242c';
+    c.fillRect(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 6);
     b.fillStyle = '#d0d0d0';
     b.fillRect(x0 - frame, y0 - frame, x1 - x0 + 2 * frame, y1 - y0 + 2 * frame);
     b.fillStyle = '#303030';
@@ -332,12 +336,12 @@ function plateTextures() {
       c.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
       c.fillRect(x, y, 32 * (1 + Math.floor(r() * 3)), 32 * (1 + Math.floor(r() * 2)));
     }
-    c.strokeStyle = 'rgba(58,66,78,0.8)';
-    c.lineWidth = 2.5;
+    c.strokeStyle = 'rgba(30,36,46,0.92)';
+    c.lineWidth = 3.5;
     for (let k = 0; k <= W; k += 128) {
       c.beginPath(); c.moveTo(k, 0); c.lineTo(k, H); c.moveTo(0, k); c.lineTo(W, k); c.stroke();
     }
-    c.strokeStyle = 'rgba(58,66,78,0.45)';
+    c.strokeStyle = 'rgba(40,46,58,0.55)';
     c.lineWidth = 1.5;
     for (let k = 64; k <= W; k += 128) {
       c.beginPath(); c.moveTo(k, 0); c.lineTo(k, H); c.stroke();
@@ -375,14 +379,25 @@ function reactorTexture() {
 }
 
 // ---------- Geometrie-Sammler ----------
-// Teile je Material sammeln und am Ende zu je einem Mesh zusammenführen (nur Position + Normale).
+// Teile je Material sammeln und am Ende zu je einem Mesh zusammenführen (Position, Normale, Farbe).
+// shade = [oben, Seite, unten] oder Funktion (Normale.y → Helligkeit): eingebrannte Verschattung des
+// Stationsinneren, damit die Lücken zwischen den Ringen dunkel wirken wie in der Vorlage; ohne shade weiß.
 function collector() {
   const list = [];
-  const add = (geo, m) => {
+  const add = (geo, m, shade) => {
     const g = geo.index ? geo.toNonIndexed() : geo;
     if (m) g.applyMatrix4(m);
     for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
     if (!g.attributes.normal) g.computeVertexNormals();
+    const nrm = g.attributes.normal, col = new Float32Array(nrm.count * 3);
+    for (let i = 0; i < nrm.count; i++) {
+      let f = 1;
+      const ny = nrm.getY(i);
+      if (typeof shade === 'function') f = shade(ny);
+      else if (shade) f = shade[1] + (shade[0] - shade[1]) * Math.max(0, ny) + (shade[2] - shade[1]) * Math.max(0, -ny);
+      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = f;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     list.push(g);
     return g;
   };
@@ -397,10 +412,22 @@ function radialMatrix(a, y) {
   return new THREE.Matrix4().compose(new THREE.Vector3(0, y, 0), _q, new THREE.Vector3(1, 1, 1));
 }
 // Quader in lokalen Radialkoordinaten (x tangential, y Höhe, z radial), um Y gedreht
-function rbox(col, a, y, cx, cy, cz, sx, sy, sz) {
+function rbox(col, a, y, cx, cy, cz, sx, sy, sz, shade) {
   const g = new THREE.BoxGeometry(sx, sy, sz);
   g.translate(cx, cy, cz);
-  col.add(g, radialMatrix(a, y));
+  col.add(g, radialMatrix(a, y), shade);
+}
+// Vierkantstab zwischen zwei Punkten in Radialkoordinaten ([x, y, z]), Kantenlänge t (Fachwerk)
+const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3(), _ax = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+function rbeam(col, a, y, p0, p1, t, shade) {
+  _p0.set(...p0);
+  _p1.set(...p1);
+  _ax.subVectors(_p1, _p0);
+  const len = _ax.length();
+  const g = new THREE.BoxGeometry(t, len, t);
+  const q = new THREE.Quaternion().setFromUnitVectors(_up, _ax.normalize());
+  g.applyMatrix4(new THREE.Matrix4().compose(_p0.add(_p1).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1)));
+  col.add(g, radialMatrix(a, y), shade);
 }
 // Zylinder entlang lokal X (tangential) in Radialkoordinaten
 function rcylX(col, a, y, cx, cy, cz, rad, len, seg = 16) {
@@ -410,43 +437,70 @@ function rcylX(col, a, y, cx, cy, cz, rad, len, seg = 16) {
   col.add(g, radialMatrix(a, y));
 }
 
-// Andockkapsel (tangential liegend) vor einer Hauptmanschette
-function addPod(hull, dark, a, y) {
-  rbox(hull, a, y, 0, 0, 289, 16, 12, 10); // Kopplungsstutzen
-  const pod = new THREE.CapsuleGeometry(10, 62, 4, 16);
+// Andockausleger vor einer Hauptmanschette (wie in der 3/4-Ansicht der Vorlage): Kopplungsflansch am Ring,
+// Gitterarm (Fachwerk aus vier Gurten mit Diagonalen) radial nach außen, an dessen Ende eine tangential
+// liegende Andockkapsel. Unter dem Arm hängt ein kleines Schiff (addShip).
+const ARM_Y = 14; // Höhe der Armmitte über der Ringebene
+const ARM_Z0 = 287, ARM_Z1 = 338; // Arm vom Flansch bis zur Kapsel
+const POD_Z = 347, POD_Y = 11; // Kapselmitte
+function addPod(hull, dark, mid, glow, a, y) {
+  rbox(hull, a, y, 0, 4, 288, 22, 30, 6); // Kopplungsflansch auf der Manschette
+  rbox(dark, a, y, 0, 4, 288, 24, 32, 4.5);
+  rbox(dark, a, y, 0, ARM_Y, 291, 14, 12, 6); // Armwurzel
+  // Fachwerk: vier Gurte (Querschnitt 9 × 8), Querrahmen und Diagonalen je Feld
+  const hx = 4.5, hy = 4, nb = 6, dz = (ARM_Z1 - ARM_Z0) / nb;
+  for (const sx of [-hx, hx]) {
+    for (const sy of [-hy, hy]) rbox(mid, a, y, sx, ARM_Y + sy, (ARM_Z0 + ARM_Z1) / 2, 1.8, 1.8, ARM_Z1 - ARM_Z0);
+  }
+  for (let i = 0; i <= nb; i++) {
+    const z = ARM_Z0 + i * dz;
+    rbox(hull, a, y, 0, ARM_Y, z, 2 * hx + 1.8, 2 * hy + 1.8, 1.4); // Querrahmen (als Scheibe mit dunklem Fenster)
+    rbox(dark, a, y, 0, ARM_Y, z, 2 * hx - 1.6, 2 * hy - 1.6, 1.6);
+    if (i === nb) break;
+    const z1 = z + dz, s = i % 2 ? 1 : -1;
+    for (const sx of [-hx, hx]) rbeam(dark, a, y, [sx, ARM_Y - hy * s, z], [sx, ARM_Y + hy * s, z1], 1.2); // Seiten
+    rbeam(dark, a, y, [-hx * s, ARM_Y + hy, z], [hx * s, ARM_Y + hy, z1], 1.2); // oben
+    rbeam(dark, a, y, [hx * s, ARM_Y - hy, z], [-hx * s, ARM_Y - hy, z1], 1.2); // unten
+  }
+  // Kapsel (tangential) mit dunklen Ringfugen, Endstutzen mit Positionslichtern und Mittelmodul
+  const pod = new THREE.CapsuleGeometry(9.5, 48, 4, 14);
   pod.rotateZ(Math.PI / 2);
-  pod.translate(0, 0, 298);
+  pod.translate(0, POD_Y, POD_Z);
   hull.add(pod, radialMatrix(a, y));
-  for (const x of [-26, 26]) rcylX(dark, a, y, x, 0, 298, 10.6, 2.5); // dunkle Ringfugen
-  for (const x of [-40.5, 40.5]) rcylX(hull, a, y, x, 0, 298, 4.5, 3, 12); // Endstutzen
-  rbox(hull, a, y, 0, 0, 302, 26, 22, 14); // Mittelmodul
-  rbox(dark, a, y, 0, 0, 309.1, 18, 13, 0.6);
-  rbox(hull, a, y, 0, 0, 309.6, 12, 7, 0.8);
+  for (const x of [-21, 21]) rcylX(dark, a, y, x, POD_Y, POD_Z, 10.1, 2.4, 14);
+  for (const x of [-33.5, 33.5]) rcylX(dark, a, y, x, POD_Y, POD_Z, 4.6, 3, 10);
+  for (const x of [-35.5, 35.5]) rcylX(glow, a, y, x, POD_Y, POD_Z, 3.2, 1.4, 10);
+  rbox(hull, a, y, 0, POD_Y, POD_Z - 1, 22, 24, 14); // Mittelmodul (nimmt den Arm auf)
+  rbox(dark, a, y, 0, POD_Y, POD_Z + 6.2, 15, 12, 0.6);
+  rbox(glow, a, y, 0, POD_Y, POD_Z + 6.5, 10, 6, 0.6);
 }
 
-// Kleines angedocktes Schiff (Pfeilform), Bug radial nach außen
+// Kleines angedocktes Schiff (Pfeilform) unter dem Gitterarm, Heck am Ring, Bug radial nach außen
+const SHIP_Y = -5, SHIP_Z = 290; // Höhe der Schiffsachse, Heck
 function addShip(hull, dark, glow, a, y) {
+  const z0 = SHIP_Z, yy = y + SHIP_Y;
   // Rumpf als Rotationskörper entlang lokal +Y, dann auf +Z gekippt
-  const body = lathe([[0, 309], [5.5, 309], [7.5, 313], [9, 321], [8.6, 333], [6, 343], [2.4, 350], [0, 352]], 16);
+  const body = lathe([[0, 0], [5.5, 0], [7.8, 5], [9.4, 14], [9, 27], [6.2, 38], [2.4, 46], [0, 49]].map(([r, z]) => [r, z0 + z]), 14);
   body.rotateX(Math.PI / 2);
-  hull.add(body, radialMatrix(a, y));
-  // Gepfeilte Leitwerke oben und unten
-  for (const sg of [1, -1]) {
+  hull.add(body, radialMatrix(a, yy));
+  // Gepfeiltes Leitwerk unten (oben nur kurz, damit es unter dem Arm bleibt)
+  for (const [sg, hgt] of [[1, 6], [-1, 14]]) {
     const sh = new THREE.Shape();
-    const p = [[309, 5], [329, 5], [314, 19], [309, 19]];
+    const p = [[z0 + 1, 5.5], [z0 + 22, 5.5], [z0 + 7, 5.5 + hgt], [z0 + 1, 5.5 + hgt]];
     sh.moveTo(p[0][0], p[0][1] * sg);
     for (let i = 1; i < p.length; i++) sh.lineTo(p[i][0], p[i][1] * sg);
-    const fin = new THREE.ExtrudeGeometry(sh, { depth: 2.2, bevelEnabled: false });
-    fin.translate(0, 0, -1.1);
+    const fin = new THREE.ExtrudeGeometry(sh, { depth: 2, bevelEnabled: false });
+    fin.translate(0, 0, -1);
     fin.rotateY(-Math.PI / 2);
-    hull.add(fin, radialMatrix(a, y));
+    hull.add(fin, radialMatrix(a, yy));
   }
-  // Stummelflügel
-  rbox(hull, a, y, 0, 0, 318, 32, 1.8, 10);
+  // Gepfeilte Stummelflügel mit dunklen Endkanten (Draufsicht/Schrägansicht)
+  rbox(hull, a, yy, 0, 0, z0 + 12, 36, 1.8, 13);
+  for (const sx of [-18, 18]) rbox(dark, a, yy, sx, 0, z0 + 12, 1.6, 2.4, 13);
   // Cockpit-/Fensterstreifen seitlich und oben
-  rbox(dark, a, y, 0, 1, 332, 17.6, 3, 12);
-  rbox(dark, a, y, 0, 0, 330, 4, 17.6, 8);
-  rbox(glow, a, y, 0, 3.5, 337, 4.6, 2.4, 6);
+  rbox(dark, a, yy, 0, 1, z0 + 28, 18.4, 3.2, 13);
+  rbox(dark, a, yy, 0, 0, z0 + 27, 4, 18.4, 9);
+  rbox(glow, a, yy, 0, 4, z0 + 34, 4.6, 2.4, 7);
 }
 
 // ---------- Station ----------
@@ -465,10 +519,11 @@ export function buildStation() {
   const ringMats = [ringMat(texA), ringMat(texB)];
   const plates = plateTextures();
   const hullMat = new THREE.MeshStandardMaterial({
-    color: 0xdde1e5, map: plates.map, bumpMap: plates.bump, bumpScale: 1.2, metalness: 0.22, roughness: 0.6,
+    color: 0xdde1e5, map: plates.map, bumpMap: plates.bump, bumpScale: 1.2, metalness: 0.22, roughness: 0.6, vertexColors: true,
   });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x343c47, metalness: 0.4, roughness: 0.55 });
-  const midMat = new THREE.MeshStandardMaterial({ color: 0x7c8692, metalness: 0.3, roughness: 0.62 });
+  // Fugen/Konturen bewusst sehr dunkel (Blaupausen-/Comicstil der Vorlage)
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f252e, metalness: 0.35, roughness: 0.6, vertexColors: true });
+  const midMat = new THREE.MeshStandardMaterial({ color: 0x75808c, metalness: 0.3, roughness: 0.62, vertexColors: true });
   const glowMat = new THREE.MeshBasicMaterial({ color: 0x66c0f4 });
   const coreMat = new THREE.MeshBasicMaterial({ map: reactorTexture() });
   const lights = [];
@@ -483,7 +538,7 @@ export function buildStation() {
   };
 
   // Röhren-Geometrie (für alle Ringe gleich, nur verschoben)
-  const ringGeo = lathe(ringPts, 168, 8);
+  const ringGeo = lathe(ringPts, 144, 8);
   const innerProf = hard([[IR0, 2.5], [IR0, -2.5], [IR0 + 3, -4], [IR1 - 3, -4], [IR1, -2.5], [IR1, 2.5], [IR1 - 3, 4], [IR0 + 3, 4], [IR0, 2.5]]);
   // Manschetten (für alle Ringe gleich)
   const cardCollar = collarGeo(-CARD_SPAN, CARD_SPAN, 5.5, 4.5, 0.3, 0.03);
@@ -497,6 +552,9 @@ export function buildStation() {
     const rot = new THREE.Group();
     rot.name = 'ring' + li;
     const hull = collector(), dark = collector(), glow = collector(), mid = collector();
+    // Verschattung des Inneren (Speichen, innerer Ring): nur die Oberseite der obersten und die Unterseite
+    // der untersten Ebene bleiben hell (Drauf-/Untersicht); dazwischen liegt alles im Schatten der Ringe.
+    const IN = [li === 0 ? 1 : 0.2, li === 0 ? 0.75 : 0.3, li === LEVELS.length - 1 ? 1 : 0.26];
 
     // Habitatröhre
     const ring = new THREE.Mesh(ringGeo, ringMats[li === 1 || li === 3 ? 1 : 0]); // 2. und 4. Ring: Gewächshausfenster außen
@@ -504,11 +562,11 @@ export function buildStation() {
     rot.add(ring);
 
     // Innerer Ring (flach, auf Speichenebene) mit dunklen Feldern oben und unten
-    mid.add(lathe(innerProf, 96), new THREE.Matrix4().makeTranslation(0, y - 4, 0));
+    mid.add(lathe(innerProf, 64), new THREE.Matrix4().makeTranslation(0, y - 4, 0), IN);
     for (let k = 0; k < 16; k++) {
       const a = ((k + 0.5) / 16) * Math.PI * 2;
       rbox(dark, a, y - 4, 0, 0, (IR0 + IR1) / 2, 38, 8.6, 34);
-      rbox(hull, a, y - 4, 0, 0, (IR0 + IR1) / 2, 34, 9, 30);
+      rbox(hull, a, y - 4, 0, 0, (IR0 + IR1) / 2, 34, 9, 30, IN);
     }
 
     for (let k = 0; k < 8; k++) {
@@ -523,12 +581,12 @@ export function buildStation() {
       const zo = RO + da; // Außenfläche der Manschette
       // Fachwerk-Speiche: zwei Seitenholme, dunkler Mittelsteg, Querrippen
       const z0 = HUB_R - 3, z1 = RI + 3, zl = z1 - z0, zc = (z0 + z1) / 2;
-      rbox(hull, a, y, 0, 0, zc, 22, 9, zl);
+      rbox(hull, a, y, 0, 0, zc, 22, 9, zl, IN);
       rbox(dark, a, y, 0, 0, zc, 12, 9.8, zl - 16);
-      rbox(mid, a, y, 0, 0, zc, 9, 10.2, zl - 18);
-      for (let z = z0 + 16; z < z1 - 10; z += 13) rbox(hull, a, y, 0, 0, z, 9, 10.6, 2.2);
-      rbox(hull, a, y, 0, 0, z0 + 6, 28, 15, 12); // Fuß an der Nabe
-      rbox(hull, a, y, 0, 0, z1 - 6, 28, 15, 12); // Fuß am Ring
+      rbox(mid, a, y, 0, 0, zc, 9, 10.2, zl - 18, IN);
+      for (let z = z0 + 16; z < z1 - 10; z += 13) rbox(hull, a, y, 0, 0, z, 9, 10.6, 2.2, IN);
+      rbox(hull, a, y, 0, 0, z0 + 6, 28, 15, 12, IN); // Fuß an der Nabe
+      rbox(hull, a, y, 0, 0, z1 - 6, 28, 15, 12, IN); // Fuß am Ring
       // Obere und untere Deckfelder der Manschette (Draufsicht)
       for (const sg of [1, -1]) {
         const T0 = TB + db; // Scheitel der Manschette
@@ -554,7 +612,7 @@ export function buildStation() {
           rbox(dark, a, y, 0, 0, zo - 0.4, 34, 19, 2);
           for (let gy = -6; gy <= 6; gy += 3) rbox(hull, a, y, 0, gy, zo, 28, 1.2, 2);
         } else if (DOCK_LEVELS.includes(li)) {
-          addPod(hull, dark, a, y);
+          addPod(hull, dark, mid, glow, a, y);
           addShip(hull, dark, glow, a, y);
         } else {
           rbox(dark, a, y, 0, 0, zo - 0.4, 36, 24, 2);
@@ -570,7 +628,7 @@ export function buildStation() {
           const top = -(collarTop(RI + 8 - RM, da, db)) + 3; // Unterkante Manschette
           const bot = -SP + collarTop(RI + 8 - RM, 0, 0) - 3; // Oberkante nächste Röhre
           const len = top - bot, cy = (top + bot) / 2;
-          rbox(hull, a, y, 0, cy, RI + 8, 13, len, 11);
+          rbox(hull, a, y, 0, cy, RI + 8, 13, len, 11, [0.6, 0.8, 0.6]);
           for (const sx of [-3.5, 3.5]) rbox(dark, a, y, sx, cy, RI + 8, 1.6, len, 11.6);
           for (let t = 0.25; t < 1; t += 0.25) rbox(mid, a, y, 0, bot + len * t, RI + 8, 22, 2.5, 12);
         }
@@ -596,7 +654,13 @@ export function buildStation() {
   // Nabenprofil (gefast); die oberste Nabe trägt Kuppel und Turm
   const hubProf = (y) => [[0, y - HUB_H], [60, y - HUB_H], [70, y - HUB_H + 3], [76, y - HUB_H + 9], [HUB_R, y - HUB_H + 16],
     [HUB_R, y + HUB_H - 16], [76, y + HUB_H - 9], [70, y + HUB_H - 3], [60, y + HUB_H], [0, y + HUB_H]];
-  for (let li = 1; li < LEVELS.length; li++) core.add(lathe(hard(hubProf(LEVELS[li])), 48));
+  // Naben unterhalb der Kuppel: Deckflächen und Mantel liegen im Schatten der Ringe (der Mantel ist in den
+  // Seitenansichten von der Röhre verdeckt); die Fasen bleiben hell (Turm in Front-/Seitenansicht).
+  // Die unterste Nabe bleibt unten hell (Untersicht).
+  for (let li = 1; li < LEVELS.length; li++) {
+    const last = li === LEVELS.length - 1;
+    core.add(lathe(hard(hubProf(LEVELS[li])), 48), null, (ny) => (ny > 0.97 ? 0.3 : ny < -0.97 ? (last ? 1 : 0.4) : Math.abs(ny) < 0.1 ? 0.38 : 0.95));
+  }
   core.add(lathe(hard([
     ...hubProf(y0).slice(0, 5), [HUB_R, y0 + 26], [74, y0 + 34], [64, y0 + 40], [60, y0 + 41], [56, y0 + 47],
     [44, y0 + 56], [36, y0 + 59], [30, y0 + 60], [24, y0 + 62], [14, y0 + 64], [12, y0 + 80], [8, y0 + 82], [0, y0 + 82],

@@ -182,13 +182,14 @@ class QuadSoup {
 
 // Längsleiste auf beiden Flanken einer Hülle: zwischen Höhe y0(r) und y1(r), Vorsprung unten oB / oben oT.
 // oB > oT ergibt eine keilförmige Stufe (überlappende Schale mit scharfer Unterkante),
-// oB = oT eine Scheuerleiste, sehr kleine Werte eine dunkle Fuge.
-function sideStrip(rings, y0f, y1f, oB, oT, inset = 0.8) {
+// oB = oT eine Scheuerleiste, sehr kleine Werte eine dunkle Fuge. oB/oT dürfen auch Funktionen des Rings sein.
+function sideStrip(rings, y0f, y1f, oBv, oTv, inset = 0.8) {
   const q = new QuadSoup();
+  const fB = typeof oBv === 'function' ? oBv : () => oBv, fT = typeof oTv === 'function' ? oTv : () => oTv;
   for (const s of [-1, 1]) {
     let prev = null;
     for (const r of rings) {
-      const y0 = y0f(r), y1 = y1f(r);
+      const y0 = y0f(r), y1 = y1f(r), oB = fB(r), oT = fT(r);
       const x0 = seSideX(r, y0), x1 = seSideX(r, y1);
       const ok = y1 > y0 && x0 > 1.5 && x1 > 1.5 && y0 > r.bot && y1 < r.top;
       const cur = ok ? {
@@ -393,112 +394,91 @@ function bandTextures() {
   return { map: tex(C), emissive: tex(E), bump: tex(B, false) };
 }
 
-// Gewächshaus: klare Verglasung mit Bäumen, Terrassen und hellem Innenraum (Rahmen sind echte Geometrie)
-// Kachel = 44 Einheiten Länge (u) × 48 Einheiten Höhe (v); v = (y − 20) / 48
-// Untere Reihe y 24…38, Kämpfer 38…41.5, obere Reihe darüber
+// Gewächshaus: eine hohe, durchgehende Halle hinter klarer Verglasung – dichter Baumbestand auf Terrassen,
+// heller Innenraum mit Galerien und Lichtbändern (Streben und Einfassung sind echte Geometrie)
+// Kachel = 44 Einheiten Länge (u) × 52 Einheiten Höhe (v); v = (y − 30) / 52, sichtbar etwa y 37…72
 function greenhouseTextures() {
   const W = 1024, H = 1024;
   const r = rng(13);
   const C = canvas(W, H), E = canvas(W, H);
   const c = C.getContext('2d'), e = E.getContext('2d');
-  const py = (y) => Math.round((1 - (y - 20) / 48) * H);
-  c.fillStyle = '#e4e8ec';
+  const py = (y) => Math.round((1 - (y - 30) / 52) * H);
+  // Hallenraum: oben hell, nach unten ins Grüne verlaufend
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#d6e2e6');
+  g.addColorStop(0.3, '#a9c2c9');
+  g.addColorStop(0.62, '#7c9ea6');
+  g.addColorStop(1, '#4f6e66');
+  c.fillStyle = g;
   c.fillRect(0, 0, W, H);
-  const tree = (bx, by, rad) => {
-    // Stamm, dann Krone aus mehreren Kugeln mit Licht und Schatten
+  // Decke mit Lichtbändern, Galerien an der Rückwand
+  for (const yy of [76, 71]) {
+    for (let x = 4; x < W; x += 36) {
+      c.fillStyle = '#ffffff';
+      c.fillRect(x, py(yy), 24, 5);
+    }
+  }
+  for (const yy of [64, 58]) {
+    c.fillStyle = 'rgba(236,242,244,0.9)';
+    c.fillRect(0, py(yy), W, 9);
+    for (let x = 0; x < W; x += 64) {
+      c.fillStyle = 'rgba(120,140,148,0.8)';
+      c.fillRect(x, py(yy) + 9, 4, py(yy - 6) - py(yy) - 9);
+    }
+  }
+  const tree = (bx, by, rad, light) => {
     c.fillStyle = '#4a3c2c';
-    c.fillRect(bx - rad * 0.08, by - rad * 0.9, rad * 0.16, rad * 0.9);
-    for (let k = 0; k < 6; k++) {
-      const ox = (r() - 0.5) * rad * 1.3, oy = -rad * (0.9 + r() * 0.9);
-      const rr = rad * (0.45 + r() * 0.4);
-      const gv = 96 + Math.floor(r() * 70);
-      c.fillStyle = `rgb(${34 + Math.floor(r() * 30)},${gv},${38 + Math.floor(r() * 26)})`;
+    c.fillRect(bx - rad * 0.07, by - rad * 1.0, rad * 0.14, rad * 1.0);
+    for (let k = 0; k < 7; k++) {
+      const ox = (r() - 0.5) * rad * 1.4, oy = -rad * (0.95 + r() * 0.9);
+      const rr = rad * (0.42 + r() * 0.4);
+      const gv = (light ? 118 : 82) + Math.floor(r() * 50);
+      c.fillStyle = light ? `rgb(${78 + Math.floor(r() * 30)},${gv},${74 + Math.floor(r() * 20)})`
+        : `rgb(${44 + Math.floor(r() * 30)},${gv},${40 + Math.floor(r() * 22)})`;
       c.beginPath();
       c.arc(bx + ox, by + oy, rr, 0, Math.PI * 2);
       c.fill();
-      c.fillStyle = 'rgba(178,226,128,0.45)';
+      c.fillStyle = 'rgba(176,214,136,0.32)';
       c.beginPath();
-      c.arc(bx + ox - rr * 0.3, by + oy - rr * 0.35, rr * 0.42, 0, Math.PI * 2);
+      c.arc(bx + ox - rr * 0.3, by + oy - rr * 0.35, rr * 0.4, 0, Math.PI * 2);
       c.fill();
     }
   };
-  // Obere Reihe: hoher Hallenraum mit Bäumen auf Terrassen
-  {
-    const y0 = py(41.5), y1 = 0;
-    const g = c.createLinearGradient(0, y1, 0, y0);
-    g.addColorStop(0, '#b4ccd3');
-    g.addColorStop(0.45, '#83a3ad');
-    g.addColorStop(1, '#5c7c86');
-    c.fillStyle = g;
-    c.fillRect(0, y1, W, y0 - y1);
-    // Innenstruktur: Galeriebänder, Lichtreihen
-    for (const yy of [64, 56]) {
-      c.fillStyle = 'rgba(240,244,246,0.85)';
-      c.fillRect(0, py(yy), W, 10);
-      for (let x = 6; x < W; x += 40) {
-        c.fillStyle = '#ffffff';
-        c.fillRect(x, py(yy) + 12, 22, 4);
-      }
-    }
-    // Hintere Baumreihe (heller, kleiner), vordere Reihe (größer, kräftiger)
-    for (let i = 0; i < 26; i++) tree(r() * W, py(50) + r() * 20, 22 + r() * 16);
-    c.fillStyle = 'rgba(150,182,192,0.28)';
-    c.fillRect(0, py(60), W, py(48) - py(60));
-    for (let i = 0; i < 22; i++) tree(r() * W, y0 - 6 - r() * 26, 34 + r() * 26);
-    // Bodenbewuchs
-    for (let i = 0; i < 120; i++) {
-      c.fillStyle = `rgb(${40 + Math.floor(r() * 30)},${110 + Math.floor(r() * 60)},${42 + Math.floor(r() * 30)})`;
-      c.beginPath();
-      c.arc(r() * W, y0 - r() * 30, 8 + r() * 14, 0, Math.PI * 2);
-      c.fill();
-    }
+  // Hintere Baumreihe (heller, im Dunst), dann Terrassenkante und kräftige vordere Reihe
+  for (let i = 0; i < 22; i++) tree(r() * W, py(48) + r() * 16, 34 + r() * 20, true);
+  c.fillStyle = 'rgba(160,190,198,0.3)';
+  c.fillRect(0, py(64), W, py(47) - py(64));
+  c.fillStyle = '#d0d8dc';
+  c.fillRect(0, py(44.5), W, 10);
+  for (let i = 0; i < 20; i++) tree(r() * W, py(39) - r() * 12, 50 + r() * 34, false);
+  // Bodenbewuchs und Pflanztröge an der Brüstung
+  for (let i = 0; i < 160; i++) {
+    c.fillStyle = `rgb(${36 + Math.floor(r() * 30)},${104 + Math.floor(r() * 70)},${40 + Math.floor(r() * 30)})`;
+    c.beginPath();
+    c.arc(r() * W, py(39) - r() * 40, 8 + r() * 16, 0, Math.PI * 2);
+    c.fill();
   }
-  // Untere Reihe: helle Decke mit Lichtbändern, Pflanztröge
-  {
-    const y0 = py(24), y1 = py(38);
-    const g = c.createLinearGradient(0, y1, 0, y0);
-    g.addColorStop(0, '#c9d6da');
-    g.addColorStop(0.35, '#8ea9b1');
-    g.addColorStop(1, '#617f88');
-    c.fillStyle = g;
-    c.fillRect(0, y1, W, y0 - y1);
-    for (let x = 8; x < W; x += 48) {
-      c.fillStyle = '#ffffff';
-      c.fillRect(x, y1 + 18, 32, 5);
-      c.fillRect(x + 6, y1 + 44, 20, 4);
-    }
-    for (let i = 0; i < 30; i++) tree(r() * W, y0 - 18, 14 + r() * 12);
-    c.fillStyle = '#c4ced2';
-    c.fillRect(0, y0 - 18, W, 18);
-  }
+  c.fillStyle = '#c4ced2';
+  c.fillRect(0, py(38.5), W, H - py(38.5));
   // Spiegelungen auf dem Glas (diagonale Lichtstreifen)
-  c.save();
-  for (let k = 0; k < 7; k++) {
+  for (let k = 0; k < 6; k++) {
     const sx = r() * W;
-    const wdt = 20 + r() * 60;
-    c.fillStyle = `rgba(255,255,255,${0.16 + r() * 0.18})`;
+    const wdt = 24 + r() * 70;
+    c.fillStyle = `rgba(255,255,255,${0.14 + r() * 0.16})`;
     c.beginPath();
     c.moveTo(sx, 0);
     c.lineTo(sx + wdt, 0);
-    c.lineTo(sx + wdt + 260, H);
-    c.lineTo(sx + 260, H);
+    c.lineTo(sx + wdt + 300, H);
+    c.lineTo(sx + 300, H);
     c.closePath();
     c.fill();
   }
-  c.restore();
-  // Kämpfer und Brüstung (falls die Geometrie Lücken lässt)
-  c.fillStyle = '#e8ecef';
-  c.fillRect(0, py(41.5), W, py(38) - py(41.5));
-  c.fillRect(0, py(24), W, H - py(24));
   // Emissiv: Innenraum leicht leuchtend
   e.fillStyle = '#000';
   e.fillRect(0, 0, W, H);
   e.globalAlpha = 0.6;
   e.drawImage(C, 0, 0);
   e.globalAlpha = 1;
-  e.fillStyle = '#000';
-  e.fillRect(0, py(41.5), W, py(38) - py(41.5));
-  e.fillRect(0, py(24), W, H - py(24));
   return { map: tex(C), emissive: tex(E) };
 }
 
@@ -531,38 +511,47 @@ function nicheTextures() {
   return { map: tex(C), emissive: tex(E) };
 }
 
-// ---------- Rumpfprofile [z, hw, top, bot, n] ----------
-// Obere Rumpfschale (mit Oberdeck); im Bereich des Gewächshauses hebt sich ihre Unterkante (Glasbogen)
+// ---------- Rumpfprofile [z, hw, top, bot, n, nb] ----------
+// Silhouette wie in der Vorlage: kantiger, breiter Bug mit fast eckigem Querschnitt, höchster Punkt über dem
+// Gewächshaus, danach verjüngt sich der Rumpf in Breite und Höhe deutlich zu einem schlanken Heckkörper.
+// Obere Rumpfschale (mit Oberdeck); im Bereich des Gewächshauses hebt sich ihre Unterkante (Fensteroberkante)
 const UPPER = [
-  [-252, 48, 46, 22, 3, 3], [-228, 60, 60, 26, 4.4, 3.4], [-180, 67, 70, 28, 5.6, 3.4], [-100, 70, 76, 30, 5.8, 3.4],
-  [-56, 70, 80, 34, 5.8, 3.4], [-16, 70, 85, 52, 5.8, 3.4], [30, 69, 88, 72, 5.8, 3.4], [80, 67, 87, 75, 5.8, 3.4], [120, 61, 80, 64, 5.6, 3.4],
-  [156, 50, 66, 46, 5, 3.4], [182, 36, 52, 33, 4, 3.4], [200, 20, 41, 28, 2.6, 2.6], [208, 6, 36, 30, 2.2, 2.2],
+  [-258, 64, 50, 24, 4.6, 3.2], [-240, 69, 60, 26, 5.4, 3.4], [-200, 71, 68, 28, 5.8, 3.4], [-110, 71, 76, 30, 5.8, 3.4],
+  [-74, 70, 80, 32, 5.8, 3.4], [-60, 69, 82, 52, 5.7, 3.4], [-40, 68, 85, 63, 5.6, 3.4], [30, 63, 89, 68, 5.4, 3.4],
+  [80, 57, 85, 66, 5.1, 3.4], [120, 49, 76, 58, 4.8, 3.4], [150, 41, 66, 50, 4.4, 3.2], [176, 33, 56, 40, 3.8, 3],
+  [196, 26, 47, 32, 3.2, 2.8], [210, 19, 42, 30, 2.8, 2.6], [220, 6, 37, 31, 2.2, 2.2],
 ];
 // Mittlere Rumpfschale (breiteste Schale, reicht weit nach unten; Unterkante hinten angehoben → unteres Fensterband)
 const MIDDLE = [
-  [-252, 55, 24, -30, 3.2, 3], [-228, 67, 20, -31, 4.6, 3], [-180, 74, 14, -34, 6.2, 3], [-80, 78, 11, -36, 6.6, 3],
-  [-46, 78, 20, -33, 6.6, 3], [-10, 78, 24, -24, 6.6, 3], [100, 77, 25, -18, 6.6, 3], [148, 68, 22, -18, 6, 3],
-  [185, 52, 17, -18, 4.6, 3], [212, 30, 11, -13, 3, 3], [226, 10, 5, -6, 2.4, 2.4],
+  [-262, 66, 24, -32, 4.6, 3.6], [-242, 74, 20, -33, 5.6, 4.2], [-196, 77, 15, -35, 6.4, 4.4], [-80, 78, 11, -36, 6.6, 4.2],
+  [-46, 77, 20, -33, 6.6, 3.6], [-10, 75, 24, -24, 6.4, 3], [50, 70, 25, -20, 6, 3], [100, 63, 24, -18, 5.6, 3],
+  [148, 51, 21, -17, 4.8, 3], [184, 38, 16, -15, 4, 3], [212, 27, 11, -12, 3.2, 3], [238, 12, 6, -6, 2.4, 2.4],
 ];
-// Untere Rumpfschale (flacher Unterbau); vorn eingezogen für die Bauchnische
+// Untere Rumpfschale (flacher, gestufter Unterbau); vorn eingezogen für die Bauchnische,
+// hinten durch die Andock-Aussparung in Vorder- und Heckteil getrennt (ebene Stirnwände)
 const LOWER = [
-  [-150, 22, -28, -36, 3, 2.6], [-132, 50, -26, -52, 4, 2.8], [-110, 57, -26, -62, 4.4, 2.8], [-66, 58, -27, -64, 4.4, 2.8],
-  [-34, 60, -30, -58, 4.6, 2.8], [0, 63, -30, -54, 4.8, 2.8], [70, 62, -30, -54, 4.8, 2.8],
-  [130, 57, -30, -52, 4.6, 2.8], [170, 45, -29, -46, 4, 2.8], [198, 29, -25, -38, 2.6, 2.6], [214, 11, -21, -29, 2.2, 2.2],
+  [-250, 46, -33, -42, 4.6, 2.2], [-238, 64, -34, -50, 5.8, 2.3], [-204, 70, -35, -56, 6, 2.3], [-140, 71, -36, -59, 6, 2.3],
+  [-74, 70, -36, -60, 6, 2.3], [-30, 66, -34, -58, 5.6, 2.4], [0, 62, -32, -55, 5, 2.6], [30, 58, -30, -54, 4.8, 2.8],
+  [54, 56, -30, -53, 4.8, 2.8],
 ];
+const LOWER_AFT = [
+  [152, 46, -29, -47, 4.4, 2.8], [170, 39, -27, -43, 4, 2.8], [192, 29, -24, -36, 3, 2.6], [208, 19, -21, -30, 2.6, 2.4],
+  [220, 8, -20, -27, 2.2, 2.2],
+];
+// Schlanker Heckkörper zwischen den Gondelauslegern (endet mit abgesetzter Stirnplatte)
+const TAIL = [[184, 27, 34, -30, 3.8, 3.2], [214, 23, 27, -25, 3.6, 3], [240, 18, 21, -19, 3.4, 3], [254, 15, 17, -15, 3.2, 3]];
+// Decke der Andock-Aussparung (dunkle Technikfläche zwischen den beiden Teilen der Unterschale)
+const BAY = [[50, 52, -28, -42, 4.6], [100, 50, -28, -42, 4.6], [156, 44, -28, -42, 4.4]];
 // Dunkler Kern: in den Lücken zwischen den Schalen sichtbar (Fensterbänder)
 const CORE = [
-  [-250, 46, 30, -22, 5], [-200, 59, 34, -23, 6], [-140, 61, 35, -25, 6], [-60, 61, 36, -38, 6], [0, 61, 36, -36, 6],
-  [130, 58, 34, -36, 6], [172, 44, 28, -34, 5], [205, 26, 20, -26, 4], [222, 8, 10, -16, 3],
+  [-256, 58, 30, -24, 5], [-238, 64, 33, -38, 5.6], [-200, 67, 34, -42, 6], [-140, 68, 35, -43, 6], [-60, 66, 36, -43, 6],
+  [0, 64, 36, -38, 6],
+  [80, 57, 34, -36, 6], [140, 45, 32, -34, 5.4], [180, 33, 26, -30, 4.6], [212, 22, 18, -22, 3.6], [244, 9, 9, -10, 2.6],
 ];
-// Gewächshaus-Verglasung (unter der angehobenen Oberschale)
+// Gewächshaus-Verglasung: ein langes Fensterband in der Flanke der Oberschale (Glas liegt gegenüber der Schale zurück)
 const GLASS = [
-  [-84, 22, 34, 24, 4], [-60, 61, 52, 22, 5], [-10, 63, 80, 22, 5], [100, 62, 82, 22, 5],
-  [140, 54, 64, 22, 5], [170, 40, 48, 22, 4], [186, 16, 34, 24, 3],
-];
-// Bauchnische (dunkel): eingelassene Technikfläche in der Flanke der vorderen Bauchwölbung
-const NICHE = [
-  [-130, 20, -38, -50, 3], [-118, 57, -35, -56, 5], [-100, 61, -35, -57, 6], [-70, 61, -35, -57, 6], [-46, 58, -37, -55, 5.4], [-32, 22, -40, -50, 3],
+  [-74, 30, 40, 31, 3.6], [-56, 62, 72, 31, 5.4], [-24, 63, 82, 31, 5.4], [30, 59, 84, 31, 5.2], [80, 53, 82, 31, 5],
+  [120, 45, 71, 31, 4.6], [150, 37, 61, 31, 4.2], [176, 29, 50, 31, 3.6], [194, 12, 40, 31, 2.8],
 ];
 
 // Triebwerksgondeln: Abstand zur Mittelachse, Längsposition, Höhe der oberen/unteren Gondel, Größe
@@ -619,6 +608,12 @@ export function buildCarrier() {
   const green = new THREE.MeshBasicMaterial({ color: 0x40ff70 });
   const hangarInner = new THREE.MeshStandardMaterial({ color: 0x7a838e, metalness: 0.5, roughness: 0.6, map: panelTexture() });
   const frameGlow = new THREE.MeshBasicMaterial({ color: 0x7fd4ff });
+  // Gondeln: glatte Haut mit feinem, kontrastarmem Plattenraster (keine Kissenwirkung)
+  const nacMat = new THREE.MeshStandardMaterial({
+    color: 0xf6f7f9, map: rep(ht.map, 1, 0.45), metalness: 0.16, roughness: 0.42, vertexColors: true,
+  });
+  nacMat.userData.shade = true;
+  const strut = new THREE.MeshStandardMaterial({ color: 0x7c848e, metalness: 0.65, roughness: 0.38 });
 
   // Geometrien je Material sammeln und am Ende zusammenführen
   const buckets = new Map();
@@ -670,15 +665,25 @@ export function buildCarrier() {
   const cavityOpen = [[-35, -20, -400], [35, 16, -110]];
 
   // ----- Rumpfschalen -----
-  const up = dense(UPPER), mid = dense(MIDDLE), low = dense(LOWER), core = dense(CORE);
-  const gl = dense(GLASS), ni = dense(NICHE);
+  const up = dense(UPPER), mid = dense(MIDDLE), low = dense(LOWER), lowA = dense(LOWER_AFT), core = dense(CORE);
+  const gl = dense(GLASS), bay = dense(BAY, 8);
   put(white, smoothLoft(up, { capStart: false, vUnit: 100 }));
   put(white, smoothLoft(mid, { capStart: false, vUnit: 100 }));
   put(white, smoothLoft(low, { vUnit: 100 }));
+  put(white, smoothLoft(lowA, { vUnit: 100 }));
   put(band, sideUV(smoothLoft(core, { capStart: false }), 64, 32));
-  put(glass, sideUV(smoothLoft(gl), 44, 48, 20));
-  put(niche, smoothLoft(ni, { vUnit: 100 }));
-  for (const rings of [up, mid, low, core]) shellColliders(rings, 46, col, cavityOpen);
+  put(glass, sideUV(smoothLoft(gl), 44, 52, 30));
+  put(niche, smoothLoft(bay, { vUnit: 100 }));
+  const tail = dense(TAIL, 6);
+  put(white, smoothLoft(tail, { capStart: false, vUnit: 100 }));
+  for (const rings of [up, mid, low, lowA, core, bay, tail]) shellColliders(rings, 46, col, cavityOpen);
+  // Bugpartie der Oberschale feiner unterteilt (steile Oberkante)
+  shellColliders(up.filter((r) => r.z <= -186), 14, col, cavityOpen);
+  shellColliders(low.filter((r) => r.z <= -190), 14, col, cavityOpen);
+  // Heck: abgesetzte Stirnplatte, umlaufende Fuge, Positionslichter
+  put(grey, place(new THREE.CylinderGeometry(11, 12.5, 3, 32), [0, 1, 255.5], [Math.PI / 2, 0, 0], [1, 1.1, 1]));
+  put(seamMat, sideStrip(tail.filter((r) => r.z > 226 && r.z < 236), (r) => r.bot + 3, (r) => r.top - 3, 0.15, 0.15, 0.3));
+  for (const s of [-1, 1]) put(blue, boxGeo([s * 8 - 1.5, -3, 257], [s * 8 + 1.5, 5, 257.6]));
 
   // ----- Schalenkanten: keilförmige Stufen (scharfe, lange Unterkanten), Scheuerleisten und dunkle Fugen -----
   // Alle folgen den Profilkurven der Schalen und zeichnen so die geschwungenen S-Linien der Vorlage nach.
@@ -689,15 +694,16 @@ export function buildCarrier() {
     put(seamMat, sideStrip(rings, plus(k, -0.7), at(k), 0.12, 0.12, 0.3));
   };
   const seamLine = (rings, k, h = 0.5) => put(seamMat, sideStrip(rings, at(k), plus(k, h), 0.1, 0.1, 0.3));
-  wedge(up, 0.18, 5, 1.8);
   seamLine(up, 0.42);
   wedge(mid, 0.74, 6, 2.4);
   put(trim, sideStrip(mid, at(0.32), plus(0.32, 1.6), 1.1, 1.1));
   seamLine(mid, 0.52);
   // Langer dunkler Schlitz an der Unterkante der Mittelschale (Vorlage: vorderer Rumpfboden)
   put(seamMat, sideStrip(mid.filter((r) => r.z < -40), at(0.1), at(0.15), 0.15, 0.15, 0.3));
-  wedge(low, 0.6, 4, 1.6);
-  seamLine(low, 0.32);
+  for (const rings of [low, lowA]) {
+    wedge(rings, 0.6, 4, 1.6);
+    seamLine(rings, 0.32);
+  }
   // Schräg über die Schalen laufende, geschwungene Plattenfugen (Vorlage: lange S-Linien quer zur Schalenkante)
   const sweep = (z0, k0, z1, k1, h = 0.55) => {
     const kz = (z) => {
@@ -715,23 +721,48 @@ export function buildCarrier() {
   sweepSeam(up, -240, 0.3, -70, 0.78, -246, -40);
   sweepSeam(up, 20, 0.95, 170, 0.45, 40, 186);
   sweepSeam(low, -40, 0.85, 160, 0.35, -20, 190);
+  // Lange Längsfugen auf der glatten, gewölbten Unterseite und schräg auslaufende Fugen zum Bug hin
+  seamLine(low.filter((r) => r.z > -240 && r.z < 50), 0.05, 0.45);
+  sweepSeam(low, -240, 0.14, -60, 0.45, -240, -40);
+  sweepSeam(lowA, -40, 0.85, 160, 0.35, -20, 190);
 
-  // ----- Gewächshaus: echte, kräftige weiße Fensterrahmen -----
-  const gStart = gl[0].z + 6, gEnd = gl[gl.length - 1].z - 4;
-  for (let z = gStart + 10; z < gEnd; z += 29) {
-    const gr = ringAt(gl, z);
-    const yTop = Math.min(gr.top - 1.5, ringAt(up, z).bot + 3);
-    if (yTop > 45) put(trim, ribGeo(gr, 41, yTop, z, 2.6, 1.6));
+  // ----- Gewächshaus: ein langes Fenster mit erhabener weißer Einfassung und kräftigen grauen Streben -----
+  // Fensteroberkante: Höhe, ab der die Oberschale in der Seitenansicht vor dem zurückliegenden Glas liegt
+  const gA = gl[0].z, gB = gl[gl.length - 1].z, SILL = [29, 37.5];
+  const winTop = (z) => {
+    if (z < gA + 2 || z > gB - 2) return null;
+    const gr = ringAt(gl, z), ur = ringAt(up, z);
+    for (let y = (ur.top + ur.bot) / 2; y > SILL[1]; y -= 0.25) {
+      if (seSideX(ur, y) < seSideX(gr, y) + 0.6) return y;
+    }
+    return SILL[1];
+  };
+  // Obere Einfassung: kräftige Lippe an der Unterkante der Oberschale, außerhalb des Fensters als Schalenstufe
+  const lipY = (r) => {
+    const w = winTop(r.z);
+    const base = r.bot + (r.top - r.bot) * 0.18;
+    return w === null ? base : Math.max(SILL[1] + 0.5, Math.min(w, base + 40));
+  };
+  const lipO = (r) => {
+    const w = winTop(r.z);
+    return w === null ? 1.8 : 3.2;
+  };
+  put(trim, sideStrip(up, lipY, (r) => lipY(r) + 4.5, lipO, 0.05));
+  put(seamMat, sideStrip(up, (r) => lipY(r) - 0.7, lipY, 0.12, 0.12, 0.3));
+  // Untere Einfassung (Brüstung): breiter, vorstehender Wulst unter dem Glas
+  const glIn = gl.filter((r) => r.z > gA + 3 && r.z < gB - 2);
+  put(trim, sideStrip(glIn, () => SILL[0], () => SILL[1], 5.2, 4.2, 0.5));
+  put(seamMat, sideStrip(glIn, () => SILL[0] - 0.6, () => SILL[0], 5.3, 5.3, 0.5));
+  // Senkrechte Streben (grau), leicht hinter der Einfassung zurückliegend
+  for (let z = gA + 14; z < gB - 6; z += 23) {
+    const w = winTop(z);
+    if (w === null || w < SILL[1] + 4) continue;
+    put(strut, ribGeo(ringAt(gl, z), SILL[1] - 1, w + 1.5, z, 4.2, 2.8, 8));
   }
-  for (let z = gStart + 4; z < gEnd; z += 27) {
-    const gr = ringAt(gl, z);
-    const yTop = Math.min(gr.top - 1, ringAt(up, z).bot + 3);
-    put(trim, ribGeo(gr, Math.max(gr.bot + 0.5, ringAt(mid, z).top - 1.5), Math.min(38.5, yTop), z, 2.4, 1.4, 6));
-  }
-  put(trim, sideStrip(gl.filter((r) => r.top > 44 && r.z > gStart), () => 38, () => 41.6, 1.8, 1.8));
 
   // ----- Bugring mit Hangaröffnung -----
-  const BOW = [[-268, 52, 40, -38, 2.8], [-264, 60, 47, -42, 3], [-256, 63, 50, -44, 3.2], [-244, 62, 50, -43, 3.2]];
+  // Kantiger Bug: fast rechteckiger Querschnitt mit kleinen Eckradien (keine Pillenform)
+  const BOW = [[-268, 60, 42, -40, 4], [-265, 65, 47, -43, 4.4], [-258, 67, 50, -45, 4.6], [-246, 67, 50, -44, 4.6]];
   const bow = dense(BOW, 3);
   put(white, smoothLoft(bow, { capStart: false, capEnd: false, vUnit: 100 }));
   shellColliders(bow, 12, col, cavityOpen);
@@ -807,7 +838,7 @@ export function buildCarrier() {
         put(blue, boxGeo([s * x - 0.4, y - 0.5, zz], [s * x + 0.4, y + 0.5, zz + 2.4]));
       }
     }
-    for (let z = -190; z < 150; z += 46) {
+    for (let z = -190; z < -80; z += 46) {
       const ru = ringAt(up, z);
       const y = ru.bot + 3;
       const x = seSideX(ru, y) + 0.2;
@@ -852,7 +883,7 @@ export function buildCarrier() {
   put(truss, beamGeo([-fr.R + 3, fr.cy - 6, fr.zs[0]], [fr.R - 3, fr.cy + 6, fr.zs[1]], 1.2));
   col([-fr.R, fr.cy - fr.R, fr.zs[0] - 4], [fr.R, -52, fr.zs[1] + 4]);
   // Hinteres Dock: vier Portalrahmen um eine lange Kapsel, vorn eine Kapselnase am Rumpf
-  const ar = { cy: -76, R: 35, zs: [62, 90, 118, 146] };
+  const ar = { cy: -70, R: 33, zs: [64, 90, 116, 142] };
   for (const z of ar.zs) portal(0, ar.cy, z, ar.R);
   for (let i = 0; i < 8; i++) {
     const a = Math.PI / 8 + (i * Math.PI) / 4;
@@ -864,27 +895,35 @@ export function buildCarrier() {
       put(truss, beamGeo([s * (ar.R - 2), ar.cy - 8, ar.zs[k]], [s * (ar.R - 2), ar.cy + 8, ar.zs[k + 1]], 1.1));
     }
   }
-  // Mechanik-Gehäuse am Rumpfboden über dem Dock
-  put(dark, boxGeo([-22, -56, 56], [22, -48, 152]));
-  for (let z = 60; z < 150; z += 9) put(grey, boxGeo([-20, -59, z], [20, -54, z + 4]));
-  // Lange Kapsel durch die Rahmen
-  put(plain, place(new THREE.CapsuleGeometry(20, 74, 10, 24), [0, ar.cy - 4, 104], [Math.PI / 2, 0, 0], [1.1, 1, 1]));
-  put(blue, boxGeo([-22.2, ar.cy - 5, 70], [-21.8, ar.cy - 3, 140]));
-  put(blue, boxGeo([21.8, ar.cy - 5, 70], [22.2, ar.cy - 3, 140]));
-  // Kapselnase vor dem Dock (am Rumpf)
-  put(plain, place(new THREE.CapsuleGeometry(15, 20, 8, 20), [0, -56, 40], [Math.PI / 2, 0, 0], [1.4, 1, 1]));
-  col([-ar.R, ar.cy - ar.R, ar.zs[0] - 4], [ar.R, -52, ar.zs[3] + 4]);
+  // Andock-Aussparung: Mechanik an der Decke, Spanten an den Stirnwänden, Kranschienen
+  put(dark, boxGeo([-26, -47, 58], [26, -41, 150]));
+  for (let z = 60; z < 150; z += 9) put(grey, boxGeo([-24, -50, z], [24, -46, z + 4]));
+  for (const x of [-40, -32, 32, 40]) put(truss, boxGeo([x - 1.5, -44, 54], [x + 1.5, -41, 152]));
+  for (const [z0, z1] of [[53, 57], [149, 153]]) {
+    for (let x = -44; x <= 44; x += 11) put(grey, boxGeo([x - 1.6, -52, z0], [x + 1.6, -30, z1]));
+    put(blue, boxGeo([-40, -36, z0 - 0.3], [40, -35, z1 + 0.3]));
+  }
+  // Lange Kapsel durch die Rahmen, oben in die Aussparung eingezogen
+  put(plain, place(new THREE.CapsuleGeometry(20, 74, 10, 24), [0, ar.cy + 4, 103], [Math.PI / 2, 0, 0], [1.1, 1, 1]));
+  put(blue, boxGeo([-22.2, ar.cy + 3, 70], [-21.8, ar.cy + 5, 136]));
+  put(blue, boxGeo([21.8, ar.cy + 3, 70], [22.2, ar.cy + 5, 136]));
+  // Kapselnase vor dem Dock (unter der vorderen Stirnwand)
+  put(plain, place(new THREE.CapsuleGeometry(15, 20, 8, 20), [0, -58, 40], [Math.PI / 2, 0, 0], [1.4, 1, 1]));
+  col([-ar.R, ar.cy - ar.R, ar.zs[0] - 4], [ar.R, -42, ar.zs[3] + 4]);
 
-  // ----- Triebwerksgondeln: je Seite zwei übereinanderliegende, bauchige Gondeln mit abgerundet-rechteckigem Einlass -----
+  // ----- Triebwerksgondeln: je Seite zwei übereinanderliegende, glatte, eiförmige Gondeln -----
   // (Vorlage: von der Seite sieht man ein Paar; das zweite Paar liegt spiegelbildlich auf der anderen Seite)
-  // Außenhaut von der Einlauflippe nach hinten; Querschnitt Superellipse (n ≈ 3 → „Squircle“)
+  // Vorn eine große, ovale, dunkle Einlassöffnung, eingefasst von einem dicken, abgerundeten Wulst; dahinter
+  // eine flache Fuge, dann der glatte Eikörper, der sich nach hinten zu einer kleinen Heckkappe verjüngt.
+  // Querschnitt Superellipse mit n ≈ 2,1…2,6 (fast elliptisch, Einlass etwas eckiger)
   const NAC_OUT = [
-    [-50, 18.5, 12.5, 3.4], [-53, 19.8, 13.8, 3.3], [-55.2, 22.2, 16.2, 3.1], [-55.6, 25, 19, 2.9], [-54.2, 27.8, 21.8, 2.7],
-    [-50.5, 30.2, 24.6, 2.6], [-42, 32.4, 27, 2.5], [-24, 33.6, 28.4, 2.4], [-4, 33.4, 28.4, 2.35], [14, 31.4, 27, 2.3],
-    [28, 27, 23.6, 2.2], [39, 20.5, 18.4, 2.1], [47, 13, 12, 2],
+    [-51, 22.4, 15.8, 2.6], [-54.5, 24, 17.6, 2.55], [-56.3, 26.4, 20, 2.5], [-56.2, 29, 22.6, 2.45], [-54.6, 31.2, 24.8, 2.4],
+    [-51.5, 32.6, 26.4, 2.35], [-48.4, 32.9, 26.8, 2.3], [-47.2, 32.2, 26.1, 2.3], [-45.8, 32.3, 26.2, 2.3], [-44.4, 33.1, 27, 2.3],
+    [-38, 34, 28.2, 2.25], [-24, 34.6, 28.8, 2.2], [-8, 34, 28.4, 2.15], [8, 31.8, 26.6, 2.1], [22, 27.4, 23, 2.05],
+    [33, 21.4, 18.2, 2], [41, 15, 13, 2], [46, 10.5, 9.4, 2], [48.5, 8.8, 8, 2],
   ].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
-  // Dunkler Einlaufkanal (schließt nahtlos an die Lippe an)
-  const NAC_DUCT = [[-28, 17, 11.2, 3.5], [-40, 17.8, 11.8, 3.5], [-50, 18.5, 12.5, 3.4]].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
+  // Dunkler Einlaufkanal (schließt nahtlos an die Innenseite des Wulsts an)
+  const NAC_DUCT = [[-34, 20.6, 14.2, 2.6], [-44, 21.4, 14.8, 2.6], [-51, 22.4, 15.8, 2.6]].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
   const sqShape = (hw, hh, n, holeK = 0) => {
     const sh = new THREE.Shape(), hole = new THREE.Path();
     for (let j = 0; j <= 64; j++) {
@@ -896,6 +935,11 @@ export function buildCarrier() {
     if (holeK > 0) sh.holes.push(hole);
     return sh;
   };
+  // Umlaufende Plattenfuge: schmaler, dunkler Ring knapp über der Gondelhaut
+  const nacSeam = (z) => {
+    const r = ringAt(NAC_OUT.map((q) => ({ ...q, top: q.hh, bot: -q.hh })), z);
+    return loftC([[z - 0.5], [z + 0.5]].map(([zz]) => ({ z: zz, hw: r.hw + 0.12, hh: r.top + 0.12, n: r.n })), { M: 40 });
+  };
   const NZ = NAC.z, NX = NAC.x, K = NAC.k;
   for (const side of [-1, 1]) {
     const nx = side * NX;
@@ -905,51 +949,53 @@ export function buildCarrier() {
         place(geo, pos, rot, sc);
         put(mat, place(geo, [nx, n.y, NZ], [0, 0, 0], [K, K, K]));
       };
-      putN(white, loftC(NAC_OUT, { vUnit: 60 }));
+      putN(nacMat, loftC(NAC_OUT, { vUnit: 60 }));
       putN(dark, loftC(NAC_DUCT));
-      // Innenleben des Einlasses: Rückwand, eingesetzter Innenrahmen, senkrechte Leitschaufeln, Querholm, Nabe
-      putN(dark, new THREE.ShapeGeometry(sqShape(17.2, 11.4, 3.5), 2), [0, 0, -28.2], [0, Math.PI, 0]);
-      putN(inner, new THREE.ShapeGeometry(sqShape(18, 12, 3.5, 0.8), 2), [0, 0, -41], [0, Math.PI, 0]);
-      putN(inner, new THREE.ShapeGeometry(sqShape(18, 12, 3.5, 0.8), 2), [0, 0, -41], [0, 0, 0]);
-      for (let k = -2; k <= 2; k++) {
-        const x = k * 5.2;
-        const hy = 11.8 * Math.pow(1 - Math.pow(Math.abs(x) / 17.8, 3.5), 1 / 3.5);
-        putN(inner, new THREE.BoxGeometry(0.9, hy * 2, 10), [x, 0, -34]);
+      for (const z of [-20, 12]) putN(seamMat, nacSeam(z));
+      // Innenleben des Einlasses: Rückwand, eingesetzter Innenrahmen, waagerechte Lamellen
+      putN(dark, new THREE.ShapeGeometry(sqShape(20.6, 14.2, 2.6), 2), [0, 0, -34.2], [0, Math.PI, 0]);
+      putN(inner, new THREE.ShapeGeometry(sqShape(21, 14.5, 2.6, 0.82), 2), [0, 0, -42], [0, Math.PI, 0]);
+      putN(inner, new THREE.ShapeGeometry(sqShape(21, 14.5, 2.6, 0.82), 2), [0, 0, -42], [0, 0, 0]);
+      for (const y of [-6, 0, 6]) {
+        const hx = 20.4 * Math.pow(1 - Math.pow(Math.abs(y) / 14.4, 2.6), 1 / 2.6);
+        putN(inner, new THREE.BoxGeometry(hx * 2, 0.9, 7), [0, y, -38]);
       }
-      putN(inner, new THREE.BoxGeometry(34, 1.4, 8), [0, 0, -33]);
-      putN(inner, new THREE.SphereGeometry(4.5, 16, 10), [0, 0, -30], [0, 0, 0], [1, 1, 1.3]);
-      // Außen: dunkler Schlitz hinter der Lippe, Fuge, seitlicher Heckwulst, Positionslicht
-      putN(seamMat, new THREE.BoxGeometry(1.2, 18, 2), [side * 32.2, 0, -38]);
-      putN(seamMat, new THREE.BoxGeometry(18, 1.2, 1.2), [0, n.s * 28.3, -18]);
-      putN(white, new THREE.SphereGeometry(10, 20, 12), [side * 30.5, -n.s * 2, 20], [0, 0, 0], [0.8, 0.9, 2.5]);
-      putN(grey, new THREE.ConeGeometry(6.5, 11, 16), [side * 30.5, -n.s * 2, 47.5], [Math.PI / 2, 0, 0]);
-      putN(blue, new THREE.BoxGeometry(7, 3, 4), [-side * 4, -n.s * 27.6, -40]);
-      // Düse, Heckkegel
-      putN(grey, new THREE.CylinderGeometry(12.5, 9, 10, 32, 1, true), [0, 0, 53], [Math.PI / 2, 0, 0]);
-      putN(dark, new THREE.CircleGeometry(12.4, 32), [0, 0, 48.5]);
-      putN(plain, new THREE.ConeGeometry(7, 22, 20), [0, 0, 64], [Math.PI / 2, 0, 0]);
-      const glow = new THREE.Mesh(new THREE.CircleGeometry(10 * K, 32), glowMaterial(0xa8dcff));
-      glow.position.set(nx, n.y, NZ + 58.5 * K);
+      // Außen: dunkler Schlitz seitlich hinter dem Wulst, Längsfuge, Positionslicht
+      putN(seamMat, new THREE.BoxGeometry(1.4, 9, 2.6), [side * 33.4, 0, -40]);
+      putN(seamMat, new THREE.BoxGeometry(12, 1, 3), [0, n.s * 28.5, -36]);
+      putN(blue, new THREE.BoxGeometry(7, 2.4, 4), [-side * 4, -n.s * 28.1, -36]);
+      // Kleine Heckkappe mit Düsenring
+      putN(grey, new THREE.CylinderGeometry(9.4, 8.4, 6, 32, 1, true), [0, 0, 50.5], [Math.PI / 2, 0, 0]);
+      putN(dark, new THREE.CircleGeometry(9.3, 32), [0, 0, 49]);
+      putN(plain, new THREE.SphereGeometry(6.2, 20, 12), [0, 0, 54], [0, 0, 0], [1, 1, 1.5]);
+      putN(grey, new THREE.ConeGeometry(4, 12, 16), [0, 0, 66], [Math.PI / 2, 0, 0]);
+      const glow = new THREE.Mesh(new THREE.RingGeometry(6.4 * K, 9 * K, 32), glowMaterial(0xa8dcff));
+      glow.position.set(nx, n.y, NZ + 53.6 * K);
       g.add(glow);
       for (const [size, z, color] of [[120, 92, 0x5aa8ff], [50, 66, 0xcfeaff]]) {
         const sp = glowSprite(color, size * K);
         sp.position.set(nx, n.y, NZ + z * K);
         g.add(sp);
       }
-      col([nx - 33 * K, n.y - 27 * K, NZ - 55 * K], [nx + 33 * K, n.y + 27 * K, NZ + 48 * K]);
+      for (const [z0, z1, hw, hh] of [[-56, -30, 29, 23], [-30, 14, 32, 26], [14, 46, 24, 19]]) {
+        col([nx - hw * K, n.y - hh * K, NZ + z0 * K], [nx + hw * K, n.y + hh * K, NZ + z1 * K]);
+      }
     }
-    // Verbindungspylon zwischen den Gondeln: geschwungener, taillierter Steg mit Gelenkkasten
-    const yA = NAC.yLo + 22 * K, yB = NAC.yUp - 22 * K, ym = (yA + yB) / 2;
-    const py = [[yA - 4, 11.5, 19], [yA + 6, 9.5, 16.5], [ym, 8.5, 14.5], [yB - 6, 9.5, 16.5], [yB + 4, 11.5, 19]]
-      .map(([z, hw, hh]) => ({ z, hw, hh, n: 3 }));
-    const pylon = loftC(py, { vUnit: 40 });
-    pylon.rotateX(-Math.PI / 2);
-    put(white, place(pylon, [nx, 0, NZ + 12]));
-    put(grey, boxGeo([nx - 9, ym - 7, NZ - 1], [nx + 9, ym + 7, NZ + 25]));
-    put(seamMat, boxGeo([nx - 9.4, ym - 1, NZ - 1.4], [nx + 9.4, ym + 1, NZ + 25.4]));
-    put(grey, boxGeo([nx - 4, ym + 7, NZ + 4], [nx + 4, ym + 11, NZ + 20]));
-    col([nx - 7, yA, NZ - 3], [nx + 7, yB, NZ + 27]);
-    // Geformte Hälse vom Heck zu den Gondeln (oben kräftig aus der Oberschale, unten schlanker aus dem Unterbau)
+    // Senkrechte Strebe zwischen oberer und unterer Gondel (innen, hinten), leicht zum Rumpf gebogen,
+    // mit eingelassener Fuge und Gelenkkasten in der Mitte
+    const sx = nx - side * 9, sz = NZ + 16 * K;
+    const yA = NAC.yLo + 18 * K, yB = NAC.yUp - 18 * K, ym = (yA + yB) / 2;
+    const py = [[yA - 6, 0, 10, 15], [yA + 6, -2, 8.5, 13], [ym, -4, 7.8, 12], [yB - 6, -2, 8.5, 13], [yB + 6, 0, 10, 15]]
+      .map(([z, cx, hw, hh]) => ({ z, cx: side * cx, hw, hh, n: 3.2 }));
+    const strutGeo = loftC(py, { vUnit: 40 });
+    strutGeo.rotateX(-Math.PI / 2);
+    put(trim, place(strutGeo, [sx, 0, sz]));
+    const bx = sx - side * 4;
+    put(grey, boxGeo([bx - 3, yA + 8, sz - 12.6], [bx + 3, yB - 8, sz - 10]));
+    put(grey, boxGeo([bx - 9.5, ym - 6, sz - 10], [bx + 9.5, ym + 6, sz + 10]));
+    put(seamMat, boxGeo([bx - 9.9, ym - 0.8, sz - 10.4], [bx + 9.9, ym + 0.8, sz + 10.4]));
+    col([Math.min(sx, bx) - 6, yA, sz - 9], [Math.max(sx, bx) + 6, yB, sz + 9]);
+    // Kräftige, gebogene Ausleger vom Heck zu den Gondeln (münden innen-vorn in die Gondel)
     const neck = (keys) => {
       const rings = keys.map(([z, cx, cy, hw, hh, nn]) => ({ z, cx: side * cx, cy, hw, hh, n: nn }));
       put(white, loftC(rings, { vUnit: 60 }));
@@ -960,25 +1006,26 @@ export function buildCarrier() {
         col([cx - hw, cy - hh, a.z], [cx + hw, cy + hh, b.z]);
       }
     };
-    neck([[140, 26, 46, 20, 20, 3], [166, 36, 35, 17, 16, 2.9], [190, 49, 26, 14, 13, 2.7], [208, 60, 20, 12.5, 12, 2.6],
-      [222, 69, 17, 13, 13, 2.5], [234, 74, 16.5, 15, 15, 2.5]]);
-    neck([[150, 26, -38, 14, 11, 3], [178, 40, -48, 11, 10, 2.8], [204, 57, -61, 10, 10, 2.6], [222, 69, -69, 11, 11, 2.5],
-      [234, 74, -71, 13, 13, 2.5]]);
-    // Kragen am Übergang Hals → Gondel
-    put(grey, loftC([[218, 15.6], [221, 16.4], [224, 16.4], [227, 15.6]].map(([z, r]) => ({ z, cx: side * 68, cy: 17, hw: r, hh: r, n: 2.5 }))));
+    neck([[170, 12, 42, 19, 17, 3], [188, 25, 35, 18, 16, 2.8], [202, 40, 27, 17, 15.5, 2.6], [214, 54, 21, 16.5, 15, 2.5],
+      [224, 66, 17.5, 16.5, 15.5, 2.4], [232, 76, 16.5, 17, 16, 2.4]]);
+    neck([[172, 12, -30, 16, 13, 3], [190, 27, -42, 15.5, 13, 2.8], [205, 44, -55, 15, 13, 2.6], [218, 60, -65, 15, 13.5, 2.5],
+      [230, 76, -71, 15.5, 14, 2.4]]);
+    // Kragen am Übergang Ausleger → Gondel
+    put(grey, loftC([[217, 17.6], [219.5, 18.4], [222, 18.4], [224.5, 17.6]].map(([z, r]) => ({ z, cx: side * 61, cy: 19, hw: r, hh: r * 0.94, n: 2.4 }))));
+    put(grey, loftC([[220, 16], [222.5, 16.8], [225, 16.8], [227.5, 16]].map(([z, r]) => ({ z, cx: side * 64, cy: -66.5, hw: r, hh: r * 0.9, n: 2.4 }))));
   }
 
   // ----- Nach unten hängende Antennen vorn am Rumpfboden -----
   for (const [x, z, h] of [[-30, -214, 24], [-22, -206, 18], [-36, -160, 20], [30, -214, 24], [22, -206, 18], [36, -160, 20]]) {
-    const r = ringAt(mid, z);
-    const y = r.bot + 2;
+    const r = ringAt(low, z);
+    const y = r.bot + (r.top - r.bot) * 0.12;
     put(grey, place(new THREE.CylinderGeometry(0.8, 1.2, h, 6), [x, y - h / 2, z]));
     put(grey, place(new THREE.CylinderGeometry(1.6, 1.6, 2, 8), [x, y - h * 0.7, z]));
   }
 
   // ----- Navigationslichter am Bug -----
-  put(red, place(new THREE.SphereGeometry(2, 8, 6), [-61, 0, -250]));
-  put(green, place(new THREE.SphereGeometry(2, 8, 6), [61, 0, -250]));
+  put(red, place(new THREE.SphereGeometry(2, 8, 6), [-67.5, 0, -252]));
+  put(green, place(new THREE.SphereGeometry(2, 8, 6), [67.5, 0, -252]));
 
   // Zusammenführen: ein Mesh je Material
   for (const [mat, geos] of buckets) {

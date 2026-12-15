@@ -98,27 +98,35 @@ Alles wird im Browser gespeichert (localStorage).
   glatte Glasflächen. Brückenfenster der Zerstörer und Gewächshaus-Scheiben des Trägers als gerahmte Scheibenreihen.
 - **Cockpit-Innenansicht** (Taste V) nach `templates/Cockpit View.jpg`: schwerer, mehrteiliger Haubenrahmen aus
   Stahlprofilen (Fase, Mittelnut, Bolzenreihen, gerippte Leitungen an den Diagonalstreben), Armaturenbrett mit drei Live-Anzeigen (Ziel, Radar-Globus, Systeme), Warnleuchten, Seitenkonsolen mit beleuchteten
-  Schaltern, Rundinstrument, Schubhebel und Steuerknüppel mit Fliegerhandschuhen (Knöchelschutz, Riemen), die sich mit Schub
-  und Steuereingaben bewegen, sowie die Knie des Piloten. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
+  Schaltern, wuchtige Seitenkonsolen links und rechts unten (beleuchtete Quadrattasten, Drehknöpfe, Lüftungskästen),
+  Rundinstrument, Schubhebel mit rotem Knauf und Steuerknüppel mit Tasten und Abzug. Die Fliegerhandschuhe haben einzeln
+  gegliederte Finger mit offenen Kuppen, Knöchelplatten, Stulpe und Klettriemen; Hebel und Hände bewegen sich mit Schub und
+  Steuereingaben (Knüppel ziehen = Nase hoch, Schub vor = Hebel nach vorn). Dazu die Knie des Piloten. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
   S-Flügel-Stellung. Vor der Frontscheibe liegt die dunkel lackierte Nase des Jägers mit Markierungen.
 - **Zielmarkierungen:** rote Eckklammern um Feindjäger in der Nähe, blaue Klammern mit Rufzeichen um die Flügelmänner.
 - **Schiffe nach den Vorlagen in `templates/`:**
-  - Eigener Jäger *Falke* (`src/models/fighter.js`): X-Flügel (12,5 m Spannweite bei 12,5 m Länge) mit vier
-    Triebwerken an keilförmigen Flügelwurzeln und Kanonen mit Leuchtring an den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
+  - Eigener Jäger *Falke* (`src/models/fighter.js`): X-Flügel (12,5 m Spannweite bei 12,5 m Länge) mit
+    trapezförmigen, kräftigen Flügeln (obere und untere Flügel mit eigenem Grundriss), breiter stumpfer Nase, geripptem
+    Rücken, vier Triebwerken mit Lüfterschaufeln an keilförmigen Flügelwurzeln und Kanonen mit Leuchtring an den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
     und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
   - Feindjäger *Blutfalke* (`src/models/enemyFighter.js`): roter Delta-Flügler mit geschwungener Vorderkante und
-    hängenden Flügelspitzen, langer flacher Kanzel, Leuchtlinien, Doppelleitwerk, kantigen Lufteinlässen,
+    hängenden Flügelspitzen, langer flacher Kanzel, Leuchtlinien, stark gepfeiltem Doppelleitwerk, runden Triebwerksbuckeln,
+    die fließend in den Flügel übergehen, schräg eingelassenen Lufteinlässen mit dunklem Rahmen,
     eingelassenem Waben-Heck mit vier Düsen und vier Kanonen.
-  - Zerstörer (`src/models/destroyer.js`): Keilrumpf mit Seitengraben, gestuften Terrassen, Brückenturm mit zwei
-    Schild-Kuppeln, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), kompakter Hangar weit vorn an
+  - Zerstörer (`src/models/destroyer.js`): Keilrumpf mit Seitengraben, flachem, unregelmäßig gestaffeltem
+    Terrassenaufbau (Pfeil-Keil über dem Hangar, versetzte Decks mit hellen Stufenkanten), tiefem Brückenkörper mit zwei
+    Schild-Kuppeln, Rückenfinne zum Heck, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), kompakter Hangar weit vorn an
     der Unterseite mit Reaktor und Leitstrahl-Anlage, Bauchkuppel mit Rippen, gegliedertes Heck mit drei großen und
     vier kleinen Triebwerken.
   - Träger *Bastion* (`src/models/carrier.js`): weißer Rumpf aus geschwungenen Schalen mit Stufenkanten und
-    Fensterbändern, dichte Plattierung, großes Gewächshaus mit kräftigen Rahmen, Glaskuppel, Gitter-Andockrahmen, Hangar im Bug mit fünf Startplätzen und eiförmige Triebwerksgondeln mit Lufteinlass-Innenleben an
-    geformten Auslegern.
+    Fensterbändern, der sich zum schlanken Heck verjüngt; kantiger Bug, große glatte Unterschale, ein langes Gewächshaus-
+    Fensterband mit erhabener weißer Einfassung und grauen Streben, Glaskuppel, Gitter-Andockrahmen und Andock-Aussparung
+    am Heck, Hangar im Bug mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass an gebogenen
+    Auslegern mit Verbindungsstrebe.
   - Raumstation (`src/models/station.js`): breiter zentraler Turm mit Kuppel, Antennen und
     Fusionsreaktor; sechs getrennte, gegenläufig rotierende Ringröhren mit Spalten und Streben dazwischen,
-    Fensterbändern und Gewächshausfenstern, Andockkapseln mit Schiffen an den Ringen 3 und 5.
+    Fensterbändern und Gewächshausfenstern, kräftigen dunklen Fugen und Konturen; Andockkapseln mit Schiffen an
+    Gitterarmen an den Ringen 3 und 5.
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.
