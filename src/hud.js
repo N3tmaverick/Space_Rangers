@@ -55,7 +55,18 @@ export class UI {
       padStatus: $('pad-status-menu'),
       crosshair: $('crosshair'),
       targetInfo: $('target-info'),
+      squadCount: $('squad-count'),
+      squadOrder: $('squad-order'),
+      stationHp: $('station-hp'),
+      brackets: $('brackets'),
+      holoShield: $('holo-shield'),
+      holoHull: $('holo-hull'),
+      holoSpeed: $('holo-speed'),
+      holoWeapons: $('holo-weapons-state'),
+      holoFoils: $('holo-foils-state'),
+      holoReticle: document.querySelector('#holo-svg .reticle'),
     };
+    this.bracketPool = [];
     this.radarCtx = this.el.radar.getContext('2d');
 
     // Raketen-Symbole
@@ -127,12 +138,18 @@ export class UI {
   showEnd(victory, game) {
     this.show(this.el.hud, false);
     this.show(this.el.endMenu, true);
-    this.el.endTitle.textContent = victory ? 'SIEG! Alle Kampfkreuzer vernichtet' : 'MISSION GESCHEITERT';
+    this.el.endTitle.textContent = victory
+      ? 'SIEG! Alle Zerstörer vernichtet'
+      : game.endReason === 'station'
+        ? 'MISSION GESCHEITERT – Station verloren'
+        : 'MISSION GESCHEITERT';
     this.el.endTitle.className = victory ? 'good' : 'alert';
     const k = game.kills;
     this.el.endStats.innerHTML =
       `Punkte: <b>${game.player.score}</b><br>` +
-      `Kampfkreuzer: ${k.cruisers} · Jäger: ${k.fighters} · Geschütztürme: ${k.turrets}<br>` +
+      `Zerstörer: ${k.cruisers} · Jäger: ${k.fighters} · Geschütztürme: ${k.turrets} · Teilsysteme: ${k.subsystems}<br>` +
+      `Abschüsse der Staffel: ${k.squad} · Flügelmänner übrig: ${game.wingmen.filter((w) => w.alive).length} / ${CONFIG.wingman.count}<br>` +
+      (game.station ? `Station: ${Math.max(0, Math.round((100 * game.station.hp) / game.station.maxHp))} %<br>` : '') +
       `Einsatzzeit: ${Math.floor(game.time / 60)}:${String(Math.floor(game.time % 60)).padStart(2, '0')}`;
   }
 
@@ -238,6 +255,15 @@ export class UI {
     const alive = game.cruisers.filter((c) => c.alive).length;
     e.cruisers.textContent = alive + ' / ' + game.cruisers.length;
     e.fightersCount.textContent = game.fighters.length;
+    const squad = game.wingmen.filter((w) => w.alive);
+    e.squadCount.textContent = squad.length + ' / ' + CONFIG.wingman.count;
+    const ORD = { free: 'FREI', attack: 'ANGRIFF', cover: 'DECKUNG', defend: 'STATION' };
+    e.squadOrder.textContent = squad.length ? ORD[squad[0].order] || '' : '';
+    if (game.station) {
+      const sp = Math.max(0, Math.round((100 * game.station.hp) / game.station.maxHp));
+      e.stationHp.textContent = sp + ' %';
+      e.stationHp.style.color = sp < 30 ? '#ff6a50' : sp < 60 ? '#ffd040' : '#7fffb0';
+    }
 
     let status = '';
     let statusCls = '';
@@ -258,7 +284,9 @@ export class UI {
     document.getElementById('hud').classList.toggle('cockpit', game.cameraMode === 'cockpit');
 
     this.updateTarget(game);
+    this.updateBrackets(game);
     this.drawRadar(game);
+    if (game.cameraMode === 'cockpit') this.updateHolo(game);
   }
 
   project(worldPos, camera) {
@@ -332,6 +360,56 @@ export class UI {
     e.target.classList.toggle('locked', lockable);
   }
 
+  // Holografische Anzeige im Cockpit (Schild-/Rumpfbogen, Tempo, Waffen, S-Flügel)
+  updateHolo(game) {
+    const p = game.player;
+    const P = CONFIG.player;
+    const e = this.el;
+    e.holoShield.style.strokeDasharray = `${(100 * Math.max(0, p.shield)) / P.shieldMax} 100`;
+    e.holoHull.style.strokeDasharray = `${(100 * Math.max(0, p.hull)) / P.hullMax} 100`;
+    e.holoHull.classList.toggle('critical', p.hull < 30);
+    e.holoSpeed.textContent = Math.round(p.speed) + ' m/s';
+    const blocked = !!game.enemyHangar;
+    e.holoWeapons.textContent = blocked ? '[GESPERRT]' : p.overheated ? '[ÜBERHITZT]' : '[BEREIT]';
+    e.holoWeapons.classList.toggle('hot', blocked || p.overheated);
+    const foil = p.mesh.userData.foil ?? 1;
+    e.holoFoils.textContent = (foil > 0.95 ? 'ANGRIFFSSTELLUNG' : foil < 0.05 ? 'REISESTELLUNG' : 'IN BEWEGUNG');
+    e.holoReticle.classList.toggle('blocked', blocked);
+  }
+
+  // Rote Zielrahmen um feindliche Jäger (wie in der Cockpit-Vorlage), blaue um Flügelmänner
+  updateBrackets(game) {
+    const cam = game.camera;
+    const p = game.player;
+    const list = [];
+    if (p.alive) {
+      for (const f of game.fighters) if (f.alive && f !== p.target) list.push([f, false]);
+      for (const w of game.wingmen) if (w.alive && w.mode !== 'docked' && w.mode !== 'launchWait') list.push([w, true]);
+    }
+    let n = 0;
+    for (const [obj, friend] of list) {
+      const d = obj.pos.distanceTo(p.pos);
+      if (d > 2500) continue;
+      const s = this.project(obj.pos, cam);
+      if (s.behind || Math.abs(s.ndcX) > 1 || Math.abs(s.ndcY) > 1) continue;
+      let b = this.bracketPool[n];
+      if (!b) {
+        b = document.createElement('div');
+        b.innerHTML = '<span class="c tl"></span><span class="c tr"></span><span class="c bl"></span><span class="c br"></span><span class="tag"></span>';
+        this.el.brackets.appendChild(b);
+        this.bracketPool.push(b);
+      }
+      n++;
+      const size = Math.max(18, Math.min(70, 2600 / Math.max(d, 1) + 14));
+      b.className = 'bracket' + (friend ? ' friend' : '');
+      b.style.display = 'block';
+      b.style.width = b.style.height = size + 'px';
+      b.style.transform = `translate(${s.x - size / 2}px, ${s.y - size / 2}px)`;
+      b.lastChild.textContent = friend ? obj.name : '';
+    }
+    for (let i = n; i < this.bracketPool.length; i++) this.bracketPool[i].style.display = 'none';
+  }
+
   drawRadar(game) {
     const ctx = this.radarCtx;
     const W = this.el.radar.width;
@@ -398,6 +476,8 @@ export class UI {
     };
 
     plot(game.carrier.center, '#4ab0ff', 6, 'square');
+    if (game.station) plot(game.station.center, game.station.alive ? '#7fd8ff' : '#777', 5, 'square');
+    for (const w of game.wingmen) if (w.alive && w.mode !== 'docked') plot(w.pos, '#7fffb0', 2.5);
     for (const c of game.cruisers) {
       if (c.wreck) plot(c.center, '#777', 5, 'square');
       if (!c.alive) continue;

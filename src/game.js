@@ -8,9 +8,12 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG } from './config.js';
-import { buildCarrier, buildCruiser, buildCockpit } from './models.js';
+import { buildCockpit, glowSprite } from './models.js';
+import { buildCarrier } from './models/carrier.js';
+import { buildDestroyer } from './models/destroyer.js';
+import { buildStation } from './models/station.js';
 import { Particles, LaserPool, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
-import { StaticHull, Player, EnemyFighter, Cruiser, Missile, Wreck, segmentSphere } from './entities.js';
+import { StaticHull, Player, EnemyFighter, Wingman, Station, Cruiser, Missile, Wreck, segmentSphere } from './entities.js';
 import { PlanetView, atmoAltitude } from './planet.js';
 
 const _v1 = new THREE.Vector3();
@@ -47,7 +50,7 @@ export class Game {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x02030a);
-    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.5, 20000);
+    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.5, 30000);
     this.sky = buildSpace(this.scene);
     this.planet = new PlanetView(this.scene, SUN_POS);
 
@@ -70,6 +73,7 @@ export class Game {
 
     this.effects = new Particles(this.scene);
     this.playerLasers = new LaserPool(this.scene, 0x40e0ff, 160);
+    this.wingLasers = new LaserPool(this.scene, 0x50d8ff, 200);
     this.enemyLasers = new LaserPool(this.scene, 0xff3020, 220);
     this.turretLasers = new LaserPool(this.scene, 0xff5a20, 120);
     for (const it of this.turretLasers.items) it.mesh.scale.set(2.2, 2.2, 1.6);
@@ -79,13 +83,22 @@ export class Game {
     this.cockpit = buildCockpit();
     this.cockpit.visible = false;
     this.player.mesh.add(this.cockpit);
+    this.cockpitLight = this.cockpit.userData.light;
+    // Im Cockpit wird der Rumpf des eigenen Jägers innerhalb der Cockpitwanne ausgeschnitten (sonst ragt er hinein)
+    this.renderer.localClippingEnabled = true;
+    this.cockpitClip = [0, 1, 2, 3, 4, 5].map(() => new THREE.Plane());
+    this.applyCockpitClip();
+    this.player.mesh.add(this.cockpitLight);
     this.cockpitTimer = 0;
     this.carrierGroup = null;
     this.cruisers = [];
     this.fighters = [];
+    this.wingmen = [];
+    this.station = null;
     this.wrecks = [];
     this.missiles = [];
     this.hulls = [];
+    this.endReason = '';
 
     window.addEventListener('resize', () => this.onResize());
     this.buildWorld();
@@ -104,8 +117,12 @@ export class Game {
   // ---------- Welt ----------
   clearWorld() {
     if (this.carrierGroup) this.scene.remove(this.carrierGroup);
+    if (this.station) this.scene.remove(this.station.group);
+    this.station = null;
     for (const c of this.cruisers) this.scene.remove(c.group);
     for (const f of this.fighters) f.dispose();
+    for (const w of this.wingmen) w.dispose();
+    this.wingmen = [];
     for (const m of this.missiles) m.dispose();
     for (const w of this.wrecks) w.dispose();
     this.cruisers = [];
@@ -114,6 +131,7 @@ export class Game {
     this.wrecks = [];
     this.hulls = [];
     this.playerLasers.clear();
+    this.wingLasers.clear();
     this.enemyLasers.clear();
     this.turretLasers.clear();
   }
@@ -127,46 +145,83 @@ export class Game {
     this.carrier.name = 'Träger Bastion';
     this.hulls.push(this.carrier);
 
-    // Der Planet liegt unten (−Y). Gamma steht tief – nah an der Atmosphäre.
+    // Raumstation, die verteidigt werden muss (zwischen Träger und Feind)
+    const sg = buildStation();
+    sg.position.set(...CONFIG.station.position);
+    this.station = new Station(this.scene, sg);
+    this.hulls.push(this.station.hull);
+
+    // Feindliche Zerstörer weiter draußen. Der Planet liegt unten (−Y). Gamma steht tief – nah an der Atmosphäre.
     const positions = [
-      new THREE.Vector3(-2400, 250, -2100),
-      new THREE.Vector3(2400, -250, -2500),
-      new THREE.Vector3(200, -1900, -3600),
-      new THREE.Vector3(-700, 600, 3400),
-      new THREE.Vector3(3500, 300, 1300),
+      new THREE.Vector3(-2900, 450, -5200),
+      new THREE.Vector3(2900, -150, -5600),
+      new THREE.Vector3(300, -1500, -6900),
+      new THREE.Vector3(-4200, 300, -1800),
+      new THREE.Vector3(4500, 200, -2500),
     ];
     const n = Math.min(CONFIG.cruiser.count, positions.length);
     for (let i = 0; i < n; i++) {
-      const g = buildCruiser();
+      const g = buildDestroyer();
       const p = positions[i];
       g.position.copy(p);
       scaleShip(g, CONFIG.scale.cruiser);
-      // Hangaröffnung (+X lokal) grob Richtung Träger drehen
-      const d = _v1.copy(p).negate().setY(0).normalize();
-      g.rotation.y = Math.atan2(-d.z, d.x) + (i % 2 ? 0.35 : -0.35);
+      // Bug grob Richtung Station drehen (Bug = −Z lokal)
+      const d = _v1.copy(this.station.center).sub(p).setY(0).normalize();
+      g.rotation.y = Math.atan2(-d.x, -d.z) + (i % 2 ? 0.3 : -0.3);
       const c = new Cruiser(this.scene, g, i);
       this.cruisers.push(c);
       this.hulls.push(c.hull);
     }
   }
 
+  // Startplätze im Hangar des Trägers (0 = Anführer, 1–4 = Flügelmänner)
+  carrierSpawn(i) {
+    const ud = this.carrierGroup.userData;
+    const s = (ud.spawns && ud.spawns[i]) || ud.spawn;
+    const pos = s.pos.clone().applyMatrix4(this.carrierGroup.matrixWorld);
+    const dir = s.dir.clone().transformDirection(this.carrierGroup.matrixWorld);
+    if (!ud.spawns) pos.x += (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 16;
+    return { pos, dir };
+  }
+
+  // Eigene Jäger, die Gegner angreifen können (Spieler außerhalb des Hangars, gestartete Flügelmänner)
+  friendlies() {
+    // Einmal pro Spielschritt berechnen (wird von jedem Feindjäger und Turm abgefragt)
+    if (this._friendliesTime === this.time && this._friendlies) return this._friendlies;
+    const list = [];
+    this._friendliesTime = this.time;
+    this._friendlies = list;
+    if (this.player.alive && !this.playerInOwnHangar) list.push(this.player);
+    for (const w of this.wingmen) if (w.alive && w.mode !== 'docked' && w.mode !== 'launchWait') list.push(w);
+    return list;
+  }
+
   newGame() {
     this.buildWorld();
     this.player.lives = CONFIG.player.lives;
     this.player.score = 0;
-    this.kills = { fighters: 0, turrets: 0, cruisers: 0 };
+    this.kills = { fighters: 0, turrets: 0, cruisers: 0, subsystems: 0, squad: 0 };
+    this.endReason = '';
+    // Staffel: 4 Flügelmänner im Hangar neben dem Anführer
+    const launchDir = new THREE.Vector3(0, 0, -1).transformDirection(this.carrierGroup.matrixWorld);
+    for (let i = 0; i < CONFIG.wingman.count; i++) {
+      const w = new Wingman(this.scene, i);
+      const s = this.carrierSpawn(i + 1);
+      w.dock(s.pos, s.dir, launchDir);
+      this.wingmen.push(w);
+    }
+    this.squadLaunched = false;
     this.respawnPlayer();
     this.state = 'playing';
     this.endTimer = 0;
+    this.pendingEnd = null;
     this.time = 0;
-    this.hud.message('Starte aus dem Hangar! Schub mit ' + this.hud.bindingHint('throttleUp'), 5);
-    this.hud.message('Zerstöre die feindlichen Kampfkreuzer – fliege in ihren Hangar und vernichte den Reaktor mit Raketen!', 7);
+    this.hud.message('Staffel Falke: Starte aus dem Hangar! Schub mit ' + this.hud.bindingHint('throttleUp') + ' – deine 4 Flügelmänner folgen dir.', 6);
+    this.hud.message('Verteidige die Raumstation und vernichte die feindlichen Zerstörer (Reaktor im Hangar oder Brücke nach den Schildgeneratoren)!', 8);
   }
 
   respawnPlayer() {
-    const s = this.carrierGroup.userData.spawn;
-    const pos = s.pos.clone().applyMatrix4(this.carrierGroup.matrixWorld);
-    const dir = s.dir.clone().transformDirection(this.carrierGroup.matrixWorld);
+    const { pos, dir } = this.carrierSpawn(0);
     this.player.spawnAt(pos, dir);
     this.player.mesh.updateMatrixWorld(true);
     this.playerInOwnHangar = true;
@@ -278,6 +333,7 @@ export class Game {
     for (const c of this.cruisers) {
       if (!c.alive || c.dying) continue;
       list.push(c);
+      for (const s of c.subsystems) if (s.alive) list.push(s);
       for (const t of c.turrets) if (t.alive) list.push(t);
     }
     return list;
@@ -292,7 +348,7 @@ export class Game {
         const d = to.length();
         const dot = to.normalize().dot(fwd);
         // Jäger bevorzugen, dann Winkel und Entfernung
-        const score = (1 - dot) * 3 + d / 1500 + (t.type === 'fighter' ? 0 : t.type === 'turret' ? 0.4 : 0.8);
+        const score = (1 - dot) * 3 + d / 1500 + (t.type === 'fighter' ? 0 : t.type === 'subsystem' ? 0.3 : t.type === 'turret' ? 0.5 : 0.8);
         return { t, score };
       })
       .sort((a, b) => a.score - b.score);
@@ -329,7 +385,7 @@ export class Game {
 
   // ---------- Spawns & Ereignisse ----------
   spawnFighter(cruiser) {
-    const f = new EnemyFighter(this.scene, cruiser);
+    const f = new EnemyFighter(this.scene, cruiser, this);
     this.fighters.push(f);
     cruiser.fighters.add(f);
   }
@@ -346,9 +402,79 @@ export class Game {
       this.effects.explosion(f.pos.clone(), 1.4);
     }
     this.audio.explosion(1.2, f.pos.distanceTo(this.camera.position));
+    if (f.killedByWing) {
+      this.kills.squad++;
+      return;
+    }
     this.player.score += CONFIG.enemyFighter.score;
     this.kills.fighters++;
     this.hud.message('Jäger zerstört +' + CONFIG.enemyFighter.score, 1.2, 'good');
+  }
+
+  onWingmanDestroyed(w) {
+    if (Math.random() < 0.5) {
+      w.wrecked = true;
+      this.wrecks.push(new Wreck(this.scene, w.mesh, w.vel));
+      this.effects.explosion(w.pos.clone(), 0.7, 'blue');
+    } else this.effects.explosion(w.pos.clone(), 1.4, 'blue');
+    this.audio.explosion(1.2, w.pos.distanceTo(this.camera.position));
+    const left = this.wingmen.filter((x) => x.alive).length;
+    this.hud.message(w.name + ' abgeschossen! Staffel: ' + left + ' Flügelmänner übrig', 3, 'alert');
+  }
+
+  onSubsystemDestroyed(s) {
+    const c = s.cruiser;
+    const C = CONFIG.cruiser;
+    this.kills.subsystems++;
+    this.effects.explosion(s.worldPos.clone(), s.kind === 'bridge' ? 6 : 3.5);
+    this.audio.explosion(2.5, s.worldPos.distanceTo(this.camera.position));
+    if (this.player.target === s) this.player.target = null;
+    if (s.kind === 'shield') {
+      if (s.object) s.object.visible = false;
+      this.player.score += C.shieldGenScore;
+      if (c.shieldGens.every((g) => !g.alive)) this.hud.message('Schild der Brücke von ' + c.name + ' ausgefallen – die Brücke ist jetzt angreifbar!', 3.5, 'good');
+      else this.hud.message('Schildgenerator zerstört +' + C.shieldGenScore + ' – noch einer!', 2.5, 'good');
+    } else if (s.kind === 'hangar') {
+      c.hangarDestroyed = true;
+      this.player.score += C.hangarScore;
+      this.hud.message('Hangar von ' + c.name + ' zerstört +' + C.hangarScore + ' – dort starten keine Jäger mehr!', 3.5, 'good');
+      this.addFires(c, s, 5);
+    } else if (s.kind === 'bridge') {
+      this.addFires(c, s, 6);
+      c.startDying(this, 'bridge');
+    }
+  }
+
+  // Brandherde an einem zerstörten Teilsystem
+  addFires(c, s, n) {
+    const inv = new THREE.Matrix4().copy(c.group.matrixWorld).invert();
+    for (let i = 0; i < n; i++) {
+      const sp = glowSprite(0xff7a2a, (20 + Math.random() * 30) / c.group.scale.x);
+      const p = s.worldPos.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(s.radius * 1.2));
+      sp.position.copy(p.applyMatrix4(inv));
+      c.group.add(sp);
+    }
+  }
+
+  onStationDestroyed(st) {
+    for (let i = 0; i < 8; i++) {
+      const p = st.center.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(st.size * 1.4));
+      this.effects.explosion(p, 6);
+    }
+    this.effects.explosion(st.center.clone(), 12);
+    this.audio.explosion(5, st.center.distanceTo(this.camera.position) * 0.5);
+    this.hud.message('DIE RAUMSTATION IST ZERSTÖRT!', 5, 'alert');
+    st.group.traverse((o) => {
+      if (o.isMesh && o.material && o.material.isMeshStandardMaterial) {
+        o.material.color.multiplyScalar(0.35);
+        o.material.emissiveIntensity = 0;
+      }
+    });
+    if (!this.pendingEnd) {
+      this.endReason = 'station';
+      this.endTimer = 5;
+      this.pendingEnd = 'gameover';
+    }
   }
 
   onTurretDestroyed(t) {
@@ -362,6 +488,8 @@ export class Game {
   onCruiserDying(c, cause) {
     if (cause === 'reactor') {
       this.hud.message('REAKTOR ZERSTÖRT! ' + c.name + ' explodiert – raus aus dem Hangar!', 3.5, 'alert');
+    } else if (cause === 'bridge') {
+      this.hud.message('BRÜCKE ZERSTÖRT! ' + c.name + ' ist führungslos und bricht auseinander!', 3.5, 'good');
     } else {
       this.hud.message(c.name + ' bricht auseinander!', 3, 'alert');
     }
@@ -384,17 +512,17 @@ export class Game {
     this.player.score += CONFIG.cruiser.score;
     this.kills.cruisers++;
     this.hud.message(c.name + ' vernichtet! +' + CONFIG.cruiser.score, 3, 'good');
-    // Spieler im Hangar des Kreuzers? → mit in die Luft gejagt
-    if (this.player.alive && c.hull.inHangar(this.player.pos)) this.killPlayer('Mit dem Kreuzer explodiert');
+    // Spieler im Hangar des Zerstörers? → mit in die Luft gejagt
+    if (this.player.alive && c.hull.inHangar(this.player.pos)) this.killPlayer('Mit dem Zerstörer explodiert');
     if (this.enemyHangar === c) this.enemyHangar = null;
     if (this.player.target === c || (this.player.target && this.player.target.cruiser === c)) this.player.target = null;
-    if (this.cruisers.every((x) => !x.alive)) {
+    if (this.cruisers.every((x) => !x.alive) && this.pendingEnd !== 'gameover') {
       this.endTimer = 7;
       this.pendingEnd = 'victory';
     }
   }
 
-  // Wrack eines Kreuzers verschwindet: in der Atmosphäre verglüht oder im All auseinandergebrochen
+  // Wrack eines Zerstörers verschwindet: in der Atmosphäre verglüht oder im All auseinandergebrochen
   onWreckGone(c, how) {
     if (how === 'breakup') {
       for (let i = 0; i < 6; i++) this.effects.explosion(c.randomHullPoint(new THREE.Vector3()), 5);
@@ -442,7 +570,11 @@ export class Game {
       this.hud.message('Neuer Jäger startet aus dem Hangar… (' + p.lives + ' übrig)', 3.5);
     } else {
       this.endTimer = 3;
-      this.pendingEnd = 'gameover';
+      // Ein bereits feststehendes Ende (Station verloren) nicht überschreiben
+      if (!this.pendingEnd) {
+        this.pendingEnd = 'gameover';
+        this.endReason = 'lives';
+      }
     }
   }
 
@@ -523,6 +655,7 @@ export class Game {
       if (p.alive && input.pressed('fireMissile')) this.firePlayerMissile();
       if (input.pressed('nextTarget')) this.cycleTarget();
       this.autoTarget();
+      this.squadCommands(input);
 
       // Schild-Regeneration
       if (this.time - p.lastDamage > CONFIG.player.shieldRegenDelay) {
@@ -540,6 +673,15 @@ export class Game {
       }
     }
 
+    // Staffel startet, sobald der Anführer den Hangar verlässt
+    if (!this.squadLaunched && p.alive && !this.playerInOwnHangar) {
+      this.squadLaunched = true;
+      this.wingmen.forEach((w, i) => w.launch(0.6 + i * 0.55));
+      this.hud.message('Falke 2 bis 5: Starten – wir folgen dir, Anführer!', 3, 'good');
+    }
+    for (const w of this.wingmen) if (w.alive) w.update(dt, this);
+    if (this.station) this.station.update(dt);
+
     // Gegner
     for (const c of this.cruisers) c.update(dt, this, this.time);
     for (const f of this.fighters) if (f.alive) f.update(dt, this);
@@ -547,6 +689,7 @@ export class Game {
     for (const w of this.wrecks) if (w.alive) w.update(dt, this);
 
     this.playerLasers.update(dt);
+    this.wingLasers.update(dt);
     this.enemyLasers.update(dt);
     this.turretLasers.update(dt);
     this.collisions();
@@ -556,6 +699,11 @@ export class Game {
       if (f.alive) return true;
       f.dispose();
       f.cruiser.fighters.delete(f);
+      return false;
+    });
+    this.wingmen = this.wingmen.filter((w) => {
+      if (w.alive) return true;
+      w.dispose();
       return false;
     });
     this.missiles = this.missiles.filter((m) => {
@@ -581,6 +729,32 @@ export class Game {
       }
     }
     this.hud.update(this, dt);
+  }
+
+  // Befehle an die Staffel
+  squadCommands(input) {
+    const p = this.player;
+    const squad = this.wingmen.filter((w) => w.alive);
+    const give = (order, target, text) => {
+      for (const w of squad) {
+        w.order = order;
+        w.orderTarget = target;
+        w.retarget = 0;
+        if (order !== 'attack') w.target = null;
+      }
+      this.hud.message(text, 2.5, 'good', 'squadCmd');
+      this.audio.lock();
+    };
+    if (!squad.length) {
+      if (input.pressed('cmdAttack') || input.pressed('cmdCover') || input.pressed('cmdDefend')) this.hud.message('Keine Flügelmänner mehr', 2, 'warn', 'squadCmd');
+      return;
+    }
+    if (input.pressed('cmdAttack')) {
+      if (p.target && p.target.alive) give('attack', p.target, 'Staffel: Greift mein Ziel an – ' + p.target.name + '!');
+      else give('free', null, 'Staffel: Freie Jagd – greift jeden Gegner an!');
+    }
+    if (input.pressed('cmdCover')) give('cover', null, 'Staffel: Formation – gebt mir Deckung!');
+    if (input.pressed('cmdDefend')) give('defend', null, 'Staffel: Verteidigt die Station!');
   }
 
   updateAtmosphere(dt) {
@@ -617,62 +791,62 @@ export class Game {
     p.heat = Math.max(0, p.heat - 60 * dt);
   }
 
+  // Treffer eines eigenen Lasers (Spieler oder Flügelmann). Gibt true zurück, wenn der Bolzen verbraucht ist.
+  friendlyLaserHit(l, fromPlayer) {
+    const a = l.prev;
+    const b = l.mesh.position;
+    for (const f of this.fighters) {
+      if (f.alive && segmentSphere(a, b, f.pos, f.radius + 0.5)) {
+        if (!fromPlayer && f.hp <= l.damage) f.killedByWing = true;
+        f.damage(l.damage, this);
+        this.effects.sparks(b.clone(), 0x80e8ff, 8);
+        this.audio.impact(b.distanceTo(this.camera.position));
+        return true;
+      }
+    }
+    for (const c of this.cruisers) {
+      if (!c.alive || !c.hull.near(b, 40)) continue;
+      for (const t of c.turrets) {
+        if (t.alive && segmentSphere(a, b, t.worldPos, t.radius)) {
+          t.damage(l.damage, this);
+          this.effects.sparks(b.clone(), 0x80e8ff, 8);
+          return true;
+        }
+      }
+      for (const s of c.subsystems) {
+        if (s.alive && segmentSphere(a, b, s.worldPos, s.radius)) {
+          s.damage(l.damage, this, fromPlayer);
+          this.effects.sparks(b.clone(), s.shielded ? 0x60b0ff : 0xffaa60, s.shielded ? 6 : 10);
+          return true;
+        }
+      }
+      if (c.reactor.alive && segmentSphere(a, b, c.reactor.worldPos, c.reactor.radius)) {
+        this.effects.sparks(b.clone(), 0xffffff, 6);
+        if (fromPlayer) this.hud.message('Reaktor ist abgeschirmt – nur Raketen wirken!', 2, 'warn', 'reactorShield');
+        return true;
+      }
+      if (c.hull.pointInside(b)) {
+        c.damage(fromPlayer ? 2 : 1, this);
+        this.effects.sparks(b.clone(), 0xffaa60, 5);
+        return true;
+      }
+    }
+    for (const h of this.hulls) {
+      if (h.pointInside(b)) {
+        this.effects.sparks(b.clone(), 0x80c0ff, 4);
+        return true;
+      }
+    }
+    return false;
+  }
+
   collisions() {
     const p = this.player;
-    // Spielerlaser
-    for (const l of this.playerLasers.items) {
-      if (!l.active) continue;
-      const a = l.prev;
-      const b = l.mesh.position;
-      let hit = false;
-      for (const f of this.fighters) {
-        if (f.alive && segmentSphere(a, b, f.pos, f.radius + 0.5)) {
-          f.damage(l.damage, this);
-          this.effects.sparks(b.clone(), 0x80e8ff, 8);
-          this.audio.impact(b.distanceTo(this.camera.position));
-          hit = true;
-          break;
-        }
-      }
-      if (!hit) {
-        for (const c of this.cruisers) {
-          if (!c.alive || !c.hull.near(b, 20)) continue;
-          for (const t of c.turrets) {
-            if (t.alive && segmentSphere(a, b, t.worldPos, t.radius)) {
-              t.damage(l.damage, this);
-              this.effects.sparks(b.clone(), 0x80e8ff, 8);
-              hit = true;
-              break;
-            }
-          }
-          if (hit) break;
-          if (c.reactor.alive && segmentSphere(a, b, c.reactor.worldPos, c.reactor.radius)) {
-            this.effects.sparks(b.clone(), 0xffffff, 6);
-            this.hud.message('Reaktor ist abgeschirmt – nur Raketen wirken!', 2, 'warn', 'reactorShield');
-            hit = true;
-            break;
-          }
-          if (c.hull.pointInside(b)) {
-            c.damage(2, this);
-            this.effects.sparks(b.clone(), 0xffaa60, 5);
-            hit = true;
-            break;
-          }
-        }
-      }
-      if (!hit) {
-        for (const h of this.hulls) {
-          if (h.pointInside(b)) {
-            this.effects.sparks(b.clone(), 0x80c0ff, 4);
-            hit = true;
-            break;
-          }
-        }
-      }
-      if (hit) this.playerLasers.kill(l);
-    }
+    // Laser des Spielers und der Flügelmänner
+    for (const l of this.playerLasers.items) if (l.active && this.friendlyLaserHit(l, true)) this.playerLasers.kill(l);
+    for (const l of this.wingLasers.items) if (l.active && this.friendlyLaserHit(l, false)) this.wingLasers.kill(l);
 
-    // Feindliche Laser
+    // Feindliche Laser: Spieler, Flügelmänner, Station, Rümpfe
     for (const pool of [this.enemyLasers, this.turretLasers]) {
       for (const l of pool.items) {
         if (!l.active) continue;
@@ -683,13 +857,30 @@ export class Game {
           pool.kill(l);
           continue;
         }
-        for (const h of this.hulls) {
-          if (h.pointInside(b)) {
-            this.effects.sparks(b.clone(), 0xff6040, 3);
-            pool.kill(l);
+        let hit = false;
+        for (const w of this.wingmen) {
+          if (w.alive && w.mode !== 'docked' && segmentSphere(l.prev, b, w.pos, w.radius + 0.8)) {
+            w.damage(l.damage, this);
+            this.effects.sparks(b.clone(), w.shield > 0 ? 0x60b0ff : 0xffa040, 8);
+            hit = true;
             break;
           }
         }
+        if (!hit && this.station && this.station.alive && this.station.hull.pointInside(b)) {
+          this.station.damage(l.damage * CONFIG.station.laserMul, this, b);
+          this.effects.sparks(b.clone(), 0xff8040, 6);
+          hit = true;
+        }
+        if (!hit) {
+          for (const h of this.hulls) {
+            if (h.pointInside(b)) {
+              this.effects.sparks(b.clone(), 0xff6040, 3);
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (hit) pool.kill(l);
       }
     }
 
@@ -777,6 +968,8 @@ export class Game {
       p.mesh.visible = true;
       this.cockpit.visible = inCockpit;
       for (const o of p.mesh.userData.canopyParts) o.visible = !inCockpit;
+      p.mesh.updateMatrixWorld();
+      this.updateCockpitClip(inCockpit);
       if (inCockpit) {
         this.cockpitTimer -= dt;
         if (this.cockpitTimer <= 0) {
@@ -792,7 +985,8 @@ export class Game {
         this.camera.position.y += (Math.random() - 0.5) * sh;
       }
       this.speedLines.update(this.camera.position, p.vel, this.boostFx);
-      const fov = 68 + (p.speed / CONFIG.player.boostSpeed) * 10 + this.boostFx * 8;
+      this.cockpitLight.intensity = inCockpit ? 0.6 : 0;
+      const fov = (inCockpit ? this.cockpit.userData.fov : 68) + (p.speed / CONFIG.player.boostSpeed) * (inCockpit ? 4 : 10) + this.boostFx * 8;
       if (Math.abs(this.camera.fov - fov) > 0.05) {
         this.camera.fov += (fov - this.camera.fov) * Math.min(1, 3 * dt);
         this.camera.updateProjectionMatrix();
@@ -806,6 +1000,44 @@ export class Game {
     }
   }
 
+  // Schnittebenen für alle Materialien des eigenen Jägers (ohne Cockpit-Innenraum) setzen
+  applyCockpitClip() {
+    const mats = new Set();
+    this.player.mesh.traverse((o) => {
+      if (o === this.cockpit) return;
+      let p = o;
+      while (p) {
+        if (p === this.cockpit) return;
+        p = p.parent;
+      }
+      if (o.isMesh && o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) mats.add(m);
+    });
+    for (const m of mats) {
+      m.clippingPlanes = this.cockpitClip;
+      m.clipIntersection = true;
+    }
+  }
+
+  // Quader der Cockpitwanne als 6 Ebenen (Schnittmenge wird ausgeschnitten); außerhalb des Cockpits weit weg
+  updateCockpitClip(active) {
+    const b = this.cockpit.userData.clipBox;
+    const P = this.cockpitClip;
+    if (!active) {
+      // Alle Punkte liegen auf der positiven Seite → nichts wird ausgeschnitten
+      for (let i = 0; i < 6; i++) P[i].set(_v1.set(0, 1, 0), 1e9);
+      return;
+    }
+    const m = this.player.mesh.matrixWorld;
+    const defs = [
+      [[1, 0, 0], b.min.x], [[-1, 0, 0], -b.max.x], [[0, 1, 0], b.min.y], [[0, -1, 0], -b.max.y], [[0, 0, 1], b.min.z], [[0, 0, -1], -b.max.z],
+    ];
+    // Ebene im lokalen System: n·x − d ≥ 0 innerhalb → three.js schneidet weg, wo n·x + c < 0; mit clipIntersection
+    // wird nur weggeschnitten, was hinter ALLEN Ebenen liegt → Ebenen nach innen negieren
+    defs.forEach(([n, d], i) => {
+      P[i].set(_v1.set(-n[0], -n[1], -n[2]), d).applyMatrix4(m);
+    });
+  }
+
   setCameraMode(mode) {
     this.cameraMode = mode;
     // Im Cockpit liegen Armaturen sehr nah vor dem Auge
@@ -815,8 +1047,9 @@ export class Game {
 
   updateMenuCamera(dt) {
     const t = this.time * 0.04;
-    this.camera.position.set(Math.sin(t) * 2300, 350 + Math.sin(t * 0.7) * 200, -1500 + Math.cos(t) * 2300);
-    this.camera.lookAt(0, -700, -2200);
+    this.camera.position.set(-600 + Math.sin(t) * 2600, 300 + Math.sin(t * 0.7) * 250, -900 + Math.cos(t) * 2600);
+    this.camera.lookAt(-650, -250, -900);
+    if (this.station) this.station.update(dt);
     for (const c of this.cruisers) c.reactor.update(dt, this.time);
   }
 

@@ -34,7 +34,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
   font-size: 13px; letter-spacing: 2px; background: rgba(5,20,35,0.45); padding: 6px 18px; border: 1px solid rgba(90,200,255,0.3); border-radius: 4px; }
 #top-bar b { color: #fff; margin-left: 6px; }
 .lives { color: #7fffb0 !important; }
-#status { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); font-size: 15px; letter-spacing: 2px; font-weight: bold; }
+#status { position: absolute; top: 82px; left: 50%; transform: translateX(-50%); font-size: 15px; letter-spacing: 2px; font-weight: bold; }
 #messages { position: absolute; top: 26%; left: 50%; transform: translateX(-50%); width: 80%; text-align: center; }
 .msg { font-size: 17px; margin: 4px 0; letter-spacing: 1px; transition: opacity 0.2s; }
 .good { color: #7fffb0; }
@@ -100,3 +100,39 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .settings label { display: block; margin: 10px 0; font-size: 14px; }
 .settings input[type=range] { width: 100%; display: block; margin-top: 4px; }
 .settings .buttons button { min-width: 0; width: 100%; }
+
+/* ---------- Staffel, Station, Zielrahmen ---------- */
+#squad-order { color: #9fd8ff; font-size: 11px; letter-spacing: 1px; }
+.throttle-bar { position: relative; }
+.throttle-bar .sweet { position: absolute; top: -3px; bottom: -3px; left: 35%; width: 30%; border: 1px solid rgba(110,255,160,0.85);
+  background: rgba(110,255,160,0.12); z-index: 1; }
+.throttle-bar .fill { position: relative; z-index: 0; }
+#brackets { position: absolute; inset: 0; }
+.bracket { position: absolute; left: 0; top: 0; width: 30px; height: 30px; }
+.bracket .c { position: absolute; width: 8px; height: 8px; border: 2px solid rgba(255,70,50,0.9); }
+.bracket .tl { left: 0; top: 0; border-right: none; border-bottom: none; }
+.bracket .tr { right: 0; top: 0; border-left: none; border-bottom: none; }
+.bracket .bl { left: 0; bottom: 0; border-right: none; border-top: none; }
+.bracket .br { right: 0; bottom: 0; border-left: none; border-top: none; }
+.bracket.friend .c { border-color: rgba(90,220,255,0.7); }
+.bracket .tag { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 10px; white-space: nowrap;
+  color: #9fe6ff; letter-spacing: 1px; margin-top: 2px; }
+
+/* ---------- Holografische Cockpit-Anzeige ---------- */
+#holo { position: absolute; inset: 0; display: none; }
+#hud.cockpit #holo { display: block; }
+#hud.cockpit #crosshair { display: none; }
+#holo-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#holo-svg .arc-bg { fill: none; stroke: rgba(80,220,255,0.18); stroke-width: 16; }
+#holo-svg .arc-fill { fill: none; stroke-width: 12; stroke-linecap: butt; filter: drop-shadow(0 0 6px currentColor); transition: stroke-dasharray 0.15s; }
+#holo-svg .arc-fill.shield { stroke: #4fd2ff; color: #4fd2ff; }
+#holo-svg .arc-fill.hull { stroke: #5aff9a; color: #5aff9a; }
+#holo-svg .arc-fill.hull.critical { stroke: #ff5030; color: #ff5030; animation: blink 0.5s infinite; }
+#holo-svg text { font-family: 'Segoe UI', Arial, sans-serif; letter-spacing: 2px; }
+#holo-svg .holo-label { fill: #8fe8ff; font-size: 15px; font-weight: 600; filter: drop-shadow(0 0 4px #3fc8ff); }
+#holo-svg .holo-value { fill: #b8ffd6; font-size: 15px; font-weight: 600; filter: drop-shadow(0 0 4px #3fff9a); }
+#holo-svg .holo-small { fill: #8fffc0; font-size: 12px; font-weight: 600; filter: drop-shadow(0 0 4px #3fff9a); }
+#holo-svg .holo-line { fill: none; stroke: #8fffc0; stroke-width: 1.5; }
+#holo-svg .reticle path, #holo-svg .reticle circle { fill: none; stroke: #5aff9a; stroke-width: 2.2; filter: drop-shadow(0 0 4px #3fff9a); }
+#holo-svg .reticle.blocked path, #holo-svg .reticle.blocked circle { stroke: #ff6040; }
+#holo-svg #holo-weapons-state.hot { fill: #ff6040; }

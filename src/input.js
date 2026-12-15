@@ -18,6 +18,9 @@ export const ACTIONS = [
   { id: 'fireMissile', label: 'Rakete abfeuern' },
   { id: 'nextTarget', label: 'Nächstes Ziel' },
   { id: 'camera', label: 'Kamera wechseln' },
+  { id: 'cmdAttack', label: 'Staffel: Mein Ziel angreifen / freie Jagd' },
+  { id: 'cmdCover', label: 'Staffel: Formation / Deckung' },
+  { id: 'cmdDefend', label: 'Staffel: Station verteidigen' },
   { id: 'pause', label: 'Pause / Menü' },
 ];
 
@@ -38,6 +41,9 @@ export const DEFAULT_SETTINGS = {
     fireMissile: ['KeyF', 'KeyK'],
     nextTarget: ['KeyT', null],
     camera: ['KeyV', null],
+    cmdAttack: ['KeyG', null],
+    cmdCover: ['KeyH', null],
+    cmdDefend: ['KeyR', null],
     pause: ['Escape', 'KeyP'],
   },
   pad: {
@@ -55,6 +61,9 @@ export const DEFAULT_SETTINGS = {
     fireMissile: { type: 'button', index: 2 },
     nextTarget: { type: 'button', index: 3 },
     camera: { type: 'button', index: 1 },
+    cmdAttack: { type: 'button', index: 12 },
+    cmdCover: { type: 'button', index: 13 },
+    cmdDefend: { type: 'button', index: 14 },
     pause: { type: 'button', index: 9 },
   },
   invertPitch: false,

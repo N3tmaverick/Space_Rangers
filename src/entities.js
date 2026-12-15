@@ -1,8 +1,10 @@
-// Spielobjekte: Rumpf-Kollision, Spieler, feindliche Jäger, Kreuzer, Türme, Raketen.
+// Spielobjekte: Rumpf-Kollision, Spieler, feindliche Jäger, Zerstörer, Flügelmänner, Station, Türme, Raketen.
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { buildPlayerShip, buildEnemyFighter, buildTurret, buildMissile, glowSprite } from './models.js';
+import { buildTurret, buildMissile, glowSprite } from './models.js';
+import { buildPlayerShip } from './models/fighter.js';
+import { buildEnemyFighter } from './models/enemyFighter.js';
 import { atmoAltitude, downDir } from './planet.js';
 
 const FWD = new THREE.Vector3(0, 0, -1);
@@ -10,6 +12,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _v4 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 const _m1 = new THREE.Matrix4();
@@ -24,7 +27,7 @@ export function segmentSphere(a, b, c, r) {
   return _v3.distanceToSquared(c) <= r * r;
 }
 
-// ---------- Statischer Rumpf aus Quadern (Träger, Kreuzer) ----------
+// ---------- Statischer Rumpf aus Quadern (Träger, Zerstörer, Station) ----------
 export class StaticHull {
   constructor(group) {
     this.group = group;
@@ -111,7 +114,9 @@ export class StaticHull {
 // ---------- Spieler ----------
 export class Player {
   constructor(scene) {
-    this.mesh = buildPlayerShip();
+    this.mesh = buildPlayerShip('leader');
+    this.type = 'player';
+    this.name = 'Falke 1';
     scene.add(this.mesh);
     this.radius = CONFIG.player.radius;
     this.vel = new THREE.Vector3();
@@ -145,6 +150,7 @@ export class Player {
     this.muzzleIdx = 0;
     this.speed = 0;
     this.throttle = 0;
+    this.input = { pitch: 0, yaw: 0, roll: 0 };
     this.boost = CONFIG.player.boostMax;
     this.boosting = false;
     this.inHangar = false;
@@ -161,13 +167,27 @@ export class Player {
     this.mesh.quaternion.setFromUnitVectors(FWD, dir.clone().normalize());
   }
 
+  // Wendigkeit 0..1 je nach Geschwindigkeit (Kurvenbereich = 1)
+  maneuver() {
+    const P = CONFIG.player;
+    if (this.boosting) return P.turnAtBoost;
+    const s = this.speed / P.maxSpeed;
+    const [a, b] = P.sweetSpot;
+    if (s < a) return 0.85 + 0.15 * (s / a);
+    if (s <= b) return 1;
+    return 1 - (1 - P.turnAtFull) * Math.min(1, (s - b) / (1 - b));
+  }
+
   updateFlight(dt, input, settings) {
     const P = CONFIG.player;
     const sens = settings.sensitivity;
     const inv = settings.invertPitch ? -1 : 1;
-    const tPitch = input.axis('pitchUp', 'pitchDown') * P.pitchRate * sens * inv;
-    const tYaw = input.axis('yawLeft', 'yawRight') * P.yawRate * sens;
+    // Wendigkeit hängt vom Tempo ab: im Kurvenbereich (mittlerer Schub) am engsten
+    const man = this.maneuver();
+    const tPitch = input.axis('pitchUp', 'pitchDown') * P.pitchRate * sens * inv * man;
+    const tYaw = input.axis('yawLeft', 'yawRight') * P.yawRate * sens * man;
     const tRoll = input.axis('rollLeft', 'rollRight') * P.rollRate * sens;
+    this.input = { pitch: tPitch / P.pitchRate, yaw: tYaw / P.yawRate, roll: tRoll / P.rollRate };
     const k = 1 - Math.exp(-8 * dt);
     this.angVel.x += (tPitch - this.angVel.x) * k;
     this.angVel.y += (tYaw - this.angVel.y) * k;
@@ -216,36 +236,49 @@ export class Player {
   }
 }
 
-// ---------- Feindlicher Jäger ----------
-let fighterId = 0;
-export class EnemyFighter {
-  constructor(scene, cruiser) {
-    this.id = ++fighterId;
-    this.mesh = buildEnemyFighter();
-    scene.add(this.mesh);
-    this.scene = scene;
-    this.cruiser = cruiser;
-    this.type = 'fighter';
-    this.name = 'Krait-Jäger';
-    this.radius = CONFIG.enemyFighter.radius;
-    this.hp = CONFIG.enemyFighter.hp;
-    this.maxHp = this.hp;
-    this.alive = true;
-    this.speed = 60;
-    this.fwd = new THREE.Vector3();
-    this.vel = new THREE.Vector3();
-    this.state = 'launch';
-    this.timer = 2.2;
-    this.fireCd = 1 + Math.random();
-    this.evadeDir = new THREE.Vector3();
-    this.skill = 0.7 + Math.random() * 0.6;
+// ---------- KI-Jäger (Grundklasse für Gegner und Flügelmänner) ----------
+// Kurvenkampf statt Frontal-Begegnungen: Die Piloten setzen sich hinter ihr Ziel (Verfolgungskurve mit Vorhalt),
+// passen die Geschwindigkeit an, wenn sie dran sind, ziehen bei Frontal-Begegnungen seitlich versetzt vorbei
+// und drehen dann wieder ein. Werden sie verfolgt oder getroffen, fliegen sie Ausweichkurven.
+const _ai1 = new THREE.Vector3();
+const _ai2 = new THREE.Vector3();
+const _ai3 = new THREE.Vector3();
+const _ai4 = new THREE.Vector3();
 
-    const L = cruiser.group.userData.launch;
-    const p = L.pos.clone().add(new THREE.Vector3(0, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 60));
-    p.applyMatrix4(cruiser.group.matrixWorld);
-    this.mesh.position.copy(p);
-    this.fwd.copy(L.dir).transformDirection(cruiser.group.matrixWorld);
-    this.mesh.quaternion.setFromUnitVectors(FWD, this.fwd);
+// Vorwärtsrichtung eines beliebigen Schiffs (Spieler: forward(), KI: fwd)
+export function shipForward(t, out) {
+  if (t.fwd) return out.copy(t.fwd);
+  if (t.forward) return t.forward(out);
+  return out.set(0, 0, -1);
+}
+
+export class AIShip {
+  constructor(scene, mesh, opts) {
+    this.scene = scene;
+    this.mesh = mesh;
+    scene.add(mesh);
+    this.radius = opts.radius;
+    this.turnRate = opts.turnRate;
+    this.cruise = opts.speed;
+    this.maxSpeed = opts.maxSpeed;
+    this.fireRange = opts.fireRange;
+    this.laserSpeed = opts.laserSpeed;
+    this.alive = true;
+    this.speed = 40;
+    this.fwd = new THREE.Vector3(0, 0, -1);
+    this.prevFwd = new THREE.Vector3(0, 0, -1);
+    this.vel = new THREE.Vector3();
+    this.target = null;
+    this.mode = 'idle';
+    this.timer = 0;
+    this.evadeTimer = 0;
+    this.evadeCd = 1 + Math.random() * 2;
+    this.evadeDir = new THREE.Vector3();
+    this.mergeTimer = 0;
+    this.mergeSide = new THREE.Vector3();
+    this.fireCd = 1 + Math.random();
+    this.skill = 0.75 + Math.random() * 0.4;
+    this.lastHit = -99;
   }
 
   get pos() {
@@ -256,110 +289,524 @@ export class EnemyFighter {
     return out.copy(this.mesh.position);
   }
 
+  forward(out = new THREE.Vector3()) {
+    return out.copy(this.fwd);
+  }
+
+  // Richtung begrenzt drehen
+  steer(desired, rate, dt) {
+    const angle = this.fwd.angleTo(desired);
+    if (angle < 1e-4) return;
+    const t = Math.min(1, (rate * dt) / angle);
+    this.fwd.lerp(desired, t).normalize();
+  }
+
+  // Ausweichkurve: harte Kurve quer zur Flugrichtung, gelegentlich mit Richtungswechsel
+  startEvade(dur = 1.4 + Math.random() * 1.2) {
+    if (this.evadeCd > 0) return;
+    this.evadeTimer = dur;
+    this.evadeCd = dur + 2.5 + Math.random() * 2.5;
+    _ai1.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
+    _ai1.addScaledVector(this.fwd, -_ai1.dot(this.fwd)).normalize();
+    this.evadeDir.copy(this.fwd).multiplyScalar(0.25).add(_ai1).normalize();
+  }
+
+  // Wird das Schiff von einem Gegner verfolgt und anvisiert?
+  threatenedBy(enemies) {
+    for (const e of enemies) {
+      if (!e || !e.alive) continue;
+      _ai1.subVectors(this.pos, e.pos);
+      const d = _ai1.length();
+      if (d > 520 || d < 1) continue;
+      if (shipForward(e, _ai2).dot(_ai1.divideScalar(d)) > 0.96) return e;
+    }
+    return null;
+  }
+
+  // Verfolgungskurve gegen ein bewegliches Ziel. Setzt desired (Richtung) und gibt Sollgeschwindigkeit zurück.
+  // this.canFire wird gesetzt, wenn das Ziel im Feuerkegel liegt.
+  pursue(t, desired, dt) {
+    const rel = _ai1.subVectors(t.pos, this.pos);
+    const dist = rel.length();
+    const toT = _ai2.copy(rel).divideScalar(dist || 1);
+    const tF = shipForward(t, _ai3);
+    const tVel = t.vel || _ai4.set(0, 0, 0);
+    const tSpeed = t.speed !== undefined ? t.speed : tVel.length();
+    // Vorhaltepunkt
+    const lead = _ai4.copy(t.pos).addScaledVector(tVel, (dist / this.laserSpeed) * this.skill);
+    const toLead = lead.sub(this.pos);
+    const leadDist = toLead.length();
+    toLead.divideScalar(leadDist || 1);
+    const myAim = this.fwd.dot(toLead);
+    const headOn = -tF.dot(toT); // > 0: Ziel fliegt auf uns zu
+    let speed = this.cruise;
+    this.canFire = dist < this.fireRange && myAim > 0.993;
+
+    if (this.mergeTimer > 0) {
+      // Seitlich versetzt am Gegner vorbei, danach wieder eindrehen
+      desired.copy(this.mergeSide);
+      speed = this.cruise;
+      this.canFire = false;
+      return speed;
+    }
+    if (dist < 320 && headOn > 0.55 && this.fwd.dot(toT) > 0.4) {
+      // Frontal-Begegnung: kurz vor dem Zusammentreffen abdrehen (kein Rammen, kein Durchrasen)
+      this.mergeTimer = 1.6 + Math.random() * 0.8;
+      _ai3.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
+      _ai3.addScaledVector(toT, -_ai3.dot(toT)).normalize();
+      this.mergeSide.copy(toT).multiplyScalar(0.35).add(_ai3).normalize();
+      desired.copy(this.mergeSide);
+      return speed;
+    }
+    if (dist > 900) {
+      // Annäherung: direkt auf den Abfangpunkt
+      desired.copy(toLead);
+      speed = this.maxSpeed;
+    } else {
+      // Kurvenkampf: hinter das Ziel setzen (Nachlaufkurve), zum Schießen auf den Vorhaltepunkt
+      const behind = _ai3.copy(t.pos).addScaledVector(tF, -110).sub(this.pos).normalize();
+      const k = myAim > 0.95 ? 1 : 0.55;
+      desired.copy(behind).multiplyScalar(1 - k).addScaledVector(toLead, k).normalize();
+      if (myAim > 0.7 && dist < 420) {
+        // Dran bleiben: Geschwindigkeit an das Ziel anpassen (Abstand ~170 m halten)
+        speed = THREE.MathUtils.clamp(tSpeed + (dist - 170) * 0.25, 35, this.maxSpeed);
+      } else if (headOn < -0.3) {
+        speed = this.maxSpeed * 0.95;
+      } else {
+        // Im Kurvenbereich wenden (enger Radius)
+        speed = this.cruise * 0.85;
+      }
+    }
+    return speed;
+  }
+
+  // Anflug auf ein großes, unbewegliches Ziel (Station, Turm, Teilsystem) mit Abflug und erneutem Anflug
+  strafe(point, desired, size) {
+    const rel = _ai1.subVectors(point, this.pos);
+    const dist = rel.length();
+    rel.divideScalar(dist || 1);
+    if (this.mode === 'egress') {
+      desired.copy(this.evadeDir);
+      this.canFire = false;
+      if (this.timer <= 0) this.mode = 'attack';
+      return this.maxSpeed;
+    }
+    desired.copy(rel);
+    this.canFire = dist < size + this.fireRange && this.fwd.dot(rel) > 0.985;
+    if (dist < size + 160) {
+      // Abdrehen und Abstand gewinnen
+      this.mode = 'egress';
+      this.timer = 4 + Math.random() * 2;
+      _ai2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
+      _ai2.addScaledVector(rel, -_ai2.dot(rel)).normalize();
+      this.evadeDir.copy(rel).multiplyScalar(-0.6).add(_ai2).normalize();
+    }
+    return dist > 1200 ? this.maxSpeed : this.cruise;
+  }
+
+  // Hindernisse, Atmosphäre, Spielfeldgrenze, Abstand zu Kameraden
+  avoid(desired, game, ownHull, friends) {
+    const look = 50 + this.speed * 0.9;
+    for (const h of game.hulls) {
+      if (!h.near(this.pos, 200)) continue;
+      _ai1.copy(this.pos).addScaledVector(this.fwd, look);
+      if (h.pointInside(_ai1, 18) && h !== ownHull) {
+        _ai2.subVectors(this.pos, h.center).normalize();
+        desired.addScaledVector(_ai2, 2.5).normalize();
+        this.mergeTimer = 0;
+      }
+    }
+    if (friends) {
+      for (const f of friends) {
+        if (f === this || !f.alive) continue;
+        _ai1.subVectors(this.pos, f.pos);
+        const d = _ai1.length();
+        if (d < 30 && d > 0.01) desired.addScaledVector(_ai1, (30 - d) / (30 * d)).normalize();
+      }
+    }
+    const aa = atmoAltitude(this.pos);
+    if (aa < 700) desired.addScaledVector(downDir(this.pos, _ai1), -3 * (1 - aa / 700)).normalize();
+    if (this.pos.length() > CONFIG.arenaRadius - 300) desired.copy(this.pos).negate().normalize();
+  }
+
+  // Bewegen und Ausrichten mit Querneigung in die Kurve
+  move(desired, speedTarget, dt, game, rateMul = 1) {
+    this.steer(desired, this.turnRate * rateMul, dt);
+    this.speed += (speedTarget - this.speed) * Math.min(1, 1.2 * dt);
+    this.vel.copy(this.fwd).multiplyScalar(this.speed);
+    this.pos.addScaledVector(this.vel, dt);
+    for (const h of game.hulls) h.pushOut(this.pos, this.radius);
+    // Kurve → Hochachse zeigt zum Kurvenmittelpunkt (wie ein Flugzeug in der Schräglage)
+    const turn = _ai1.subVectors(this.fwd, this.prevFwd).divideScalar(Math.max(dt, 1e-3));
+    this.prevFwd.copy(this.fwd);
+    const up = _ai2.set(0, 1, 0).applyQuaternion(this.mesh.quaternion);
+    up.addScaledVector(turn, 0.8).addScaledVector(this.fwd, -up.dot(this.fwd)).normalize();
+    // lookAt(Auge 0, Ziel fwd): −Z des Modells zeigt in Flugrichtung
+    _m1.lookAt(_ai3.set(0, 0, 0), this.fwd, up);
+    _q1.setFromRotationMatrix(_m1);
+    this.mesh.quaternion.slerp(_q1, Math.min(1, 7 * dt));
+    this.mesh.updateMatrixWorld();
+  }
+
+  fireAt(game, dirTarget, pool, dmg, laserSpeed) {
+    const ud = this.mesh.userData;
+    const muzzles = ud.muzzles;
+    this.muzzleIdx = ((this.muzzleIdx || 0) + 1) % muzzles.length;
+    const muzzle = muzzles[this.muzzleIdx].clone().applyMatrix4(this.mesh.matrixWorld);
+    _ai1.copy(dirTarget);
+    const spread = 0.03 / this.skill;
+    _ai1.x += (Math.random() - 0.5) * spread;
+    _ai1.y += (Math.random() - 0.5) * spread;
+    _ai1.z += (Math.random() - 0.5) * spread;
+    _ai1.normalize();
+    pool.fire(muzzle, _ai1, laserSpeed, 1.5, dmg, this.team);
+    game.audio.laser(this.team === 'enemy', muzzle.distanceTo(game.camera.position));
+  }
+
+  updateEngines() {
+    const f = 0.5 + (this.speed / this.maxSpeed) * 1.4;
+    for (const e of this.mesh.userData.engines || []) e.scale.setScalar(f * 1.6 * (0.9 + Math.random() * 0.2));
+  }
+}
+
+// ---------- Feindlicher Jäger ----------
+let fighterId = 0;
+export class EnemyFighter extends AIShip {
+  constructor(scene, cruiser, game) {
+    const E = CONFIG.enemyFighter;
+    super(scene, buildEnemyFighter(), { radius: E.radius, turnRate: E.turnRate, speed: E.speed, maxSpeed: E.maxSpeed, fireRange: E.fireRange, laserSpeed: E.laserSpeed });
+    this.id = ++fighterId;
+    this.team = 'enemy';
+    this.cruiser = cruiser;
+    this.type = 'fighter';
+    this.bomber = !!(game && game.station && game.station.alive && Math.random() < E.bomberShare);
+    this.name = this.bomber ? 'Blutfalke-Bomber' : 'Blutfalke-Jäger';
+    this.hp = E.hp;
+    this.maxHp = this.hp;
+    this.mode = 'launch';
+    this.timer = 2.2;
+    this.retarget = 0;
+
+    const L = cruiser.group.userData.launch;
+    const p = L.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 20, 0, (Math.random() - 0.5) * 40));
+    p.applyMatrix4(cruiser.group.matrixWorld);
+    this.mesh.position.copy(p);
+    this.fwd.copy(L.dir).transformDirection(cruiser.group.matrixWorld);
+    this.prevFwd.copy(this.fwd);
+    this.mesh.quaternion.setFromUnitVectors(FWD, this.fwd);
+    this.speed = 60;
+  }
+
   damage(n, game) {
     if (!this.alive) return;
     this.hp -= n;
+    this.lastHit = game.time;
     if (this.hp <= 0) {
       this.alive = false;
       game.onFighterDestroyed(this);
-    } else if (this.state === 'attack' && Math.random() < 0.5) {
-      this.startEvade();
+    } else if (Math.random() < 0.6) this.startEvade();
+  }
+
+  chooseTarget(game) {
+    if (this.bomber && game.station && game.station.alive) return game.station;
+    // Nächstes Ziel aus Spieler und Flügelmännern (Spieler leicht bevorzugt)
+    let best = null;
+    let bestD = Infinity;
+    for (const f of game.friendlies()) {
+      const d = f.pos.distanceTo(this.pos) * (f === game.player ? 0.75 : 1);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
     }
-  }
-
-  startEvade() {
-    this.state = 'evade';
-    this.timer = 1.2 + Math.random() * 1.5;
-    this.evadeDir.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
-  }
-
-  steer(desired, rate, dt) {
-    // Richtung begrenzt drehen
-    const angle = this.fwd.angleTo(desired);
-    if (angle < 1e-4) return;
-    const maxA = rate * dt;
-    const t = Math.min(1, maxA / angle);
-    _v1.copy(this.fwd).lerp(desired, t).normalize();
-    this.fwd.copy(_v1);
+    return best;
   }
 
   update(dt, game) {
     const E = CONFIG.enemyFighter;
-    const player = game.player;
     const desired = _v2;
     this.timer -= dt;
     this.fireCd -= dt;
+    this.evadeCd -= dt;
+    this.evadeTimer -= dt;
+    this.mergeTimer -= dt;
+    this.retarget -= dt;
+    let speed = this.cruise;
+    this.canFire = false;
 
-    const playerTargetable = player.alive && !game.playerInOwnHangar;
-
-    if (this.state === 'launch') {
+    if (this.mode === 'launch') {
       desired.copy(this.fwd);
-      this.speed = Math.min(E.speed, this.speed + 30 * dt);
-      if (this.timer <= 0) this.state = 'attack';
-    } else if (this.state === 'evade') {
-      desired.copy(this.evadeDir);
-      if (this.timer <= 0) this.state = 'attack';
-      this.speed += (E.speed * 1.15 - this.speed) * dt;
-    } else if (!playerTargetable) {
-      // Patrouille um den Kreuzer bzw. Abstand zum Träger halten
-      _v3.subVectors(this.cruiser.center, this.mesh.position);
-      const d = _v3.length();
-      desired.copy(_v3).normalize();
-      if (d < this.cruiser.hull.radius + 120) desired.cross(UP).normalize();
-      this.speed += (E.speed * 0.8 - this.speed) * dt;
+      speed = E.speed;
+      if (this.timer <= 0) this.mode = 'attack';
     } else {
-      // Angriff mit Vorhalt
-      _v3.subVectors(player.pos, this.mesh.position);
-      const dist = _v3.length();
-      const tLead = dist / CONFIG.laser.speed;
-      desired.copy(player.pos).addScaledVector(player.vel, tLead * this.skill).sub(this.mesh.position).normalize();
-      this.speed += (E.speed - this.speed) * dt;
-      if (dist < 55 && this.fwd.dot(desired) > 0.3) this.startEvade();
-      // Feuern
-      if (dist < E.fireRange && this.fwd.dot(desired) > 0.975 && this.fireCd <= 0) {
-        this.fireCd = E.fireCooldown * (0.8 + Math.random() * 0.6);
-        _v1.copy(desired);
-        _v1.x += (Math.random() - 0.5) * 0.04;
-        _v1.y += (Math.random() - 0.5) * 0.04;
-        _v1.z += (Math.random() - 0.5) * 0.04;
-        _v1.normalize();
-        const muzzle = this.mesh.userData.muzzles[0].clone().applyMatrix4(this.mesh.matrixWorld);
-        game.fireEnemyLaser(muzzle, _v1, E.laserDamage);
+      if (this.retarget <= 0 || !this.target || !this.target.alive || (this.target === game.player && game.playerInOwnHangar)) {
+        this.target = this.chooseTarget(game);
+        this.retarget = 4 + Math.random() * 3;
+      }
+      // Verfolger im Nacken? → ausweichen
+      if (this.evadeTimer <= 0 && Math.random() < dt * 1.5 && this.threatenedBy(game.friendlies())) this.startEvade();
+      const t = this.target;
+      if (this.evadeTimer > 0) {
+        desired.copy(this.evadeDir);
+        speed = this.maxSpeed;
+        if (Math.random() < dt * 0.8) this.evadeDir.applyAxisAngle(this.fwd, Math.PI * (0.5 + Math.random()));
+      } else if (!t) {
+        // Patrouille um den eigenen Zerstörer
+        _v3.subVectors(this.cruiser.center, this.pos);
+        const d = _v3.length();
+        desired.copy(_v3).normalize();
+        if (d < this.cruiser.hull.radius + 300) desired.cross(UP).normalize();
+        speed = this.cruise * 0.8;
+      } else if (t.type === 'station') {
+        speed = this.strafe(t.center, desired, t.size);
+        if (this.canFire && this.fireCd <= 0) {
+          this.fireCd = E.fireCooldown * (0.7 + Math.random() * 0.5);
+          this.fireAt(game, _v3.subVectors(t.center, this.pos).normalize(), game.enemyLasers, E.laserDamage, E.laserSpeed);
+        }
+      } else {
+        speed = this.pursue(t, desired, dt);
+        if (this.canFire && this.fireCd <= 0) {
+          this.fireCd = E.fireCooldown * (0.8 + Math.random() * 0.6);
+          const dist = t.pos.distanceTo(this.pos);
+          _v3.copy(t.pos).addScaledVector(t.vel, (dist / E.laserSpeed) * this.skill).sub(this.pos).normalize();
+          this.fireAt(game, _v3, game.enemyLasers, E.laserDamage, E.laserSpeed);
+        }
       }
     }
-
-    // Hindernisvermeidung (große Schiffe)
-    for (const h of game.hulls) {
-      if (!h.near(this.mesh.position, 120)) continue;
-      _v1.copy(this.mesh.position).addScaledVector(this.fwd, 60);
-      if (h.pointInside(_v1, 15) && !(this.state === 'launch' && h === this.cruiser.hull)) {
-        _v3.subVectors(this.mesh.position, h.center).normalize();
-        desired.addScaledVector(_v3, 2.5).normalize();
-      }
-    }
-
-    // Nicht in die Atmosphäre fliegen
-    const aa = atmoAltitude(this.mesh.position);
-    if (aa < 700) desired.addScaledVector(downDir(this.mesh.position, _v1), -3 * (1 - aa / 700)).normalize();
-
-    // Spielfeldgrenze
-    if (this.mesh.position.length() > CONFIG.arenaRadius - 300) desired.copy(this.mesh.position).negate().normalize();
-
-    this.steer(desired, E.turnRate * (this.state === 'evade' ? 1.3 : 1), dt);
-    this.vel.copy(this.fwd).multiplyScalar(this.speed);
-    this.mesh.position.addScaledVector(this.vel, dt);
-    for (const h of game.hulls) h.pushOut(this.mesh.position, this.radius);
-
-    // Ausrichtung inkl. leichter Querneigung
-    _v3.copy(UP).applyQuaternion(this.mesh.quaternion);
-    _m1.lookAt(_v1.set(0, 0, 0), this.fwd, _v3);
-    _q1.setFromRotationMatrix(_m1);
-    this.mesh.quaternion.slerp(_q1, Math.min(1, 6 * dt));
-    this.mesh.updateMatrixWorld();
+    this.avoid(desired, game, this.mode === 'launch' ? this.cruiser.hull : null, game.fighters);
+    this.move(desired, speed, dt, game, this.evadeTimer > 0 ? 1.25 : 1);
+    this.updateEngines();
   }
 
   dispose() {
     // Als Wrack übernommen? Dann entfernt das Wrack das Modell
+    if (!this.wrecked) this.scene.remove(this.mesh);
+  }
+}
+
+// ---------- Flügelmann der eigenen Staffel ----------
+// Befehle des Anführers: 'free' (frei angreifen), 'attack' (Ziel des Anführers), 'cover' (Formation, Anführer decken),
+// 'defend' (Station verteidigen). Start aus dem Hangar des Trägers zusammen mit dem Anführer.
+const FORMATION = [
+  [-26, 2, 22],
+  [26, 2, 22],
+  [-52, 4, 44],
+  [52, 4, 44],
+];
+export class Wingman extends AIShip {
+  constructor(scene, index) {
+    const W = CONFIG.wingman;
+    super(scene, buildPlayerShip('wing'), { radius: W.radius, turnRate: W.turnRate, speed: W.speed, maxSpeed: W.maxSpeed, fireRange: W.fireRange, laserSpeed: CONFIG.laser.speed });
+    this.index = index;
+    this.team = 'friend';
+    this.type = 'wingman';
+    this.name = W.callsigns[index] || 'Falke ' + (index + 2);
+    this.shield = W.shield;
+    this.hull = W.hull;
+    this.hp = W.shield + W.hull;
+    this.maxHp = this.hp;
+    this.order = 'cover'; // Start in Formation beim Anführer
+    this.orderTarget = null;
+    this.kills = 0;
+    this.skill = 0.85 + Math.random() * 0.25;
+  }
+
+  // Im Hangar abstellen (Startposition aus dem Träger)
+  dock(pos, dir, launchDir) {
+    this.mesh.position.copy(pos);
+    this.fwd.copy(dir);
+    this.prevFwd.copy(dir);
+    this.launchDir = launchDir.clone();
+    this.mesh.quaternion.setFromUnitVectors(FWD, dir);
+    this.mode = 'docked';
+    this.speed = 0;
+    this.vel.set(0, 0, 0);
+    if (this.mesh.userData.setFoil) {
+      this.mesh.userData.foil = 0;
+      this.mesh.userData.setFoil(0);
+    }
+    this.mesh.updateMatrixWorld();
+  }
+
+  launch(delay) {
+    this.mode = 'launchWait';
+    this.timer = delay;
+  }
+
+  damage(n, game) {
+    if (!this.alive || this.mode === 'docked') return;
+    this.lastHit = game.time;
+    if (this.shield > 0) {
+      this.shield -= n;
+      if (this.shield < 0) {
+        this.hull += this.shield;
+        this.shield = 0;
+      }
+    } else this.hull -= n;
+    this.hp = Math.max(0, this.shield) + Math.max(0, this.hull);
+    if (this.hull <= 0) {
+      this.alive = false;
+      game.onWingmanDestroyed(this);
+    } else if (Math.random() < 0.5) this.startEvade();
+  }
+
+  // Ziel nach Befehl wählen
+  chooseTarget(game) {
+    const enemies = game.fighters.filter((f) => f.alive);
+    const leader = game.player;
+    const nearestTo = (p, maxD, filter = null) => {
+      let best = null;
+      let bd = maxD;
+      for (const e of enemies) {
+        if (filter && !filter(e)) continue;
+        const d = e.pos.distanceTo(p);
+        if (d < bd) {
+          bd = d;
+          best = e;
+        }
+      }
+      return best;
+    };
+    if (this.order === 'attack' && this.orderTarget && this.orderTarget.alive) return this.orderTarget;
+    if (this.order === 'attack') this.order = 'free';
+    const leaderActive = leader.alive && !game.playerInOwnHangar;
+    if (this.order === 'cover' && leaderActive) {
+      // Gegner, die den Anführer bedrohen – sonst nur, wer diesen Flügelmann selbst angreift
+      return nearestTo(leader.pos, 900, (e) => e.target === leader) || nearestTo(this.pos, 600, (e) => e.target === this);
+    }
+    if (this.order === 'defend' && game.station && game.station.alive) {
+      return nearestTo(game.station.center, 2200) || nearestTo(this.pos, 1200);
+    }
+    // Frei angreifen: Angreifer der Station und Verfolger des Anführers zuerst, sonst nächster Gegner
+    const threatToStation = game.station && game.station.alive ? nearestTo(game.station.center, 1100) : null;
+    const threatToLeader = leader.alive ? nearestTo(leader.pos, 700, (e) => e.target === leader) : null;
+    // Gegner in unmittelbarer Nähe zuerst (nicht quer über das Schlachtfeld jagen)
+    const close = nearestTo(this.pos, 900);
+    if (close) return close;
+    const near = nearestTo(this.pos, 3200);
+    const cands = [threatToLeader, threatToStation, near].filter(Boolean);
+    // Nicht alle auf dasselbe Ziel: nach Index verteilen
+    return cands.length ? cands[this.index % cands.length] : null;
+  }
+
+  update(dt, game) {
+    const W = CONFIG.wingman;
+    const desired = _v2;
+    const leader = game.player;
+    this.timer -= dt;
+    this.fireCd -= dt;
+    this.evadeCd -= dt;
+    this.evadeTimer -= dt;
+    this.mergeTimer -= dt;
+    this.retarget = (this.retarget || 0) - dt;
+    this.canFire = false;
+    let speed = this.cruise;
+
+    if (this.mode === 'docked') {
+      this.updateEngines();
+      return;
+    }
+    if (this.mode === 'launchWait') {
+      if (this.timer <= 0) {
+        this.mode = 'launch';
+        this.timer = 5;
+      }
+      this.updateEngines();
+      return;
+    }
+    if (this.mode === 'launch') {
+      // Geradeaus aus dem Hangar
+      desired.copy(this.launchDir);
+      speed = W.speed;
+      this.speed = Math.min(this.speed + 35 * dt, W.speed);
+      if (this.timer <= 0 && !game.carrier.inHangar(this.pos)) this.mode = 'fly';
+      this.fwd.copy(this.launchDir);
+      this.vel.copy(this.fwd).multiplyScalar(this.speed);
+      this.pos.addScaledVector(this.vel, dt);
+      this.mesh.updateMatrixWorld();
+      this.updateEngines();
+      this.updateFoil(dt, 0);
+      return;
+    }
+
+    // Ausweichen, wenn verfolgt
+    if (this.evadeTimer <= 0 && Math.random() < dt * 1.2 && this.threatenedBy(game.fighters)) this.startEvade();
+    if (this.retarget <= 0 || !this.target || !this.target.alive) {
+      // Ein Jäger im Kurvenkampf wird gehalten, statt ständig das Ziel zu wechseln
+      const cur = this.target;
+      const keep = cur && cur.alive && cur.type === 'fighter' && cur.pos.distanceTo(this.pos) < 1000 && (this.order !== 'attack' || cur === this.orderTarget);
+      if (!keep) this.target = this.chooseTarget(game);
+      this.retarget = 2 + Math.random() * 1.5;
+    }
+    const t = this.target;
+    if (this.evadeTimer > 0) {
+      desired.copy(this.evadeDir);
+      speed = this.maxSpeed;
+    } else if (t && t.type === 'fighter') {
+      speed = this.pursue(t, desired, dt);
+      if (this.canFire && this.fireCd <= 0) {
+        this.fireCd = W.fireCooldown * (0.8 + Math.random() * 0.5);
+        const dist = t.pos.distanceTo(this.pos);
+        _v3.copy(t.pos).addScaledVector(t.vel, dist / CONFIG.laser.speed).sub(this.pos).normalize();
+        this.fireAt(game, _v3, game.wingLasers, W.laserDamage, CONFIG.laser.speed);
+      }
+    } else if (t) {
+      // Großes Ziel (Turm, Teilsystem): Anflug, Feuer, Abflug
+      const p = t.getWorldPos(_v4);
+      speed = this.strafe(p, desired, (t.radius || 10) + 40);
+      if (this.canFire && this.fireCd <= 0) {
+        this.fireCd = W.fireCooldown;
+        this.fireAt(game, _v3.subVectors(p, this.pos).normalize(), game.wingLasers, W.laserDamage, CONFIG.laser.speed);
+      }
+    } else if (leader.alive && !game.playerInOwnHangar) {
+      // Formation halten
+      const off = FORMATION[this.index % FORMATION.length];
+      const slot = _v3.set(off[0], off[1], off[2]).applyQuaternion(leader.quat).add(leader.pos);
+      const lf = leader.forward(_v4);
+      slot.addScaledVector(lf, 40); // etwas vorausschauen
+      const to = slot.sub(this.pos);
+      const d = to.length();
+      desired.copy(to).divideScalar(d || 1);
+      if (d < 60) desired.lerp(lf, 1 - d / 60).normalize();
+      const along = to.dot(lf);
+      // Weit zurück: mit Nachbrenner aufschließen
+      this.catchUp = d > 250;
+      speed = THREE.MathUtils.clamp(leader.speed + along * 0.6, 20, this.catchUp ? CONFIG.player.boostSpeed : this.maxSpeed);
+      if (leader.boosting) speed = Math.max(speed, leader.speed);
+    } else {
+      // Kein Anführer: Station oder Träger umkreisen
+      const c = game.station && game.station.alive ? game.station.center : game.carrier.center;
+      _v3.subVectors(c, this.pos);
+      desired.copy(_v3).normalize();
+      if (_v3.length() < 900) desired.cross(UP).normalize();
+    }
+    this.avoid(desired, game, null, game.wingmen);
+    // Nicht zu dicht an den Anführer
+    if (leader.alive) {
+      _v3.subVectors(this.pos, leader.pos);
+      const d = _v3.length();
+      if (d < 18 && d > 0.01) desired.addScaledVector(_v3, 1 / d).normalize();
+    }
+    const fast = leader.boosting || (this.catchUp && !t && this.evadeTimer <= 0);
+    if (t || this.evadeTimer > 0) this.catchUp = false;
+    this.move(desired, Math.min(speed, fast ? CONFIG.player.boostSpeed : this.maxSpeed), dt, game, this.evadeTimer > 0 ? 1.25 : 1);
+    this.updateEngines();
+    // Flügel: im Kampf offen, bei schnellem Formationsflug geschlossen
+    this.updateFoil(dt, t || this.evadeTimer > 0 ? 1 : leader.boosting ? 0 : 1);
+    // Schild regeneriert
+    if (game.time - this.lastHit > 3) this.shield = Math.min(W.shield, this.shield + 10 * dt);
+    this.hp = Math.max(0, this.shield) + Math.max(0, this.hull);
+  }
+
+  updateFoil(dt, target) {
+    const ud = this.mesh.userData;
+    if (!ud.setFoil) return;
+    const step = 1.6 * dt;
+    ud.foil += Math.max(-step, Math.min(step, target - ud.foil));
+    ud.setFoil(ud.foil * ud.foil * (3 - 2 * ud.foil));
+  }
+
+  dispose() {
     if (!this.wrecked) this.scene.remove(this.mesh);
   }
 }
@@ -373,7 +820,7 @@ export class Turret {
     this.mesh = buildTurret();
     this.mesh.position.set(...mount.pos);
     this.mesh.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...mount.up));
-    // Türme 1,5-mal so groß wie das Modell – unabhängig von der Skalierung des Kreuzers
+    // Türme 1,5-mal so groß wie das Modell – unabhängig von der Skalierung des Zerstörers
     const k = 1.5;
     this.mesh.scale.setScalar(k / cruiser.group.scale.x);
     cruiser.group.add(this.mesh);
@@ -408,14 +855,21 @@ export class Turret {
 
   update(dt, game) {
     if (!this.alive) return;
-    const player = game.player;
     this.cd -= dt;
-    if (!player.alive || game.playerInOwnHangar) return;
-    const dist = this.worldPos.distanceTo(player.pos);
-    if (dist > CONFIG.cruiser.turretRange) return;
+    // Ziel: nächster eigener Jäger (Spieler oder Flügelmann) in Reichweite
+    let tgt = null;
+    let dist = CONFIG.cruiser.turretRange;
+    for (const f of game.friendlies()) {
+      const d = this.worldPos.distanceTo(f.pos);
+      if (d < dist) {
+        dist = d;
+        tgt = f;
+      }
+    }
+    if (!tgt) return;
     // Vorhaltepunkt
     const tLead = dist / 420;
-    const aim = _v1.copy(player.pos).addScaledVector(player.vel, tLead * 0.85);
+    const aim = _v1.copy(tgt.pos).addScaledVector(tgt.vel, tLead * 0.85);
     const local = _v2.copy(aim).applyMatrix4(this.inv);
     local.y -= 5;
     const head = this.mesh.userData.head;
@@ -479,18 +933,68 @@ export class Reactor {
   }
 }
 
-// ---------- Kampfkreuzer ----------
+// ---------- Angreifbare Teilsysteme der Zerstörer (Schildgeneratoren, Brücke, Hangar) ----------
+const SUB_INFO = {
+  shield: { name: 'Schildgenerator', hp: () => CONFIG.cruiser.shieldGenHp },
+  bridge: { name: 'Brücke', hp: () => CONFIG.cruiser.bridgeHp },
+  hangar: { name: 'Hangar', hp: () => CONFIG.cruiser.hangarHp },
+};
+export class Subsystem {
+  constructor(cruiser, kind, data) {
+    this.cruiser = cruiser;
+    this.type = 'subsystem';
+    this.kind = kind;
+    this.name = SUB_INFO[kind].name + ' · ' + cruiser.name;
+    this.object = data.object || null;
+    this.local = (data.center && data.center.isVector3 ? data.center.clone() : new THREE.Vector3(...(data.center || [0, 0, 0])));
+    this.radius = (data.radius || 10) * cruiser.group.scale.x;
+    this.hp = SUB_INFO[kind].hp();
+    this.maxHp = this.hp;
+    this.alive = true;
+    this.worldPos = new THREE.Vector3();
+    this.refresh();
+  }
+
+  refresh() {
+    this.worldPos.copy(this.local).applyMatrix4(this.cruiser.group.matrixWorld);
+  }
+
+  getWorldPos(out) {
+    return out.copy(this.worldPos);
+  }
+
+  // Die Brücke ist geschützt, solange ein Schildgenerator arbeitet
+  get shielded() {
+    return this.kind === 'bridge' && this.cruiser.shieldGens.some((s) => s.alive);
+  }
+
+  damage(n, game, fromPlayer = true) {
+    if (!this.alive || !this.cruiser.alive || this.cruiser.dying) return;
+    if (this.shielded) {
+      if (fromPlayer) game.hud.message('Brücke ist abgeschirmt – zerstöre zuerst beide Schildgeneratoren (Kuppeln)!', 2, 'warn', 'bridgeShield');
+      return;
+    }
+    this.hp -= n;
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.alive = false;
+      game.onSubsystemDestroyed(this);
+    }
+  }
+}
+
+// ---------- Zerstörer ----------
 export class Cruiser {
   constructor(scene, group, index) {
     this.scene = scene;
     this.group = group;
     this.index = index;
     this.type = 'cruiser';
-    this.name = 'Kampfkreuzer ' + ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'][index % 5];
+    this.name = 'Zerstörer ' + ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'][index % 5];
     scene.add(group);
     this.hull = new StaticHull(group);
     this.center = this.hull.center;
-    this.radius = 60 * group.scale.x;
+    this.radius = group.userData.radius * group.scale.x * 0.35;
     this.wreck = false;
     this.hp = CONFIG.cruiser.hullHp;
     this.maxHp = this.hp;
@@ -502,6 +1006,13 @@ export class Cruiser {
     this.turrets = group.userData.turretMounts.map((m) => new Turret(this, m));
     this.reactor = new Reactor(this);
     group.updateMatrixWorld(true);
+    // Teilsysteme (Brücke nur angreifbar, wenn beide Schildgeneratoren zerstört sind)
+    const ss = group.userData.subsystems || {};
+    this.shieldGens = (ss.shieldGens || []).map((d) => new Subsystem(this, 'shield', d));
+    this.bridge = ss.bridge ? new Subsystem(this, 'bridge', ss.bridge) : null;
+    this.hangarSys = ss.hangarSystem ? new Subsystem(this, 'hangar', ss.hangarSystem) : null;
+    this.subsystems = [...this.shieldGens, this.bridge, this.hangarSys].filter(Boolean);
+    this.hangarDestroyed = false;
     for (const t of this.turrets) t.refresh();
     this.reactor.refresh();
   }
@@ -557,14 +1068,14 @@ export class Cruiser {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = CONFIG.cruiser.spawnInterval * (0.8 + Math.random() * 0.4);
-      if (this.fighters.size < CONFIG.cruiser.maxFightersPerCruiser && game.fighters.length < CONFIG.cruiser.maxFightersTotal) {
+      if (!this.hangarDestroyed && this.fighters.size < CONFIG.cruiser.maxFightersPerCruiser && game.fighters.length < CONFIG.cruiser.maxFightersTotal) {
         game.spawnFighter(this);
       }
     }
   }
 }
 
-// Manövrierunfähiges Wrack eines Kreuzers (nach Zerstörung des Reaktors): treibt, brennt, und stürzt in
+// Manövrierunfähiges Wrack eines Zerstörers (nach Zerstörung des Reaktors): treibt, brennt, und stürzt in
 // die Atmosphäre, wenn es zu nah am Planeten ist. Sonst bricht es nach einiger Zeit auseinander.
 Cruiser.prototype.becomeWreck = function (game) {
   this.alive = false;
@@ -576,6 +1087,7 @@ Cruiser.prototype.becomeWreck = function (game) {
   this.vel = new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4);
   this.tumble = new THREE.Vector3((Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006, (Math.random() - 0.5) * 0.01);
   for (const t of this.turrets) t.alive = false;
+  for (const s of this.subsystems) s.alive = false;
   // Lichter aus: Triebwerke, Hangarrahmen, Fenster
   this.materials = new Set();
   this.group.traverse((o) => {
@@ -797,5 +1309,65 @@ export class Missile {
 
   dispose() {
     this.scene.remove(this.mesh);
+  }
+}
+
+// ---------- Raumstation (muss verteidigt werden) ----------
+export class Station {
+  constructor(scene, group) {
+    this.scene = scene;
+    this.group = group;
+    scene.add(group);
+    group.updateMatrixWorld(true);
+    this.hull = new StaticHull(group);
+    this.center = this.hull.center;
+    this.type = 'station';
+    this.name = 'Raumstation Kranich';
+    this.size = group.userData.radius * group.scale.x * 0.75;
+    this.radius = this.size;
+    this.hp = CONFIG.station.hp;
+    this.maxHp = this.hp;
+    this.alive = true;
+    this.vel = new THREE.Vector3();
+    this.rotors = group.userData.rotors || [];
+    this.fires = [];
+    this.lastWarn = -99;
+  }
+
+  get pos() {
+    return this.center;
+  }
+
+  getWorldPos(out) {
+    return out.copy(this.center);
+  }
+
+  damage(n, game, at) {
+    if (!this.alive) return;
+    this.hp -= n;
+    // Brandherde an Trefferstellen
+    if (at && this.fires.length < 14 && Math.random() < 0.04) {
+      const sp = glowSprite(0xff7a2a, 25 + Math.random() * 25);
+      sp.position.copy(this.group.worldToLocal(at.clone()));
+      this.group.add(sp);
+      this.fires.push(sp);
+    }
+    if (game.time - this.lastWarn > 12) {
+      this.lastWarn = game.time;
+      game.hud.message('Die Station wird angegriffen! (' + Math.max(0, Math.round((100 * this.hp) / this.maxHp)) + ' %)', 2.5, 'alert');
+      game.audio.alarm();
+    }
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.alive = false;
+      game.onStationDestroyed(this);
+    }
+  }
+
+  update(dt) {
+    this.rotors.forEach((r, i) => {
+      r.rotation.y += dt * (i % 2 ? -0.02 : 0.025);
+    });
+    for (const f of this.fires) f.material.opacity = 0.5 + Math.random() * 0.5;
   }
 }

@@ -21,8 +21,10 @@
 
     <div id="top-bar">
       <div>PUNKTE <b id="score">0</b></div>
-      <div>KREUZER <b id="cruisers-left">3 / 3</b></div>
-      <div>JÄGER <b id="fighters-count">0</b></div>
+      <div>ZERSTÖRER <b id="cruisers-left">3 / 3</b></div>
+      <div>FEINDJÄGER <b id="fighters-count">0</b></div>
+      <div>STAFFEL <b id="squad-count">4</b> <span id="squad-order"></span></div>
+      <div>STATION <b id="station-hp">100 %</b></div>
       <div>LEBEN <b id="lives" class="lives"></b></div>
     </div>
     <div id="status"></div>
@@ -32,7 +34,7 @@
       <div class="label">SCHILD</div><div class="bar"><div id="bar-shield" class="fill shield"></div></div>
       <div class="label">RUMPF</div><div class="bar"><div id="bar-hull" class="fill hull"></div></div>
       <div class="label">BOOST</div><div class="bar"><div id="bar-boost" class="fill boost"></div></div>
-      <div class="label">SCHUB · <span id="speed">0</span> m/s</div><div class="bar"><div id="bar-throttle" class="fill throttle"></div></div>
+      <div class="label">SCHUB · <span id="speed">0</span> m/s</div><div class="bar throttle-bar"><div class="sweet" title="Kurvenbereich"></div><div id="bar-throttle" class="fill throttle"></div></div>
     </div>
 
     <div id="panel-right" class="panel">
@@ -49,13 +51,44 @@
     </div>
 
     <canvas id="radar" width="190" height="190"></canvas>
+    <div id="brackets"></div>
+    <!-- Holografische Cockpit-Anzeige (nur Cockpit-Perspektive), nach Vorlage templates/Cockpit View.jpg -->
+    <div id="holo">
+      <svg id="holo-svg" viewBox="0 0 1000 600" preserveAspectRatio="xMidYMid meet">
+        <g class="arc-left">
+          <path class="arc-bg" d="M 392 238 A 120 120 0 0 0 392 372" />
+          <path id="holo-shield" class="arc-fill shield" pathLength="100" d="M 392 372 A 120 120 0 0 1 392 238" />
+          <text x="356" y="302" class="holo-label" text-anchor="end">SCHILD</text>
+          <path d="M 360 297 L 372 297" class="holo-line" />
+          <text x="378" y="381" class="holo-label" text-anchor="end">TEMPO</text>
+          <text id="holo-speed" x="378" y="400" class="holo-value" text-anchor="end">0</text>
+        </g>
+        <g class="arc-right">
+          <path class="arc-bg" d="M 608 238 A 120 120 0 0 1 608 372" />
+          <path id="holo-hull" class="arc-fill hull" pathLength="100" d="M 608 372 A 120 120 0 0 0 608 238" />
+          <text x="644" y="302" class="holo-label">RUMPF</text>
+          <path d="M 628 297 L 640 297" class="holo-line" />
+          <text id="holo-weapons" x="636" y="372" class="holo-label">PLASMAKANONEN</text>
+          <text id="holo-weapons-state" x="636" y="391" class="holo-value">[BEREIT]</text>
+          <text id="holo-foils" x="702" y="416" class="holo-small">S-FLÜGEL:</text>
+          <text id="holo-foils-state" x="702" y="431" class="holo-small">ANGRIFFSSTELLUNG</text>
+          <path d="M 664 446 L 684 434 L 698 434" class="holo-line" />
+        </g>
+        <g class="reticle">
+          <path d="M 474 284 L 474 276 L 482 276 M 518 276 L 526 276 L 526 284 M 526 316 L 526 324 L 518 324 M 482 324 L 474 324 L 474 316" />
+          <circle cx="500" cy="300" r="11" />
+          <path d="M 500 283 L 500 292 M 500 308 L 500 317 M 483 300 L 492 300 M 508 300 L 517 300" />
+        </g>
+      </svg>
+    </div>
   </div>
 
   <!-- Hauptmenü -->
   <div id="main-menu" class="menu">
     <h1>SPACE <span>RANGERS</span></h1>
-    <p class="subtitle">Starte aus dem Hangar des Trägers <i>Bastion</i>, vernichte die feindlichen Kampfjäger
-      und Kampfkreuzer. Fliege in die Hangars der Kreuzer und zerstöre ihre Reaktoren mit Raketen!</p>
+    <p class="subtitle">Führe die Staffel <i>Falke</i> aus dem Hangar des Trägers <i>Bastion</i>, verteidige die Raumstation
+      und vernichte die feindlichen Zerstörer: Reaktor im Hangar mit Raketen – oder erst die Schildgeneratoren, dann die Brücke.<br>
+      Staffelbefehle: <b>G</b> mein Ziel angreifen (ohne Ziel: freie Jagd) · <b>H</b> Formation/Deckung · <b>R</b> Station verteidigen</p>
     <div class="buttons">
       <button id="btn-start" class="primary">Einsatz starten</button>
       <button id="btn-admin-main">Admin-Bereich (Steuerung &amp; Einstellungen)</button>

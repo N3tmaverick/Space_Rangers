@@ -1,8 +1,9 @@
 # Space Rangers
 
 Weltraum-Kampfspiel im Browser, gebaut mit [three.js](https://threejs.org).
-Du bist Space Ranger: Starte mit deinem Jäger *Falke* aus dem Hangar des Trägers *Bastion*,
-vernichte die feindlichen *Krait*-Jäger und die drei Kampfkreuzer.
+Du bist Space Ranger und Anführer der Staffel *Falke*: Starte mit deinem Jäger und vier Flügelmännern aus dem
+Hangar des Trägers *Bastion*, verteidige die Raumstation gegen die *Blutfalke*-Jäger und -Bomber und vernichte die
+drei feindlichen Zerstörer.
 
 ## Spielen
 
@@ -17,18 +18,34 @@ npm start          # baut das Spiel und startet http://localhost:8080
 
 ## Spielprinzip
 
-- Du startest im Hangar des eigenen Trägers. Gib Schub und fliege aus der Öffnung.
-- Rund um dich liegen feindliche Kampfkreuzer. Aus ihren Hangars (rot beleuchtete Öffnung) starten laufend Jäger.
-- Die Kreuzer haben **Geschütztürme**, die mit Lasern auf dich schießen. Türme kannst du abschießen.
+- Du startest im Hangar des eigenen Trägers, zusammen mit **vier Flügelmännern** (Falke 2–5). Gib Schub und fliege
+  aus der Öffnung – die Staffel startet hinter dir und fliegt in V-Formation mit. Du bist der Staffelführer:
+  - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
+  - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
+  - **R** – Station verteidigen: die Staffel jagt die Angreifer der Station
+  Gefallene Flügelmänner kehren nicht zurück. Ist der Anführer im Hangar oder abgeschossen, kämpft die Staffel frei.
+- **Raumstation verteidigen:** Die feindlichen Bomber fliegen Angriffe auf die Raumstation (Anzeige *STATION* oben).
+  Fällt die Station, ist die Mission gescheitert.
+- **Zerstörer:** Drei feindliche Zerstörer (~2,6 km lang) liegen im Gefechtsfeld. Aus ihrem Hangar an der Unterseite
+  (rot beleuchtete Öffnung) starten laufend Jäger, ihre **Geschütztürme** schießen mit Lasern. Türme kannst du abschießen.
 - **Waffen:** Laser (unbegrenzt, können überhitzen) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
 - **Aufmunitionieren:** Fliege zurück in den Hangar des Trägers. Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
-- **Kreuzer zerstören:** Fliege in den Hangar eines Kreuzers. Dort sind nur Raketen einsetzbar. Zwei Raketentreffer
-  auf den Reaktorkern bringen den Kreuzer zur Explosion – verlasse den Hangar rechtzeitig!
-  (Von außen ist der Rumpf nur extrem langsam zu beschädigen.)
-- Sieg, wenn alle Kreuzer zerstört sind. Du hast 3 Leben.
+- **Zerstörer vernichten – zwei Wege:**
+  1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab; danach ist die
+     **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
+  2. **Reaktor:** Fliege in den Hangar. Dort sind nur Raketen einsetzbar. Zwei Raketentreffer auf den Reaktorkern
+     bringen den Zerstörer zur Explosion – verlasse den Hangar rechtzeitig!
+  - Zusätzlich lässt sich das **Hangarsystem** (Leitstrahl-Anlage an der Hangaröffnung) zerstören – dann starten
+    dort keine Jäger mehr. Alle Teilsysteme lassen sich mit T als Ziel erfassen.
+  (Der Rumpf selbst ist nur extrem langsam zu beschädigen.)
+- Sieg, wenn alle Zerstörer vernichtet sind und die Station steht. Du hast 3 Leben.
+- **Dogfights:** Jäger fliegen mit ~80–115 m/s statt aneinander vorbeizurasen. Am wendigsten ist dein Jäger im
+  mittleren Schubbereich (35–65 %, auf der Schubanzeige markiert) – mit Vollschub oder Boost wird der Kurvenradius
+  größer. Gegner setzen sich hinter dich, passen die Geschwindigkeit an, drehen bei Frontalbegegnungen seitlich ab
+  und brechen aus, wenn du sie verfolgst.
 - **Planet:** Das Gefecht findet knapp über der Atmosphäre eines erdgroßen Planeten statt (Radius 6371 km,
   Atmosphärenobergrenze 100 km). Wer in die Atmosphäre eintaucht, bekommt Hitzeschaden – steig wieder auf!
-- **Manövrierunfähige Schiffe:** Ein Kreuzer ohne Reaktor bleibt als brennendes Wrack zurück. Abgeschossene Jäger
+- **Manövrierunfähige Schiffe:** Ein Zerstörer ohne Reaktor bleibt als brennendes Wrack zurück. Abgeschossene Jäger
   trudeln teilweise brennend weiter. Ist ein Wrack zu nah am Planeten (weniger als 1,9 km über der Atmosphäre),
   stürzt es ab, glüht beim Wiedereintritt auf und verglüht. Weiter oben bricht es nach einiger Zeit auseinander.
 
@@ -46,6 +63,9 @@ npm start          # baut das Spiel und startet http://localhost:8080
 | Rakete | F oder K | X |
 | Nächstes Ziel | T | Y |
 | Kamera (Verfolger / Cockpit-Innenansicht) | V | B |
+| Staffel: mein Ziel angreifen / freie Jagd | G | Steuerkreuz ↑ |
+| Staffel: Formation / Deckung | H | Steuerkreuz ↓ |
+| Staffel: Station verteidigen | R | Steuerkreuz ← |
 | Pause | Esc oder P | Start |
 
 Alle Tasten und Gamepad-Tasten/-Achsen sind im **Admin-Bereich** (Hauptmenü oder Pause) frei belegbar:
@@ -55,24 +75,30 @@ Alles wird im Browser gespeichert (localStorage).
 
 ## Grafik
 
-- **Maßstab (1 Einheit = 1 m):** Jäger ~13 m, Träger *Bastion* ~800 m, Kampfkreuzer ~1,45 km – ein Kreuzer ist
-  über 100-mal so lang wie ein Jäger. Werte in `src/config.js` (`scale`).
+- **Maßstab (1 Einheit = 1 m):** Jäger ~12,5 m, Träger *Bastion* ~950 m, Raumstation ~700 m Durchmesser,
+  Zerstörer ~2,6 km – ein Zerstörer ist rund 200-mal so lang wie ein Jäger. Werte in `src/config.js` (`scale`).
 - **Planet in Erdgröße** direkt unter dem Gefechtsfeld, als Shader per Strahlschnitt gerendert: Kontinente, Ozeane mit
   Sonnenglanz, Wolken, Polkappen, Städte auf der Nachtseite, Dunst und leuchtender Atmosphärensaum am gekrümmten Horizont.
 - **Fenster:** Rumpftexturen mit echten Fenstern in Deckreihen – Rahmen, dunkles Glas mit Spiegelung, Sprossen und
   warmes oder kühles Innenlicht (manche Fenster dunkel). Dazu Relief (Plattenfugen, Nieten, Lüftungsgitter) und
-  glatte Glasflächen. Brückenfenster der Kreuzer und Gewächshaus-Scheiben des Trägers als gerahmte Scheibenreihen.
-- **Cockpit-Innenansicht** (Taste V): Armaturenbrett mit drei Live-Anzeigen (Systeme, Radar mit Höhe über der
-  Atmosphäre, Flug/Waffen/Ziel), Seitenkonsolen mit beleuchteten Schaltern, Haubenrahmen und leicht spiegelndes Glas.
-  Nase und Flügelkanonen des eigenen Jägers bleiben sichtbar.
-- **Schiffe nach den Vorlagen in `templates/`:** Der eigene Jäger *Falke* ist ein Jäger mit X-Flügeln, vier
-  Triebwerken an den Flügelwurzeln und Kanonen an den Flügelspitzen (weiß mit orangen und blaugrauen Markierungen).
-  Beim Boost und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
-  Die feindlichen *Krait*-Jäger haben dieselbe Bauform in dunkler Lackierung mit roten Akzenten.
-  Die Kampfkreuzer haben einen Keilrumpf mit gestuftem Aufbau, einen Brückenturm mit zwei Kuppeln und
-  drei große und vier kleine Triebwerke. Der Träger *Bastion* hat einen weißen, glatt gerundeten, langgestreckten
-  Rumpf mit abgerundetem Bug (darin der Hangar), feinen Fensterreihen, Gewächshaus-Verglasung und Glaskuppel auf dem
-  Oberdeck, Gitter-Andockrahmen und zwei großen Triebwerksgondeln an geschwungenen Auslegern.
+  glatte Glasflächen. Brückenfenster der Zerstörer und Gewächshaus-Scheiben des Trägers als gerahmte Scheibenreihen.
+- **Cockpit-Innenansicht** (Taste V) nach `templates/Cockpit View.jpg`: gewölbter Haubenrahmen aus Profilträgern,
+  Armaturenbrett mit drei Live-Anzeigen (Ziel, Radar-Globus, Systeme), Warnleuchten, Seitenkonsolen mit beleuchteten
+  Schaltern, Rundinstrument, Schubhebel und Steuerknüppel mit behandschuhten Händen, die sich mit Schub und
+  Steuereingaben bewegen. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
+  S-Flügel-Stellung. Nase und Flügel des eigenen Jägers bleiben sichtbar.
+- **Zielmarkierungen:** rote Eckklammern um Feindjäger in der Nähe, blaue Klammern mit Rufzeichen um die Flügelmänner.
+- **Schiffe nach den Vorlagen in `templates/`:**
+  - Eigener Jäger *Falke* (`src/models/fighter.js`): X-Flügel mit vier Triebwerken an den Flügelwurzeln und Kanonen an
+    den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
+    und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
+  - Feindjäger *Blutfalke* (`src/models/enemyFighter.js`): roter Delta-Flügler mit Leuchtlinien, Doppelleitwerk,
+    zwei Lufteinlässen, Waben-Heck mit vier Düsen und vier Kanonen.
+  - Zerstörer (`src/models/destroyer.js`): Keilrumpf mit Seitengraben, gestuften Terrassen, Brückenturm mit zwei
+    Schild-Kuppeln, Hangar an der Unterseite mit Reaktor und Leitstrahl-Anlage, drei große und vier kleine Triebwerke.
+  - Träger *Bastion* (`src/models/carrier.js`): weißer, geschichteter Rumpf mit Fensterbändern, großem Gewächshaus,
+    Glaskuppel, Gitter-Andockrahmen, Hangar im Bug mit fünf Startplätzen und Triebwerksgondeln an Auslegern.
+  - Raumstation (`src/models/station.js`): zentraler Turm mit sechs rotierenden Ringen, Andockarmen und Lichtern.
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.
@@ -101,8 +127,9 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `index.html`, `style.css` | Seite, HUD, Menüs, Admin-Bereich |
 | `src/main.js` | Einstiegspunkt, Spielschleife |
 | `src/game.js` | Spielwelt, Kollisionen, Waffen, Kamera, Spielzustand |
-| `src/entities.js` | Spieler, Jäger, Kreuzer, Geschütztürme, Reaktor, Raketen, Wracks |
-| `src/models.js` | Prozedurale Schiffsmodelle (nach `templates/`), Texturen, Cockpit |
+| `src/entities.js` | Spieler, KI-Flug (Dogfight), Feindjäger, Flügelmänner, Zerstörer mit Teilsystemen, Station, Türme, Reaktor, Raketen, Wracks |
+| `src/models.js` | Gemeinsame Modell-Helfer, Texturen, Cockpit, Geschütztürme, Raketen |
+| `src/models/*.js` | Prozedurale Modelle nach `templates/`: Jäger, Feindjäger, Zerstörer, Träger, Raumstation |
 | `src/effects.js` | Explosionen, Laser, Weltraumkulisse, Boost-Effekte |
 | `src/planet.js` | Planet (Shader), Höhe über der Atmosphäre |
 | `src/hud.js` | HUD, Radar, Zielerfassung, Menüs |

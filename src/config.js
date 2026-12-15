@@ -1,14 +1,19 @@
 // Zentrale Spielkonfiguration – Werte hier anpassen, um das Balancing zu ändern.
 
 export const CONFIG = {
+  // Flugmodell für Kurvenkämpfe: moderate Geschwindigkeiten, enge Kurven. Am wendigsten ist der Jäger bei
+  // mittlerem Schub (Kurvenbereich, im HUD grün markiert) – bei Vollschub und Boost werden die Kurven weiter.
   player: {
-    maxSpeed: 120,
-    boostSpeed: 210,
-    accel: 70,
-    pitchRate: 1.5,
-    yawRate: 1.0,
-    rollRate: 2.6,
-    radius: 3,
+    maxSpeed: 95,
+    boostSpeed: 175,
+    accel: 48,
+    pitchRate: 1.9,
+    yawRate: 1.3,
+    rollRate: 2.8,
+    sweetSpot: [0.35, 0.65], // Schubbereich mit voller Wendigkeit
+    turnAtFull: 0.72, // Wendigkeit bei Vollschub
+    turnAtBoost: 0.5, // Wendigkeit im Boost
+    radius: 4,
     shieldMax: 100,
     hullMax: 100,
     shieldRegenDelay: 3,
@@ -20,8 +25,8 @@ export const CONFIG = {
   },
   laser: {
     fireRate: 8, // Schuss pro Sekunde
-    speed: 650,
-    life: 1.3,
+    speed: 700,
+    life: 1.4,
     damage: 10,
     heatPerShot: 4,
     coolRate: 28,
@@ -37,17 +42,40 @@ export const CONFIG = {
   },
   enemyFighter: {
     hp: 40,
-    speed: 95,
-    turnRate: 1.7,
-    fireRange: 320,
-    fireCooldown: 0.55,
+    speed: 82, // Reisegeschwindigkeit; im Kurvenkampf passen sie sich dem Ziel an
+    maxSpeed: 100,
+    turnRate: 1.85, // rad/s – etwa so wendig wie der Spieler im Kurvenbereich
+    fireRange: 480,
+    fireCooldown: 0.5,
+    laserSpeed: 520,
     laserDamage: 5,
-    radius: 3.5,
+    radius: 5.5,
     score: 100,
+    bomberShare: 0.35, // Anteil der Jäger, die die Station angreifen
   },
-  // Maßstab: 1 Einheit = 1 m. Jäger ~13 m, Kreuzer ~1,45 km, Träger ~800 m.
+  // Eigene Staffel: 4 Flügelmänner starten mit dem Spieler (Anführer) aus dem Träger
+  wingman: {
+    count: 4,
+    shield: 90,
+    hull: 100,
+    speed: 88,
+    maxSpeed: 115,
+    turnRate: 1.9,
+    fireRange: 450,
+    fireCooldown: 0.42,
+    laserDamage: 10,
+    radius: 4.5,
+    callsigns: ['Falke 2', 'Falke 3', 'Falke 4', 'Falke 5'],
+  },
+  // Raumstation, die verteidigt werden muss
+  station: {
+    hp: 6000,
+    laserMul: 2, // Treffer feindlicher Laser auf die Station zählen doppelt
+    position: [-1300, -260, -1500],
+  },
+  // Maßstab: 1 Einheit = 1 m. Jäger ~12,5 m, Träger ~950 m, Zerstörer ~2,6 km, Station ~700 m.
   scale: {
-    cruiser: 2.5, // Modell (580 Einheiten lang) × 2,5
+    cruiser: 4.0, // Zerstörer-Modell (~600 Einheiten lang) × 4
     carrier: 1.6, // Modell (~520 Einheiten lang) × 1,6
   },
   // Planet unter dem Gefechtsfeld (Erdmaße)
@@ -59,20 +87,27 @@ export const CONFIG = {
     gravity: 9.8, // m/s²
     heatDamage: 14, // Hitzeschaden je Sekunde für den Spieler in der Atmosphäre
   },
-  arenaRadius: 5500,
+  arenaRadius: 9000,
+  // Feindliche Zerstörer (Name im Code: cruiser)
   cruiser: {
     count: 3,
     hullHp: 2500,
     reactorHp: 100,
     turretHp: 30,
-    turretRange: 900,
-    turretCooldown: 1.6,
+    turretRange: 1300,
+    turretCooldown: 2.0,
     turretDamage: 7,
-    spawnInterval: 9,
-    maxFightersPerCruiser: 3,
-    maxFightersTotal: 9,
+    spawnInterval: 8,
+    maxFightersPerCruiser: 4,
+    maxFightersTotal: 12,
     score: 2500,
     turretScore: 150,
+    // Angreifbare Teilsysteme
+    shieldGenHp: 400,
+    bridgeHp: 900,
+    hangarHp: 600,
+    shieldGenScore: 300,
+    hangarScore: 500,
   },
   // Hintergrundmusik: Pfade relativ zu index.html (Leerzeichen als %20).
   // Mehrere Titel werden nacheinander, ein einzelner Titel nahtlos in Schleife abgespielt.
