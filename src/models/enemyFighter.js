@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { makeCanvas, rng, glowSprite, smoothLoft, ringAt, seRing } from '../models.js';
+import { makeCanvas, rng, glowSprite, smoothLoft, ringAt, seRing, seSideX } from '../models.js';
 
 // ---------- Grundriss (rechte Hälfte, x ≥ 0) ----------
 // Vorderkante: Nasenspitze → Rumpfkante (Chine) → geschwungener Flügel → abgerundete Spitze
@@ -45,6 +45,15 @@ function leZ(x) {
   return interp(_leDense, x);
 }
 const teZ = (x) => interp(TE_PTS, x);
+// Profil der Flügeloberseite (Anteil der halben Dicke über der Mittelebene, u = 0 Vorderkante … 1 Hinterkante)
+const W_A0 = 0.42;
+const wingFTop = (u) => (u < 0.55 ? 1 - (1 - u / 0.55) ** 2 : 1 - 0.72 * ((u - 0.55) / 0.45) ** 2);
+// Höhe der Flügeloberseite an (x, z) – für Bauteile, die bündig auf dem Flügel aufsetzen
+function wingTopY(x, z) {
+  const zl = leZ(x), zt = Math.max(zl + 0.01, teZ(x));
+  const u = Math.min(1, Math.max(0, (z - zl) / (zt - zl)));
+  return interp(YMID_PTS, x) + interp(THICK_PTS, x) * (W_A0 + (1 - W_A0) * wingFTop(u));
+}
 
 // ---------- Rumpf-Querschnitte ----------
 const NOSE_RINGS = [
@@ -88,14 +97,17 @@ const NAC_X = 1.5; // Mitte der Triebwerksgondeln
 // Gondel in zwei Lofts: Unterteil (unter dem Flügel, mit Bauch-Einlass) und
 // Oberteil (gerundeter Buckel über dem Flügel, dessen schräg gestellte Vorderkante die Rücken-Hutze bildet).
 // Beide schneiden sich innerhalb der Flügelplatte, so dass die Gondel ohne Kante aus dem Flügel wächst.
+// Das Unterteil beginnt mit gleichbleibendem Querschnitt; seine Vorderkante wird geschert (siehe BELLY), so dass
+// die Öffnung als langer, schräger Bauch-Einlass nach vorn-unten zeigt.
 const NAC_LOW = [
-  { z: -0.6, hw: 0.6, top: 0.28, bot: -0.64, n: 2.6 },
-  { z: -0.2, hw: 0.62, top: 0.5, bot: -0.76, n: 2.5 },
+  { z: -0.6, hw: 0.64, top: 0.36, bot: -0.8, n: 3.0 },
   { z: 0.4, hw: 0.66, top: 0.56, bot: -0.82, n: 2.45 },
   { z: 3.5, hw: 0.66, top: 0.56, bot: -0.78, n: 2.45 },
   { z: 4.5, hw: 0.66, top: 0.56, bot: -0.64, n: 2.45 },
   { z: 4.95, hw: 0.64, top: 0.56, bot: -0.52, n: 2.5 },
 ];
+// Stützstellen des Unterteils (dicht im gescherten Bereich, damit die Bauchlinie gleichmäßig bleibt)
+const NAC_LOW_Z = [-0.6, -0.25, 0.15, 0.6, 1.1, 1.7, 2.4, 2.95, 3.5, 4.0, 4.5, 4.95];
 const NAC_UP = [
   { z: 0.35, hw: 0.62, top: 1.5, bot: 0.25, n: 3.0 },
   { z: 0.5, hw: 0.64, top: 1.54, bot: 0.25, n: 2.9 },
@@ -107,6 +119,11 @@ const NAC_UP = [
 // Schrägstellung der Hutzen-Öffnung: Oberlippe nach hinten gezogen, Unterlippe läuft spitz nach vorn auf den
 // Flügel aus – die Öffnung zeigt schräg nach vorn-oben (z += RAKE·(y − RAKE_Y))
 const RAKE = 1.0, RAKE_Y = 1.0;
+// Asymmetrie der Hutzen-Öffnung (Vorlage): innen (zum Rumpf) läuft die Wange als Spitze weiter nach vorn,
+// außen ist die Öffnung zurückgesetzt (z += SKEW·(x − NAC_X))
+const SKEW_UP = 0.32;
+// Bauch-Einlass: Unterlippe weit nach hinten gezogen (z += ky·(y0 − y)), Vorderkante innen vorn / außen hinten
+const BELLY = { z0: -0.6, fade: 3.2, ky: 1.5, y0: 0.56, kx: 0.8, yLo: -0.8, yHi: 0.1, below: true };
 const NOZ_X = 1.45, NOZ_Y = 0.42;
 
 // Kanonen (rechte Seite; links gespiegelt): innen unter der Rumpfkante, außen als Plasma-Pod unter dem Flügel
@@ -359,10 +376,8 @@ function enemyTextures() {
       hatch(B, 0.12, 1.5, 0.4, 2.6);
       panel(B, m([[1.1, 1.6], [1.95, 1.6], [1.95, 3.0], [1.1, 3.0]]), true);
       panel(B, m([[1.0, 3.5], [2.1, 3.5]]));
-      // Bauch-Lufteinlässe der Gondeln (trapezförmig: dunkler Rahmen, schwarze Öffnung)
-      fill(B, m([[1.12, -0.42], [1.95, -0.45], [2.25, -0.1], [2.15, 1.15], [1.85, 1.2], [1.05, 0.95]]), '#4a4a52', '#1a1a1e');
-      fill(B, m([[1.24, -0.28], [1.9, -0.3], [2.1, -0.02], [2.02, 1.0], [1.85, 1.04], [1.18, 0.84]]), '#0e0e10');
-      fill(B, m([[0.78, 4.6], [2.2, 4.6], [2.2, 5.0], [0.78, 5.0]]), '#3a3a40');
+      // (Bauch-Lufteinlässe sind Geometrie, siehe enemyGeometries)
+      fill(B,m([[0.78, 4.6], [2.2, 4.6], [2.2, 5.0], [0.78, 5.0]]), '#3a3a40');
       // Leuchtlinien entlang der Vorderkante (Lücke am Kanonen-Pylon), Positionslichter
       lit(B, m(inset(0.42, 0.48, 2.1, 3.35)));
       lit(B, m(inset(0.42, 0.48, 3.95, 5.95)));
@@ -525,16 +540,26 @@ function refine(rings, k = 3) {
   return sm;
 }
 const loft = (rings, cx = 0, opts = {}) => smoothLoft(rings, opts).translate(cx, 0, 0);
-// Vorderkante schräg stellen (Hutzen-Öffnung): bis z0 volle Scherung, danach über `fade` m auslaufend
-function rake(geo, z0, fade) {
+// Öffnung schräg stellen: bis z0 volle Scherung, danach über `fade` m auslaufend.
+// Höhenscherung z += ky·(y0 − y) (mit below nur unterhalb von y0); Seitenscherung z += kx·(x − NAC_X)·w(y), w blendet zwischen yLo und yHi von 0 auf 1
+// (vor dem Spiegeln angewandt: innen = Richtung Rumpf liegt vorn)
+function shear(geo, z0, fade, { ky, y0, kx = 0, yLo = -99, yHi = -98, below = false }) {
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    const z = p.getZ(i), f = Math.min(1, Math.max(0, 1 - (z - z0) / fade));
-    p.setZ(i, z + RAKE * (p.getY(i) - RAKE_Y) * f);
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const f = Math.min(1, Math.max(0, 1 - (z - z0) / fade));
+    let w = Math.min(1, Math.max(0, (y - yLo) / (yHi - yLo)));
+    w = w * w * (3 - 2 * w);
+    const dy = below ? Math.max(0, y0 - y) : y0 - y;
+    p.setZ(i, z + (ky * dy + kx * (x - NAC_X) * w) * f);
   }
   geo.computeVertexNormals();
   return geo;
 }
+// Rücken-Hutze: Oberlippe nach hinten, Unterlippe nach vorn, innen weiter vorn als außen
+const rake = (geo, z0, fade) => shear(geo, z0, fade, { ky: -RAKE, y0: RAKE_Y, kx: SKEW_UP });
+// Bauch-Einlass (gleiche Scherung für Hülle, Rahmen und Schacht)
+const belly = (geo) => shear(geo, BELLY.z0, BELLY.fade, BELLY);
 // Rotationskörper entlang z: Profil [[r, z], ...]
 function lathe(profile, seg = 16) {
   const g = new THREE.LatheGeometry(profile.map((p) => new THREE.Vector2(p[0], p[1])).reverse(), seg);
@@ -586,11 +611,11 @@ function wingGeometry() {
   const st = [...xs.slice(1).reverse().map((x) => -x), ...xs];
   const NU = 14;
   const pos = [], idx = [];
-  const fTop = (u) => (u < 0.55 ? 1 - (1 - u / 0.55) ** 2 : 1 - 0.72 * ((u - 0.55) / 0.45) ** 2);
+  const fTop = wingFTop;
   const fBot = (u) => (u < 0.3 ? 1 - (1 - u / 0.3) ** 2.4 : 1 - 0.72 * ((u - 0.3) / 0.7) ** 2);
   const rowTop = [], rowBot = [];
   // stumpfe Vorderkante: Ober-/Unterseite beginnen versetzt, dazwischen ein dunkles Kantenband (eigene Geometrie)
-  const A0 = 0.42, B0 = 0.4;
+  const A0 = W_A0, B0 = 0.4;
   const lePos = [], leIdx = [];
   for (const sx of st) {
     const x = Math.abs(sx);
@@ -689,6 +714,44 @@ function canopyGeometry() {
   return g;
 }
 
+// Kehle Rumpf → Flügel (rechte Hälfte): Fläche, die an der Rumpfflanke steil ansetzt und tangential in die
+// Flügeloberseite ausläuft (y = Flügelhaut + h·(1 − t)^2.4) – nimmt der Draufsicht die harte Rumpfkante.
+// Läuft vorn hinter der Nase und hinten vor den Einlässen flach in den Flügel aus.
+const FILLET_H = [[-4.2, 0], [-3.6, 0.18], [-2.9, 0.36], [-2.2, 0.46], [-1.6, 0.4], [-1.15, 0.2], [-0.8, 0]];
+function filletGeometry() {
+  const bodyR = refine(BODY_RINGS, 2);
+  const NZ = 26, NX = 9;
+  const z0 = FILLET_H[0][0], z1 = FILLET_H[FILLET_H.length - 1][0];
+  const pos = [], idx = [];
+  for (let i = 0; i <= NZ; i++) {
+    const z = z0 + ((z1 - z0) * i) / NZ;
+    const h = interp(FILLET_H, z);
+    const r = ringAt(bodyR, z);
+    // Ansatz an der Rumpfflanke (knapp innerhalb), Auslauf vor dem dunklen Vorderkantenband
+    const yS = wingTopY(r.hw, z) + h;
+    const xs = seSideX(r, yS) - 0.02;
+    let xe = 6.0;
+    for (let x = xs; x < 6; x += 0.01) if (leZ(x + 0.34) > z) { xe = x; break; }
+    xe = Math.max(xs + 0.05, Math.min(xe, xs + 1.3));
+    for (let k = 0; k <= NX; k++) {
+      const t = k / NX, x = xs + (xe - xs) * t;
+      pos.push(x, wingTopY(x, z) + h * (1 - t) ** 2.4 - 0.008, z);
+    }
+  }
+  const row = NX + 1;
+  for (let i = 0; i < NZ; i++) {
+    for (let k = 0; k < NX; k++) {
+      const a = i * row + k, b = a + 1, d = a + row, c = d + 1;
+      idx.push(a, d, b, b, d, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 let _geos = null;
 function enemyGeometries() {
   if (_geos) return _geos;
@@ -728,17 +791,26 @@ function enemyGeometries() {
   // Flügel (beide Hälften in einer Platte)
   const { wing, le: wingLE } = wingGeometry();
   dark.push(wingLE);
+  // Kehle zwischen Rumpf und Flügel
+  hull.push(...both(filletGeometry()));
 
   // Triebwerksgondeln: gerundetes Unterteil mit Bauch-Einlass, darüber der Buckel mit eingelassener Hutze
-  hull.push(...both(loft(refine(NAC_LOW, 2), NAC_X, { capStart: false })));
+  hull.push(...both(belly(loft(NAC_LOW_Z.map((z) => ringAt(NAC_LOW, z)), NAC_X, { capStart: false }))));
   hull.push(...both(rake(loft(refine(NAC_UP, 2), NAC_X, { capStart: false }), 0.5, 1.0)));
-  // dunkler Einlass-Kragen vorn an der Gondel, schwarze Öffnung
-  const lip = [
-    { z: -0.66, hw: 0.64, top: 0.26, bot: -0.68, n: 2.6 },
-    { z: -0.42, hw: 0.66, top: 0.3, bot: -0.7, n: 2.6 },
-  ];
-  dark.push(...both(loft(lip, NAC_X, { capStart: false, capEnd: false })));
-  black.push(...both(seDisc(0.56, 0.38, 2.4, NAC_X, -0.2, -0.56)));
+  // Bauch-Einlass: dunkler Rahmen (Außenband + Stirnfläche), dahinter schwarzer Schacht mit Boden –
+  // alles mit derselben Scherung wie die Hülle, die Öffnung ist also echte Geometrie
+  {
+    const o = NAC_LOW[0], ins = 0.12;
+    const inner = { hw: o.hw - ins, top: 0.0, bot: o.bot + ins, n: 2.8 }; // Decke unter der Flügelhaut
+    const band = (dz, d) => ({ ...ringAt(NAC_LOW, o.z + dz), z: o.z + dz, hw: o.hw + d, top: o.top, bot: o.bot - d });
+    dark.push(...both(belly(loft([band(-0.005, 0.014), band(0.25, 0.016), band(0.5, 0.008)], NAC_X, { capStart: false, capEnd: false }))));
+    dark.push(...both(belly(loft([{ ...o, z: o.z - 0.004 }, { ...inner, z: o.z - 0.004 }], NAC_X, { capStart: false, capEnd: false }))));
+    black.push(...both(belly(loft([
+      { ...inner, z: o.z },
+      { ...inner, z: o.z + 0.7, hw: inner.hw - 0.06, bot: inner.bot + 0.12 },
+      { ...inner, z: o.z + 1.3, hw: inner.hw - 0.14, top: inner.top - 0.1, bot: inner.bot + 0.3 },
+    ], NAC_X, { capStart: false }))));
+  }
   // Rücken-Hutze: dunkler, gerundeter Rahmen (Außenband + Stirnfläche), dahinter schwarzer Schacht, dessen Boden
   // knapp über der Flügelhaut liegt (von oben sieht man in die Öffnung hinein)
   {
@@ -754,15 +826,16 @@ function enemyGeometries() {
     black.push(...both(rake(loft([{ ...inner, z: o.z }, { ...inner, z: o.z + 0.9, top: inner.top - 0.12, bot: inner.bot + 0.05 }], NAC_X, { capStart: false }), 2, 1)));
   }
   // Übergang Gondel → Flügel: rautenförmige Verkleidung mit leicht eingezogenen Flanken, die oben und unten als
-  // Kehle aus der Gondelflanke in die Flügelhaut läuft (Innenseite steckt in der Gondel)
-  hull.push(...both(loft([
+  // Kehle aus der Gondelflanke in die Flügelhaut läuft (Innenseite steckt in der Gondel); unten mitgeschert,
+  // damit sie hinter der Außenwange des Bauch-Einlasses bleibt
+  hull.push(...both(belly(loft([
     { z: 0.1, hw: 0.1, top: 0.55, bot: 0.35, n: 0.8 },
     { z: 0.6, hw: 0.6, top: 1.0, bot: -0.15, n: 0.8 },
     { z: 1.3, hw: 0.8, top: 1.15, bot: -0.3, n: 0.8 },
     { z: 3.6, hw: 0.8, top: 1.15, bot: -0.3, n: 0.8 },
     { z: 4.4, hw: 0.56, top: 1.08, bot: -0.26, n: 0.8 },
     { z: 4.9, hw: 0.36, top: 0.95, bot: -0.15, n: 0.8 },
-  ], NAC_X + 0.5)));
+  ], NAC_X + 0.5))));
 
   // Finnen: zwei Rückenfinnen schräg nach außen (~23°), zwei Bauchfinnen (~37°)
   // Umriss stark gepfeilt; Hinterkante ebenfalls nach hinten gezogen (Spitze ragt über die Düsen hinaus)

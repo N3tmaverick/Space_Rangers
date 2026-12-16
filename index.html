@@ -32,11 +32,13 @@
     <div id="missile-warn" class="hidden"></div>
     <div id="drift-ind" class="hidden">DRIFT</div>
 
-    <!-- Energieverteilung (1–4) und Täuschkörper (X) – in beiden Perspektiven sichtbar -->
+    <!-- Energieverteilung (1–4), Schildausrichtung (5/6) und Täuschkörper (X) – in beiden Perspektiven sichtbar -->
     <div id="power" class="panel">
       <div class="pw-row"><span class="pw-name">ANTRIEB</span><span class="pips" id="pw-e"></span></div>
       <div class="pw-row"><span class="pw-name">WAFFEN</span><span class="pips" id="pw-w"></span></div>
       <div class="pw-row"><span class="pw-name">SCHILDE</span><span class="pips" id="pw-s"></span></div>
+      <div class="pw-row sh"><span class="pw-name">SCHILD <b id="sh-mode">V = H</b></span>
+        <span class="shbars" title="Schild vorn / hinten"><span class="shbar" id="sh-front"><i></i></span><span class="shbar" id="sh-rear"><i></i></span></span></div>
       <div class="pw-row cm"><span class="pw-name">TÄUSCHKÖRPER</span><b id="cm-count">6</b></div>
     </div>
 
@@ -106,7 +108,7 @@
     <div class="help">
       <b>Standard-Tastatur:</b> W/S Schub · Pfeiltasten Nicken/Gieren (auch A/D) · Q/E Rollen · Shift Boost · C Bremsen ·
       Leertaste Laser · F Rakete · T Zielwechsel · V Kamera · Esc Pause<br>
-      <b>Energie:</b> 1 Antrieb · 2 Waffen · 3 Schilde · 4 ausgeglichen · <b>X</b> Täuschkörper gegen Lenkraketen · <b>Shift + C</b> Drift-Kurve<br>
+      <b>Energie:</b> 1 Antrieb · 2 Waffen · 3 Schilde · 4 ausgeglichen · <b>5 / 6</b> Schild vorn / hinten bündeln · <b>X</b> Täuschkörper gegen Lenkraketen · <b>Shift + C</b> Drift-Kurve<br>
       <b>Gamepad:</b> Linker Stick steuern · Rechter Stick Schub · LB/RB Rollen · RT Laser · X Rakete · Y Ziel · A Boost · LT Bremsen · B Kamera · L3/Select/R3 Energie · Steuerkreuz → Täuschkörper · Start Pause<br>
       Raketen (max. 10) werden im Hangar des eigenen Trägers wieder aufgefüllt.
     </div>

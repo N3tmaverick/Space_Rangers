@@ -68,6 +68,9 @@ export class UI {
       missileWarn: $('missile-warn'),
       drift: $('drift-ind'),
       cmCount: $('cm-count'),
+      shMode: $('sh-mode'),
+      shFront: $('sh-front'),
+      shRear: $('sh-rear'),
     };
     // Energie-Pips (je System max. 4)
     this.powerPips = ['pw-e', 'pw-w', 'pw-s'].map((id) => {
@@ -315,6 +318,15 @@ export class UI {
       pips.forEach((d, j) => d.classList.toggle('on', j < n));
     });
     e.cmCount.textContent = p.countermeasures + ' / ' + CONFIG.countermeasure.max;
+    // Schildhälften: Balkenbreite = Anteil der Kapazität, Füllung = Ladung der Hälfte
+    e.shMode.textContent = p.shieldFocus === 'front' ? 'VORN' : p.shieldFocus === 'rear' ? 'HINTEN' : 'V = H';
+    for (const [bar, front] of [[e.shFront, true], [e.shRear, false]]) {
+      const cap = p.shieldCap(front);
+      const fill = cap > 0 ? (front ? p.shieldF : p.shieldR) / cap : 0;
+      bar.style.width = (100 * (front ? p.shieldFrac : 1 - p.shieldFrac)) / CONFIG.shieldFocus.frac + '%';
+      bar.firstChild.style.width = 100 * Math.max(0, Math.min(1, fill)) + '%';
+      bar.classList.toggle('low', fill < 0.25);
+    }
     this.show(e.drift, p.alive && p.drifting);
     // Nächste anfliegende Rakete
     let nearest = Infinity;

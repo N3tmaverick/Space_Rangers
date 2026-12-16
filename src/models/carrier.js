@@ -394,92 +394,225 @@ function bandTextures() {
   return { map: tex(C), emissive: tex(E), bump: tex(B, false) };
 }
 
-// Gewächshaus: eine hohe, durchgehende Halle hinter klarer Verglasung – dichter Baumbestand auf Terrassen,
-// heller Innenraum mit Galerien und Lichtbändern (Streben und Einfassung sind echte Geometrie)
-// Kachel = 44 Einheiten Länge (u) × 52 Einheiten Höhe (v); v = (y − 30) / 52, sichtbar etwa y 37…72
+// Laubbaum malen: Stamm mit Ästen, darüber Laubballen aus vielen kleinen Blatttupfern, je Ballen von unten-innen
+// (dunkel, Schatten) nach oben-links (hell, Licht) aufgebaut. haze > 0 mischt alles zum Dunst der Halle hin.
+// kind: 0 = runde Krone, 1 = schlanke Säule, 2 = breiter Schirm, 3 = Busch ohne sichtbaren Stamm
+function paintTree(c, r, cx, by, h, w, kind, haze = 0, dabScale = 1) {
+  const H = [196, 212, 214];
+  const col = (rgb, d = 0) => {
+    const v = rgb.map((x, k) => Math.max(0, Math.min(255, Math.round((x + d) * (1 - haze) + H[k] * haze))));
+    return `rgb(${v[0]},${v[1]},${v[2]})`;
+  };
+  const trunkK = [0.3, 0.2, 0.42, 0.04][kind];
+  const trunkH = h * trunkK;
+  // Stamm und Äste
+  if (kind !== 3) {
+    c.lineCap = 'round';
+    c.strokeStyle = col([78, 66, 54]);
+    c.lineWidth = Math.max(2, w * (kind === 1 ? 0.045 : 0.06));
+    const tx = cx + (r() - 0.5) * w * 0.08;
+    c.beginPath();
+    c.moveTo(cx, by);
+    c.quadraticCurveTo(cx + (r() - 0.5) * w * 0.12, by - trunkH * 0.6, tx, by - trunkH);
+    c.stroke();
+    c.lineWidth = Math.max(1.2, w * 0.022);
+    for (let i = 0; i < 7; i++) {
+      const t = 0.45 + r() * 0.55;
+      const sx = cx + (tx - cx) * t, sy = by - trunkH * t;
+      const ex = cx + (r() - 0.5) * w * (kind === 1 ? 0.35 : 0.85), ey = sy - h * (0.12 + r() * 0.22);
+      c.beginPath();
+      c.moveTo(sx, sy);
+      c.quadraticCurveTo((sx + ex) / 2, sy - (sy - ey) * 0.2, ex, ey);
+      c.stroke();
+    }
+  }
+  // Laubballen: Mittelpunkte in der Kronenfläche verteilt
+  const crownH = h - trunkH * 0.75, ccy = by - trunkH * 0.75 - crownH * 0.5;
+  const crw = [0.5, 0.26, 0.5, 0.5][kind] * w, crh = [0.5, 0.5, 0.36, 0.5][kind] * crownH;
+  const clusters = [];
+  const nCl = [26, 18, 26, 16][kind];
+  for (let i = 0; i < nCl; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.8;
+    let yy = ccy + Math.sin(a) * d * crh;
+    if (kind === 2) yy -= (1 - Math.abs(Math.cos(a) * d)) * crh * 0.3;
+    clusters.push({ x: cx + Math.cos(a) * d * crw, y: yy, rad: (0.22 + r() * 0.16) * Math.min(crw, crh * 1.2) });
+  }
+  clusters.sort((p, q) => q.y - p.y || p.x - q.x);
+  // Grundtöne je Baum leicht variiert (gelblicher oder bläulicher Grünton)
+  const tint = (r() - 0.5) * 24;
+  const tones = [[24, 48, 26], [40, 78, 36], [66, 110, 50], [104, 146, 70], [158, 192, 106]].map(([R, G, B]) => [R + tint * 0.6, G + tint * 0.3, B - tint * 0.4]);
+  const dab = (x, y, s, rgb, d) => {
+    c.fillStyle = col(rgb, d);
+    c.beginPath();
+    c.ellipse(x, y, s, s * (0.55 + r() * 0.4), r() * Math.PI, 0, Math.PI * 2);
+    c.fill();
+  };
+  const ds = dabScale * Math.max(1.1, w / 120);
+  for (const cl of clusters) {
+    const R = cl.rad;
+    // geschlossener, dunkler Grund unter jedem Ballen (keine Löcher im Laub)
+    c.fillStyle = col(tones[0], -4);
+    c.beginPath();
+    c.ellipse(cl.x, cl.y, R * 0.82, R * 0.72, 0, 0, Math.PI * 2);
+    c.fill();
+    // Schattenkern, Mittelton, Lichtseite oben links, einzelne Glanzlichter
+    const layers = [[0, 0, 1.05, 0, 1.0, 110], [-0.1, -0.12, 0.9, 1, 0.9, 150], [-0.22, -0.26, 0.66, 2, 0.8, 120],
+      [-0.32, -0.38, 0.42, 3, 0.7, 60], [-0.4, -0.46, 0.22, 4, 0.6, 18]];
+    for (const [ox, oy, rk, ti, sk, n] of layers) {
+      for (let k = 0; k < n; k++) {
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * rk;
+        dab(cl.x + ox * R + Math.cos(a) * d, cl.y + oy * R + Math.sin(a) * d * 0.9, ds * sk * (1.4 + r() * 2.2), tones[ti], (r() - 0.5) * 16);
+      }
+    }
+    // Lücken im Laub: ein paar dunkle Löcher, durch die der Hintergrund kaum durchscheint
+    for (let k = 0; k < 6; k++) {
+      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * 0.7;
+      dab(cl.x + Math.cos(a) * d, cl.y + R * 0.25 + Math.sin(a) * d * 0.5, ds * 1.6, tones[0], -8);
+    }
+  }
+}
+
+// Gewächshaus-Hintergrund: eine hohe, helle Halle (Rückwand mit Galerien, Decke mit Lichtbändern, Baumreihen im
+// Dunst, Pflanzbeete am Boden). Die vorderen Bäume sind eigene Geometrie zwischen Glas und Rückwand.
+// Kachel = 44 Einheiten Länge (u) × 52 Einheiten Höhe (v); v = (y − 30) / 52, sichtbar etwa y 37…80
 function greenhouseTextures() {
   const W = 1024, H = 1024;
   const r = rng(13);
   const C = canvas(W, H), E = canvas(W, H);
   const c = C.getContext('2d'), e = E.getContext('2d');
   const py = (y) => Math.round((1 - (y - 30) / 52) * H);
-  // Hallenraum: oben hell, nach unten ins Grüne verlaufend
+  // Hallenraum: oben hell (Licht von der Decke), nach unten in Dunst und Grün übergehend
   const g = c.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#d6e2e6');
-  g.addColorStop(0.3, '#a9c2c9');
-  g.addColorStop(0.62, '#7c9ea6');
-  g.addColorStop(1, '#4f6e66');
+  g.addColorStop(0, '#eef3f4');
+  g.addColorStop(0.28, '#d2dfe2');
+  g.addColorStop(0.55, '#b4c8cc');
+  g.addColorStop(0.8, '#90aca8');
+  g.addColorStop(1, '#5e7a6c');
   c.fillStyle = g;
   c.fillRect(0, 0, W, H);
-  // Decke mit Lichtbändern, Galerien an der Rückwand
-  for (const yy of [76, 71]) {
-    for (let x = 4; x < W; x += 36) {
+  // Decke: Lichtbänder in Rastern, dazwischen Träger
+  for (const yy of [79, 75.5, 72.5]) {
+    for (let x = 6; x < W; x += 42) {
       c.fillStyle = '#ffffff';
-      c.fillRect(x, py(yy), 24, 5);
+      c.fillRect(x, py(yy), 30, 6);
     }
   }
-  for (const yy of [64, 58]) {
-    c.fillStyle = 'rgba(236,242,244,0.9)';
-    c.fillRect(0, py(yy), W, 9);
+  for (let x = 0; x < W; x += 128) {
+    c.fillStyle = 'rgba(150,166,172,0.75)';
+    c.fillRect(x, 0, 6, py(70));
+  }
+  // Rückwand mit zwei Galerien (Brüstung, Stützen, beleuchtete Büros dahinter)
+  for (const yy of [67, 60]) {
+    for (let x = 0; x < W; x += 22) {
+      c.fillStyle = r() < 0.6 ? 'rgba(255,248,226,0.85)' : 'rgba(176,196,204,0.8)';
+      c.fillRect(x + 2, py(yy + 4.2), 16, py(yy) - py(yy + 4.2) - 3);
+    }
+    c.fillStyle = 'rgba(240,244,246,0.95)';
+    c.fillRect(0, py(yy), W, 8);
+    c.fillStyle = 'rgba(110,126,134,0.8)';
+    c.fillRect(0, py(yy) + 8, W, 3);
     for (let x = 0; x < W; x += 64) {
-      c.fillStyle = 'rgba(120,140,148,0.8)';
-      c.fillRect(x, py(yy) + 9, 4, py(yy - 6) - py(yy) - 9);
+      c.fillStyle = 'rgba(120,138,146,0.8)';
+      c.fillRect(x, py(yy) + 8, 4, py(yy - 7) - py(yy) - 8);
     }
   }
-  const tree = (bx, by, rad, light) => {
-    c.fillStyle = '#4a3c2c';
-    c.fillRect(bx - rad * 0.07, by - rad * 1.0, rad * 0.14, rad * 1.0);
-    for (let k = 0; k < 7; k++) {
-      const ox = (r() - 0.5) * rad * 1.4, oy = -rad * (0.95 + r() * 0.9);
-      const rr = rad * (0.42 + r() * 0.4);
-      const gv = (light ? 118 : 82) + Math.floor(r() * 50);
-      c.fillStyle = light ? `rgb(${78 + Math.floor(r() * 30)},${gv},${74 + Math.floor(r() * 20)})`
-        : `rgb(${44 + Math.floor(r() * 30)},${gv},${40 + Math.floor(r() * 22)})`;
-      c.beginPath();
-      c.arc(bx + ox, by + oy, rr, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = 'rgba(176,214,136,0.32)';
-      c.beginPath();
-      c.arc(bx + ox - rr * 0.3, by + oy - rr * 0.35, rr * 0.4, 0, Math.PI * 2);
-      c.fill();
-    }
-  };
-  // Hintere Baumreihe (heller, im Dunst), dann Terrassenkante und kräftige vordere Reihe
-  for (let i = 0; i < 22; i++) tree(r() * W, py(48) + r() * 16, 34 + r() * 20, true);
-  c.fillStyle = 'rgba(160,190,198,0.3)';
-  c.fillRect(0, py(64), W, py(47) - py(64));
-  c.fillStyle = '#d0d8dc';
-  c.fillRect(0, py(44.5), W, 10);
-  for (let i = 0; i < 20; i++) tree(r() * W, py(39) - r() * 12, 50 + r() * 34, false);
-  // Bodenbewuchs und Pflanztröge an der Brüstung
-  for (let i = 0; i < 160; i++) {
-    c.fillStyle = `rgb(${36 + Math.floor(r() * 30)},${104 + Math.floor(r() * 70)},${40 + Math.floor(r() * 30)})`;
-    c.beginPath();
-    c.arc(r() * W, py(39) - r() * 40, 8 + r() * 16, 0, Math.PI * 2);
-    c.fill();
+  // Ferne Baumreihen im Dunst (zwei Lagen, die vordere kräftiger)
+  for (let i = 0; i < 26; i++) {
+    const s = 0.7 + r() * 0.5;
+    paintTree(c, r, r() * W, py(44) + r() * 10, 230 * s, 150 * s, Math.floor(r() * 3), 0.55, 0.8);
   }
-  c.fillStyle = '#c4ced2';
-  c.fillRect(0, py(38.5), W, H - py(38.5));
-  // Spiegelungen auf dem Glas (diagonale Lichtstreifen)
-  for (let k = 0; k < 6; k++) {
-    const sx = r() * W;
-    const wdt = 24 + r() * 70;
-    c.fillStyle = `rgba(255,255,255,${0.14 + r() * 0.16})`;
-    c.beginPath();
-    c.moveTo(sx, 0);
-    c.lineTo(sx + wdt, 0);
-    c.lineTo(sx + wdt + 300, H);
-    c.lineTo(sx + 300, H);
-    c.closePath();
-    c.fill();
+  for (let i = 0; i < 22; i++) {
+    const s = 0.75 + r() * 0.45;
+    paintTree(c, r, r() * W, py(40.5) + r() * 10, 300 * s, 200 * s, Math.floor(r() * 4), 0.3, 0.9);
   }
-  // Emissiv: Innenraum leicht leuchtend
+  // Pflanzbeete am Boden: dichter, dunkler Bewuchs, davor die Beetkante
+  for (let i = 0; i < 46; i++) paintTree(c, r, r() * W, py(37.5), 70 + r() * 50, 90 + r() * 70, 3, 0.12, 0.7);
+  c.fillStyle = '#56645a';
+  c.fillRect(0, py(37.2), W, H - py(37.2));
+  c.fillStyle = '#8e9c96';
+  c.fillRect(0, py(37.2), W, 4);
+  // Emissiv: Innenraum leuchtet (eigene Hallenbeleuchtung), Decke und Galerien stärker
   e.fillStyle = '#000';
   e.fillRect(0, 0, W, H);
-  e.globalAlpha = 0.6;
+  e.globalAlpha = 0.55;
   e.drawImage(C, 0, 0);
   e.globalAlpha = 1;
   return { map: tex(C), emissive: tex(E) };
+}
+
+// Spiegelung auf der Gewächshausscheibe (wirkt additiv): heller Saum oben, wo sich die überstehende weiße Schale
+// spiegelt, dazu breite, weiche Schräglichter und feine Glanzlinien. Kachel = 150 Einheiten Länge × 52 Höhe
+function glassSheenTexture() {
+  const W = 1024, H = 512;
+  const r = rng(77);
+  const C = canvas(W, H);
+  const c = C.getContext('2d');
+  const py = (y) => Math.round((1 - (y - 30) / 52) * H);
+  const g = c.createLinearGradient(0, py(84), 0, py(36));
+  g.addColorStop(0, 'rgb(170,180,188)');
+  g.addColorStop(0.1, 'rgb(96,108,118)');
+  g.addColorStop(0.3, 'rgb(28,34,40)');
+  g.addColorStop(0.75, 'rgb(6,8,10)');
+  g.addColorStop(1, 'rgb(18,22,26)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, W, H);
+  c.globalCompositeOperation = 'lighter';
+  for (let k = 0; k < 7; k++) {
+    const sx = r() * W, wd = 30 + r() * 120, sl = 120 + r() * 120, a = 0.16 + r() * 0.22;
+    for (const ox of [-W, 0, W]) {
+      const gr = c.createLinearGradient(sx + ox, 0, sx + ox + wd, 0);
+      gr.addColorStop(0, 'rgba(200,214,224,0)');
+      gr.addColorStop(0.5, `rgba(200,214,224,${a})`);
+      gr.addColorStop(1, 'rgba(200,214,224,0)');
+      c.fillStyle = gr;
+      c.beginPath();
+      c.moveTo(sx + ox, 0);
+      c.lineTo(sx + ox + wd, 0);
+      c.lineTo(sx + ox + wd - sl, H);
+      c.lineTo(sx + ox - sl, H);
+      c.closePath();
+      c.fill();
+    }
+  }
+  for (let k = 0; k < 10; k++) {
+    const sx = r() * W;
+    c.strokeStyle = `rgba(230,238,244,${0.12 + r() * 0.16})`;
+    c.lineWidth = 2 + r() * 3;
+    c.beginPath();
+    c.moveTo(sx, 0);
+    c.lineTo(sx - 160, H);
+    c.stroke();
+  }
+  c.globalCompositeOperation = 'source-over';
+  return tex(C);
+}
+
+// Bäume für die Halle: Atlas 1024 × 512 mit drei Baumformen (je 256 × 512) und zwei Büschen (je 256 × 256)
+const TREE_CELLS = [
+  { u0: 0, u1: 0.25, v0: 0, v1: 1, ar: 0.5 }, { u0: 0.25, u1: 0.5, v0: 0, v1: 1, ar: 0.5 },
+  { u0: 0.5, u1: 0.75, v0: 0, v1: 1, ar: 0.5 }, { u0: 0.75, u1: 1, v0: 0.5, v1: 1, ar: 1 }, { u0: 0.75, u1: 1, v0: 0, v1: 0.5, ar: 1 },
+];
+function treeTextures() {
+  const W = 1024, H = 512;
+  const r = rng(31);
+  const C = canvas(W, H);
+  const c = C.getContext('2d');
+  c.clearRect(0, 0, W, H);
+  // Jede Zelle beschnitten, damit kein Laub in die Nachbarzelle reicht
+  for (const [x, y, w, h, bx, by, th, tw, kind] of [
+    [0, 0, 256, 512, 128, 506, 480, 176, 0], [256, 0, 256, 512, 384, 506, 490, 150, 1], [512, 0, 256, 512, 640, 506, 470, 184, 2],
+    [768, 0, 256, 256, 896, 252, 236, 172, 3], [768, 256, 256, 256, 896, 508, 210, 176, 3],
+  ]) {
+    c.save();
+    c.beginPath();
+    c.rect(x + 1, y + 1, w - 2, h - 2);
+    c.clip();
+    paintTree(c, r, bx, by, th, tw, kind);
+    c.restore();
+  }
+  const t = tex(C);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
 }
 
 // Bauchnische: dunkle Technikflächen mit blauen Lichtern
@@ -589,10 +722,42 @@ export function buildCarrier() {
     color: 0xffffff, map: bt.map, emissive: 0xffffff, emissiveMap: bt.emissive, emissiveIntensity: 1.25,
     bumpMap: bt.bump, bumpScale: 0.8, metalness: 0.4, roughness: 0.6,
   });
+  // Gewächshaus-Verglasung: echte, spiegelnde Scheibe vor einer tiefen Halle (Hintergrund, Bäume, Beete).
+  // Mischung wie bei vormultipliziertem Alpha: die Spiegelung wird voll addiert, die Halle dahinter nur um den
+  // Deckungsgrad abgedunkelt; zum streifenden Blick hin deckt das Glas stärker (Fresnel), die Umgebungsspiegelung
+  // ist gegenüber der übrigen Szene verstärkt (scene.environmentIntensity gilt für alle Materialien gemeinsam).
   const glass = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: gt.map, emissive: 0xffffff, emissiveMap: gt.emissive, emissiveIntensity: 0.5,
-    metalness: 0.45, roughness: 0.08,
+    color: 0x1c2a34, metalness: 0.0, roughness: 0.04, transparent: true, opacity: 0.3,
+    emissive: 0xd6e6f4, emissiveMap: glassSheenTexture(), emissiveIntensity: 1.0,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
   });
+  const boostEnv = (mat, k, fres = 0) => {
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+#if defined( RE_IndirectSpecular )
+  radiance *= ${k.toFixed(2)};
+#endif`);
+      if (fres > 0) {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{
+  float fr = pow( 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) ), 3.0 );
+  diffuseColor.a = mix( diffuseColor.a, ${fres.toFixed(2)}, fr );
+}
+#include <opaque_fragment>`);
+      }
+    };
+    mat.customProgramCacheKey = () => `carrierEnv${k}_${fres}`;
+  };
+  boostEnv(glass, 9, 0.9);
+  const hall = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: gt.map, emissive: 0xffffff, emissiveMap: gt.emissive, emissiveIntensity: 0.42,
+    metalness: 0.0, roughness: 0.9,
+  });
+  const treeTex = treeTextures();
+  const leaves = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: treeTex, emissive: 0xffffff, emissiveMap: treeTex, emissiveIntensity: 0.32,
+    alphaTest: 0.45, metalness: 0.0, roughness: 0.85,
+  });
+  const soil = new THREE.MeshStandardMaterial({ color: 0x3a5434, emissive: 0x16260f, metalness: 0.0, roughness: 0.95 });
   const niche = new THREE.MeshStandardMaterial({
     color: 0xffffff, map: rep(nt.map, 3, 2), emissive: 0xffffff, emissiveMap: rep(nt.emissive, 3, 2), emissiveIntensity: 1.2,
     metalness: 0.6, roughness: 0.4,
@@ -603,6 +768,7 @@ export function buildCarrier() {
   const domeGlass = new THREE.MeshStandardMaterial({
     color: 0x8fb4c4, metalness: 0.9, roughness: 0.06, emissive: 0x2a5a6a, emissiveIntensity: 0.6,
   });
+  boostEnv(domeGlass, 3);
   const blue = new THREE.MeshBasicMaterial({ color: 0x8fd8ff });
   const red = new THREE.MeshBasicMaterial({ color: 0xff4040 });
   const green = new THREE.MeshBasicMaterial({ color: 0x40ff70 });
@@ -614,6 +780,8 @@ export function buildCarrier() {
   });
   nacMat.userData.shade = true;
   const strut = new THREE.MeshStandardMaterial({ color: 0x7c848e, metalness: 0.65, roughness: 0.38 });
+  // Fensterpfosten des Gewächshauses: helles, seidenmattes Metall wie die Einfassung der Vorlage
+  const mullion = new THREE.MeshStandardMaterial({ color: 0xc2c9d0, metalness: 0.45, roughness: 0.32 });
 
   // Geometrien je Material sammeln und am Ende zusammenführen
   const buckets = new Map();
@@ -672,7 +840,7 @@ export function buildCarrier() {
   put(white, smoothLoft(low, { vUnit: 100 }));
   put(white, smoothLoft(lowA, { vUnit: 100 }));
   put(band, sideUV(smoothLoft(core, { capStart: false }), 64, 32));
-  put(glass, sideUV(smoothLoft(gl), 44, 52, 30));
+  put(glass, sideUV(smoothLoft(gl), 150, 52, 30));
   put(niche, smoothLoft(bay, { vUnit: 100 }));
   const tail = dense(TAIL, 6);
   put(white, smoothLoft(tail, { capStart: false, vUnit: 100 }));
@@ -753,11 +921,96 @@ export function buildCarrier() {
   const glIn = gl.filter((r) => r.z > gA + 3 && r.z < gB - 2);
   put(trim, sideStrip(glIn, () => SILL[0], () => SILL[1], 5.2, 4.2, 0.5));
   put(seamMat, sideStrip(glIn, () => SILL[0] - 0.6, () => SILL[0], 5.3, 5.3, 0.5));
-  // Senkrechte Streben (grau), leicht hinter der Einfassung zurückliegend
+  // Senkrechte Pfosten (hell, schlanker als zuvor), leicht hinter der Einfassung zurückliegend
   for (let z = gA + 14; z < gB - 6; z += 23) {
     const w = winTop(z);
     if (w === null || w < SILL[1] + 4) continue;
-    put(strut, ribGeo(ringAt(gl, z), SILL[1] - 1, w + 1.5, z, 4.2, 2.8, 8));
+    put(mullion, ribGeo(ringAt(gl, z), SILL[1] - 1, w + 1.5, z, 3.2, 2.4, 8));
+  }
+  // Halle hinter dem Glas: Rückwand (HALL Einheiten hinter der Scheibe), Pflanzbeet als Boden, Bäume und Büsche
+  // als gekreuzte Bildtafeln aus dem Baumatlas (je drei Tafeln, beidseitig, Normalen nach außen-oben → gleichmäßiges Licht)
+  const HALL = 16, FLOOR = SILL[1] - 0.25;
+  const gridGeo = (ni, nj, P, U, out) => {
+    const pos = [], uv = [], idx = [];
+    for (let i = 0; i <= ni; i++) for (let j = 0; j <= nj; j++) { pos.push(...P(i, j)); uv.push(...U(i, j)); }
+    const row = nj + 1;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    // Umlaufsinn an einem Viereck aus der Mitte prüfen
+    const v = (k) => new THREE.Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]);
+    const a0 = Math.floor(ni / 2) * row + Math.floor(nj / 2);
+    const nrm = new THREE.Vector3().crossVectors(v(a0 + 1).sub(v(a0)), v(a0 + row).sub(v(a0)));
+    const flip = nrm.dot(new THREE.Vector3(...out)) < 0;
+    for (let i = 0; i < ni; i++) {
+      for (let j = 0; j < nj; j++) {
+        const a = i * row + j, b = a + 1, d = a + row, c = d + 1;
+        if (flip) idx.push(a, d, b, b, d, c);
+        else idx.push(a, b, d, b, c, d);
+      }
+    }
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const hallX = (r, y) => Math.max(1, seSideX(r, y) - HALL);
+  for (const s of [-1, 1]) {
+    const NJ = 8;
+    put(hall, gridGeo(gl.length - 1, NJ, (i, j) => {
+      const r = gl[i], y = 30 + (r.top - 30.5) * (j / NJ);
+      return [s * hallX(r, y), y, r.z];
+    }, (i, j) => {
+      const r = gl[i], y = 30 + (r.top - 30.5) * (j / NJ);
+      return [r.z / 44, (y - 30) / 52];
+    }, [s, 0, 0]));
+    put(soil, gridGeo(gl.length - 1, 1, (i, j) => {
+      const r = gl[i];
+      return [s * (j ? seSideX(r, FLOOR) + 0.3 : hallX(r, FLOOR) - 0.5), FLOOR, r.z];
+    }, (i, j) => [i / 4, j], [0, 1, 0]));
+  }
+  {
+    const tr = rng(57);
+    const tp = [], tn = [], tu = [];
+    const tree = (s, xb, yb, zb, h, cell, rot) => {
+      const C = TREE_CELLS[cell], w = h * C.ar;
+      const n = new THREE.Vector3(s * 0.6, 0.8, 0).normalize();
+      for (let k = 0; k < 3; k++) {
+        const a = rot + (k * Math.PI) / 3, dx = Math.sin(a) * w / 2, dz = Math.cos(a) * w / 2;
+        const P = [[xb - dx, yb, zb - dz], [xb + dx, yb, zb + dz], [xb + dx, yb + h, zb + dz], [xb - dx, yb + h, zb - dz]];
+        const U = [[C.u0, C.v0], [C.u1, C.v0], [C.u1, C.v1], [C.u0, C.v1]];
+        for (const tri of [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]) {
+          for (const q of tri) { tp.push(...P[q]); tn.push(n.x, n.y, n.z); tu.push(...U[q]); }
+        }
+      }
+    };
+    for (const s of [-1, 1]) {
+      for (let z = gA + 8; z < gB - 6; z += 2.2 + tr() * 2.8) {
+        const w = winTop(z);
+        if (w === null || w < SILL[1] + 9) continue;
+        const gr = ringAt(gl, z);
+        const xg = seSideX(gr, FLOOR + 1), xh = hallX(gr, FLOOR + 1);
+        const room = w - FLOOR - 1.5;
+        // Bäume: hintere Reihe groß, vordere kleiner; Breite so begrenzt, dass keine Tafel durch Glas oder Rückwand ragt
+        const t = tr();
+        const xb = xh + 2 + (xg - xh - 4) * (0.15 + t * 0.7);
+        let h = room * (0.58 + (1 - t) * 0.3 + tr() * 0.1);
+        const cell = Math.floor(tr() * 3);
+        const lim = Math.min(xb - xh - 0.4, Math.min(xg, seSideX(gr, FLOOR + h)) - xb - 0.6);
+        h = Math.min(h, (2 * lim) / TREE_CELLS[cell].ar);
+        if (h > 3) tree(s, s * xb, FLOOR, z + (tr() - 0.5) * 2, h, cell, tr() * Math.PI);
+        // Büsche dicht hinter der Brüstung und am Fuß der Bäume
+        if (tr() < 0.75) {
+          const xs = xg - 1.8 - tr() * 3;
+          const hs = Math.min(2.4 + tr() * 3.2, 2 * (xg - xs - 0.4));
+          tree(s, s * xs, FLOOR - 0.3, z + (tr() - 0.5) * 3, hs, 3 + Math.floor(tr() * 2), tr() * Math.PI);
+        }
+      }
+    }
+    const tg = new THREE.BufferGeometry();
+    tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
+    tg.setAttribute('normal', new THREE.Float32BufferAttribute(tn, 3));
+    tg.setAttribute('uv', new THREE.Float32BufferAttribute(tu, 2));
+    put(leaves, tg);
   }
 
   // ----- Bugring mit Hangaröffnung -----
@@ -914,13 +1167,16 @@ export function buildCarrier() {
   // ----- Triebwerksgondeln: je Seite zwei übereinanderliegende, glatte, eiförmige Gondeln -----
   // (Vorlage: von der Seite sieht man ein Paar; das zweite Paar liegt spiegelbildlich auf der anderen Seite)
   // Vorn eine große, ovale, dunkle Einlassöffnung, eingefasst von einem dicken, abgerundeten Wulst; dahinter
-  // eine flache Fuge, dann der glatte Eikörper, der sich nach hinten zu einer kleinen Heckkappe verjüngt.
+  // eine flache Fuge, dann der glatte Eikörper, der hinten stumpf in einem dunklen Düsenring endet; aus dem Heck
+  // ragt, nach außen versetzt, eine große, längliche Heckkappe (Vorlage: tropfenförmiger Aufsatz am Gondelende).
   // Querschnitt Superellipse mit n ≈ 2,1…2,6 (fast elliptisch, Einlass etwas eckiger)
   const NAC_OUT = [
     [-51, 22.4, 15.8, 2.6], [-54.5, 24, 17.6, 2.55], [-56.3, 26.4, 20, 2.5], [-56.2, 29, 22.6, 2.45], [-54.6, 31.2, 24.8, 2.4],
     [-51.5, 32.6, 26.4, 2.35], [-48.4, 32.9, 26.8, 2.3], [-47.2, 32.2, 26.1, 2.3], [-45.8, 32.3, 26.2, 2.3], [-44.4, 33.1, 27, 2.3],
-    [-38, 34, 28.2, 2.25], [-24, 34.6, 28.8, 2.2], [-8, 34, 28.4, 2.15], [8, 31.8, 26.6, 2.1], [22, 27.4, 23, 2.05],
-    [33, 21.4, 18.2, 2], [41, 15, 13, 2], [46, 10.5, 9.4, 2], [48.5, 8.8, 8, 2],
+    [-38, 34, 28.2, 2.25], [-24, 34.6, 28.8, 2.2], [-8, 34, 28.4, 2.15], [8, 31.8, 26.6, 2.1], [22, 28.4, 23.8, 2.05],
+    [32, 25, 21, 2.05], [39, 21.2, 17.8, 2.05], [43.5, 17.6, 14.8, 2.1], [45.6, 15.6, 13.2, 2.15],
+    // stumpfes Ende: die Haut schlägt als Düsenlippe nach innen um
+    [46.3, 14.2, 12, 2.2], [45.7, 13, 11.1, 2.2],
   ].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
   // Dunkler Einlaufkanal (schließt nahtlos an die Innenseite des Wulsts an)
   const NAC_DUCT = [[-34, 20.6, 14.2, 2.6], [-44, 21.4, 14.8, 2.6], [-51, 22.4, 15.8, 2.6]].map(([z, hw, hh, n]) => ({ z, hw, hh, n }));
@@ -964,22 +1220,34 @@ export function buildCarrier() {
       putN(seamMat, new THREE.BoxGeometry(1.4, 9, 2.6), [side * 33.4, 0, -40]);
       putN(seamMat, new THREE.BoxGeometry(12, 1, 3), [0, n.s * 28.5, -36]);
       putN(blue, new THREE.BoxGeometry(7, 2.4, 4), [-side * 4, -n.s * 28.1, -36]);
-      // Kleine Heckkappe mit Düsenring
-      putN(grey, new THREE.CylinderGeometry(9.4, 8.4, 6, 32, 1, true), [0, 0, 50.5], [Math.PI / 2, 0, 0]);
-      putN(dark, new THREE.CircleGeometry(9.3, 32), [0, 0, 49]);
-      putN(plain, new THREE.SphereGeometry(6.2, 20, 12), [0, 0, 54], [0, 0, 0], [1, 1, 1.5]);
-      putN(grey, new THREE.ConeGeometry(4, 12, 16), [0, 0, 66], [Math.PI / 2, 0, 0]);
-      const glow = new THREE.Mesh(new THREE.RingGeometry(6.4 * K, 9 * K, 32), glowMaterial(0xa8dcff));
-      glow.position.set(nx, n.y, NZ + 53.6 * K);
+      // Düse im stumpfen Heck: kurzer dunkler Kanal, Rückwand, grauer Mittelkegel
+      putN(dark, loftC([[45.7, 13, 11.1], [43.4, 12.4, 10.6]].map(([z, hw, hh]) => ({ z, hw, hh, n: 2.2 }))));
+      putN(dark, new THREE.ShapeGeometry(sqShape(12.6, 10.8, 2.2), 2), [0, 0, 43.5]);
+      putN(grey, new THREE.ConeGeometry(5.2, 5, 20, 1, true), [-side * 2, 0, 45.5], [Math.PI / 2, 0, 0]);
+      // Große Heckkappe: länglicher Tropfen, nach außen und leicht nach oben versetzt, ragt weit über das Heck hinaus
+      const PCX = side * 16, PCY = 2.5;
+      const POD = [[22, 6], [29, 9.4], [38, 11.4], [49, 11.9], [60, 11.1], [68, 9.3], [74, 7], [78, 4.5], [80, 2.1], [80.7, 0.3]];
+      putN(nacMat, loftC(POD.map(([z, r]) => ({ z, cx: PCX, cy: PCY, hw: r, hh: r * 0.92, n: 2.1 })), { vUnit: 40, M: 32 }));
+      const podR = (z) => ringAt(POD.map(([pz, r]) => ({ z: pz, hw: r, top: r, bot: -r, n: 2 })), z).hw;
+      for (const z of [56, 70]) {
+        const r = Math.max(podR(z - 0.45), podR(z + 0.45));
+        putN(seamMat, loftC([z - 0.45, z + 0.45].map((zz) => ({ z: zz, cx: PCX, cy: PCY, hw: r + 0.14, hh: r * 0.92 + 0.14, n: 2.1 })), { M: 32 }));
+      }
+      putN(blue, new THREE.BoxGeometry(0.6, 1.6, 3), [PCX + side * 11.8, PCY, 50]);
+      // Abgasschein: Ring in der Düse, Lichtkegel hinter dem Heck (um die Kappe herum, zur Innenseite hin)
+      const glow = new THREE.Mesh(new THREE.RingGeometry(5.6 * K, 12 * K, 32), glowMaterial(0xa8dcff));
+      glow.position.set(nx - side * 2 * K, n.y, NZ + 44 * K);
       g.add(glow);
-      for (const [size, z, color] of [[120, 92, 0x5aa8ff], [50, 66, 0xcfeaff]]) {
+      for (const [size, z, ox, color] of [[130, 88, -6, 0x5aa8ff], [56, 58, -5, 0xcfeaff]]) {
         const sp = glowSprite(color, size * K);
-        sp.position.set(nx, n.y, NZ + z * K);
+        sp.position.set(nx + side * ox * K, n.y, NZ + z * K);
         g.add(sp);
       }
-      for (const [z0, z1, hw, hh] of [[-56, -30, 29, 23], [-30, 14, 32, 26], [14, 46, 24, 19]]) {
+      for (const [z0, z1, hw, hh] of [[-56, -30, 29, 23], [-30, 14, 32, 26], [14, 44, 24, 19]]) {
         col([nx - hw * K, n.y - hh * K, NZ + z0 * K], [nx + hw * K, n.y + hh * K, NZ + z1 * K]);
       }
+      // Heckkappe als eigener Kollisionsquader
+      col([nx + (PCX - 8) * K, n.y + (PCY - 7.5) * K, NZ + 44 * K], [nx + (PCX + 8) * K, n.y + (PCY + 7.5) * K, NZ + 74 * K]);
     }
     // Senkrechte Strebe zwischen oberer und unterer Gondel (innen, hinten), leicht zum Rumpf gebogen,
     // mit eingelassener Fuge und Gelenkkasten in der Mitte

@@ -2,7 +2,8 @@
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { buildTurret, buildMissile, glowSprite } from './models.js';
+import { buildMissile, glowSprite } from './models.js';
+import { buildDestroyerTurret } from './models/destroyer.js';
 import { buildPlayerShip } from './models/fighter.js';
 import { buildEnemyFighter } from './models/enemyFighter.js';
 import { atmoAltitude, downDir } from './planet.js';
@@ -187,7 +188,11 @@ export class Player {
 
   reset() {
     this.alive = true;
-    this.shield = CONFIG.player.shieldMax;
+    // Schild aus vorderer und hinterer Hälfte; this.shield ist die Summe (Getter/Setter unten)
+    this.shieldFocus = 'even';
+    this.shieldFrac = 0.5; // Anteil der Kapazität vorn
+    this.shieldF = CONFIG.player.shieldMax / 2;
+    this.shieldR = CONFIG.player.shieldMax / 2;
     this.hull = CONFIG.player.hullMax;
     this.missiles = CONFIG.missile.max;
     this.heat = 0;
@@ -248,6 +253,84 @@ export class Player {
 
   get maxShield() {
     return CONFIG.player.shieldMax * (1 - CONFIG.power.shieldPerFactor + CONFIG.power.shieldPerFactor * this.powerFactor(2));
+  }
+
+  // ---- Schildausrichtung (vorn / hinten) ----
+  get shield() {
+    return (this.shieldF || 0) + (this.shieldR || 0);
+  }
+
+  // Setzen der Summe (Aufladen, Hangar, Hitze): Zuwachs nach fehlender Kapazität, Verlust anteilig verteilen
+  set shield(v) {
+    const f = this.shieldF || 0, r = this.shieldR || 0, cur = f + r;
+    v = Math.max(0, v);
+    if (v >= cur) {
+      const capF = this.shieldCap(true), capR = this.shieldCap(false);
+      const mf = Math.max(0, capF - f), mr = Math.max(0, capR - r), miss = mf + mr;
+      const add = v - cur;
+      if (miss <= 1e-9) {
+        this.shieldF = f + add / 2;
+        this.shieldR = r + add / 2;
+      } else {
+        this.shieldF = f + (add * mf) / miss;
+        this.shieldR = r + (add * mr) / miss;
+      }
+    } else if (cur > 0) {
+      this.shieldF = (f * v) / cur;
+      this.shieldR = (r * v) / cur;
+    }
+  }
+
+  shieldCap(front) {
+    return this.maxShield * (front ? this.shieldFrac : 1 - this.shieldFrac);
+  }
+
+  // mode: 'front' | 'rear' | 'even'
+  setShieldFocus(mode) {
+    this.shieldFocus = mode;
+  }
+
+  // Kapazität verschieben, Überschuss umleiten, Energie zur gebündelten Seite fließen lassen
+  updateShields(dt) {
+    const S = CONFIG.shieldFocus;
+    const target = this.shieldFocus === 'front' ? S.frac : this.shieldFocus === 'rear' ? 1 - S.frac : 0.5;
+    const d = target - this.shieldFrac;
+    this.shieldFrac += Math.sign(d) * Math.min(Math.abs(d), S.blend * dt);
+    const capF = this.shieldCap(true), capR = this.shieldCap(false);
+    if (this.shieldF > capF) {
+      this.shieldR = Math.min(capR, this.shieldR + this.shieldF - capF);
+      this.shieldF = capF;
+    }
+    if (this.shieldR > capR) {
+      this.shieldF = Math.min(capF, this.shieldF + this.shieldR - capR);
+      this.shieldR = capR;
+    }
+    // Ausgleich: Energie fließt zur Seite mit dem geringeren Füllstand (gebündelt: zur gebündelten Seite)
+    let move = S.transfer * dt;
+    if (this.shieldFocus === 'front') move = Math.min(move, capF - this.shieldF, this.shieldR);
+    else if (this.shieldFocus === 'rear') move = -Math.min(move, capR - this.shieldR, this.shieldF);
+    else {
+      const fillF = capF > 0 ? this.shieldF / capF : 0, fillR = capR > 0 ? this.shieldR / capR : 0;
+      const eq = ((fillF - fillR) * capF * capR) / Math.max(1e-6, capF + capR); // Menge bis zum gleichen Füllstand
+      move = -Math.sign(eq) * Math.min(move, Math.abs(eq));
+    }
+    move = Math.max(-this.shieldF, Math.min(this.shieldR, move));
+    this.shieldF += move;
+    this.shieldR -= move;
+  }
+
+  // Treffer aus Richtung from (Weltposition) auf die passende Schildhälfte; liefert den Rest für den Rumpf
+  absorbShield(n, from) {
+    if (!from) {
+      const s = this.shield;
+      this.shield = s - n;
+      return Math.max(0, n - s);
+    }
+    const front = _v1.subVectors(from, this.pos).dot(this.forward(_v2)) >= 0;
+    const key = front ? 'shieldF' : 'shieldR';
+    const left = this[key] - n;
+    this[key] = Math.max(0, left);
+    return Math.max(0, -left);
   }
 
   getWorldPos(out) {
@@ -958,7 +1041,7 @@ export class Turret {
     this.cruiser = cruiser;
     this.type = 'turret';
     this.name = 'Geschützturm';
-    this.mesh = buildTurret();
+    this.mesh = buildDestroyerTurret();
     this.mesh.position.set(...mount.pos);
     this.mesh.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...mount.up));
     // Türme 1,5-mal so groß wie das Modell – unabhängig von der Skalierung des Zerstörers

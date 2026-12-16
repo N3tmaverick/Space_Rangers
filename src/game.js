@@ -357,6 +357,18 @@ export class Game {
   // Energieverteilung umschalten
   powerControls(input) {
     const p = this.player;
+    // Schild bündeln: 5 vorn, 6 hinten, erneutes Drücken = ausgeglichen
+    for (const [action, mode, text] of [
+      ['shieldFront', 'front', 'Schild nach VORN gebündelt – Angriff'],
+      ['shieldRear', 'rear', 'Schild nach HINTEN gebündelt – gegen Verfolger'],
+    ]) {
+      if (input.pressed(action)) {
+        const next = p.shieldFocus === mode ? 'even' : mode;
+        p.setShieldFocus(next);
+        this.hud.message(next === mode ? text : 'Schild: AUSGEGLICHEN', 1.8, 'good', 'shieldFocus');
+        this.audio.beep(next === 'even' ? 520 : 780, 0.08, 0.2, 'triangle');
+      }
+    }
     const modes = [
       ['powerEngines', 'engines', 'Energie: ANTRIEB – mehr Tempo und Boost'],
       ['powerWeapons', 'weapons', 'Energie: WAFFEN – mehr Laserschaden, schnellere Kühlung'],
@@ -619,22 +631,15 @@ export class Game {
     this.hulls = this.hulls.filter((h) => h !== c.hull);
   }
 
-  damagePlayer(n) {
+  // from: Weltposition, aus der der Treffer kommt (für die Schildhälfte vorn/hinten); ohne Angabe trifft er beide
+  damagePlayer(n, from = null) {
     const p = this.player;
     if (!p.alive || this.playerInOwnHangar) return;
     p.lastDamage = this.time;
     this.hud.flashDamage();
-    if (p.shield > 0) {
-      p.shield -= n;
-      this.audio.hit(true);
-      if (p.shield < 0) {
-        p.hull += p.shield;
-        p.shield = 0;
-      }
-    } else {
-      p.hull -= n;
-      this.audio.hit(false);
-    }
+    const rest = p.absorbShield(n, from);
+    this.audio.hit(rest < n);
+    p.hull -= rest;
     if (p.hull < 30) this.audio.alarm();
     if (p.hull <= 0) this.killPlayer('Abgeschossen');
   }
@@ -745,7 +750,8 @@ export class Game {
       this.autoTarget();
       this.squadCommands(input);
 
-      // Schild-Regeneration
+      // Schild-Regeneration und Ausrichtung vorn/hinten
+      p.updateShields(dt);
       if (this.time - p.lastDamage > CONFIG.player.shieldRegenDelay) {
         p.shield = Math.min(p.maxShield, p.shield + CONFIG.player.shieldRegenRate * p.powerFactor(2) * dt);
       }
@@ -956,7 +962,7 @@ export class Game {
         if (!l.active) continue;
         const b = l.mesh.position;
         if (p.alive && segmentSphere(l.prev, b, p.pos, p.radius + 0.8)) {
-          this.damagePlayer(l.damage);
+          this.damagePlayer(l.damage, l.prev);
           this.effects.sparks(b.clone(), p.shield > 0 ? 0x60b0ff : 0xffa040, 10);
           pool.kill(l);
           continue;
@@ -1042,7 +1048,7 @@ export class Game {
         if (!m.alive) continue;
       } else if (p.alive && !this.playerInOwnHangar && segmentSphere(a, b, p.pos, p.radius + 3)) {
         this.explodeMissile(m, b);
-        this.damagePlayer(CONFIG.enemyMissile.damage);
+        this.damagePlayer(CONFIG.enemyMissile.damage, a);
         this.hud.message('Raketentreffer!', 1.5, 'alert', 'incoming');
         continue;
       }
@@ -1054,7 +1060,7 @@ export class Game {
       for (const f of this.fighters) {
         if (f.alive && f.pos.distanceToSquared(p.pos) < (f.radius + p.radius) ** 2) {
           f.damage(999, this);
-          this.damagePlayer(40);
+          this.damagePlayer(40, f.pos);
         }
       }
     }

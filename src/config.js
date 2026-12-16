@@ -41,6 +41,14 @@ export const CONFIG = {
     damagePerFactor: 0.15, // Waffen: Laserschaden × (0,85 + 0,15·Faktor), Kühlung × Faktor
     shieldPerFactor: 0.15, // Schilde: Schildkapazität × (0,85 + 0,15·Faktor), Aufladung × Faktor
   },
+  // Schildausrichtung: Der Schild besteht aus einer vorderen und einer hinteren Hälfte. Wird er nach vorn bzw.
+  // hinten gebündelt (Tasten 5 / 6), bekommt diese Seite einen größeren Teil der Kapazität und die Energie fließt
+  // von der anderen Seite herüber. Treffer gehen auf die Seite, von der sie kommen.
+  shieldFocus: {
+    frac: 0.8, // Anteil der Gesamtkapazität auf der gebündelten Seite (ausgeglichen 0,5)
+    blend: 1.2, // so schnell (Anteil je Sekunde) verschiebt sich die Kapazität
+    transfer: 30, // Schildpunkte je Sekunde, die zur gebündelten Seite fließen
+  },
   // Drift: Boost + Bremse – die Flugrichtung bleibt, die Nase dreht schneller (Wenden im Vorbeiflug)
   drift: {
     minSpeed: 60,

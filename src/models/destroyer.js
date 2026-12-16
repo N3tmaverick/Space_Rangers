@@ -1,6 +1,7 @@
 // Feindlicher Zerstörer „Dornwächter“ (Vorlage templates/Destroyer.jpg). Lokale Achsen: Bug −Z, oben +Y.
 // Keilrumpf mit Plattenmuster und umlaufendem Seitengraben, flache, unregelmäßig gestaffelte Terrassen-Aufbauten, Brückenturm auf
-// kurzem Hals mit tiefer T-förmiger Brücke, zwei Schildgenerator-Kuppeln und Rückenfinne zum Heck, Heck mit 3 großen und 4 kleinen
+// kurzem Hals mit tiefer T-förmiger Brücke (dunklere, hell gerahmte Deckplatte), zwei Schildgenerator-Kuppeln und Rückenfinne zum Heck,
+// 2 × 4 runde Turbolaser-Zwillingstürme neben den Aufbauten (buildDestroyerTurret für die beweglichen Türme), Heck mit 3 großen und 4 kleinen
 // Triebwerken, Unterseite mit Bauchkuppel und Haupthangar (Öffnung nach unten, Reaktorkern an der Decke).
 // Länge ≈ 600 Einheiten (Bug z = −340, Heckspitze z = +260); das Spiel skaliert ×4.
 
@@ -410,6 +411,114 @@ function surfaceRibbon(B, key, fn, a, b, w, h, n = 16) {
   }
 }
 
+// ---------- Runder Zwillingsturm (Vorlage: Turbolaser-Batterien, runde Türme mit Doppelrohren) ----------
+// Teile in Turmeinheiten, Sockel ab y = 0, Kopf-Drehpunkt bei y = HEAD_Y, Rohrdrehpunkt HEAD_Y + 1,2, Rohre zeigen nach −Z.
+// Rückgabe je Gruppe (base / head / barrels) und Werkstoff (hell, dunkel, Rohr) eine Liste von Geometrien.
+const HEAD_Y = 4.5, BARREL_Y = 1.2;
+function twinTurretParts(seg = 16, detail = true) {
+  const P = { base: { light: [], dark: [] }, head: { light: [], dark: [] }, barrels: { dark: [], barrel: [] } };
+  const cyl = (list, rt, rb, h, y, n, open = true, rot = 0) => {
+    const c = new THREE.CylinderGeometry(rt, rb, h, n, 1, open);
+    if (rot) c.rotateY(rot);
+    c.translate(0, y + h / 2, 0);
+    list.push(c);
+    return c;
+  };
+  const disk = (list, r, y, n, rot = 0) => {
+    const c = new THREE.CircleGeometry(r, n);
+    c.rotateX(-Math.PI / 2);
+    if (rot) c.rotateY(rot);
+    c.translate(0, y, 0);
+    list.push(c);
+  };
+  // Sockel: breiter Ring auf dem Deck und Drehkranz (Oberkante y = 3 = Unterkante des Kopfes)
+  const bs = Math.max(8, Math.round(seg * 0.75));
+  cyl(P.base.dark, 4.7, 5.3, 1.5, 0, bs, true);
+  disk(P.base.dark, 4.7, 1.5, bs);
+  cyl(P.base.light, 4.0, 4.1, 1.5, 1.5, bs, true);
+  disk(P.base.dark, 4.0, 3.0, bs);
+  // Kopf: runde Trommel mit abgeschrägtem Deckel (lokal ab y = −1,5)
+  cyl(P.head.light, 3.6, 3.75, 2.9, -1.5, seg, true);
+  cyl(P.head.dark, 3.0, 3.6, 0.6, 1.4, seg, true);
+  disk(P.head.light, 3.0, 2.0, seg);
+  // dunkles Band um die Trommel (Vorlage Draufsicht: dunkler Ring um das helle Turmdach)
+  cyl(P.head.dark, 3.8, 3.8, 0.5, -1.0, seg, true);
+  // Rohrwiege (Blende vorn), Rohre mit Mantel und Mündung
+  const box = (list, w, h, d, x, y, z) => {
+    const b = new THREE.BoxGeometry(w, h, d);
+    b.translate(x, y, z);
+    list.push(b);
+  };
+  box(P.barrels.dark, 4.4, 2.0, 1.6, 0, 0, -3.1);
+  const tube = (list, r, z0, z1, x, n, open) => {
+    const c = new THREE.CylinderGeometry(r, r, z1 - z0, n, 1, open);
+    c.rotateX(Math.PI / 2);
+    c.translate(x, 0, (z0 + z1) / 2);
+    list.push(c);
+  };
+  const ts = detail ? 8 : 6;
+  for (const x of [-1.15, 1.15]) {
+    tube(P.barrels.dark, 0.72, -5.4, -3.6, x, ts, false);
+    tube(P.barrels.barrel, 0.42, -8.8, -5.4, x, 6, true);
+    if (detail) tube(P.barrels.barrel, 0.58, -9.3, -8.6, x, 6, false);
+  }
+  return P;
+}
+// Farben der Turmteile (Vertexfarben: ein Mesh je Drehgruppe statt je Werkstoff, spart Zeichenaufrufe)
+const TURRET_COLORS = { light: 0xa8adb4, dark: 0x464a52, barrel: 0x222428 };
+const _turretGeo = {};
+function turretGeometries(seg, detail) {
+  const key = seg + (detail ? 'd' : 's');
+  if (_turretGeo[key]) return _turretGeo[key];
+  const P = twinTurretParts(seg, detail);
+  const out = {};
+  const c = new THREE.Color();
+  for (const [grp, parts] of Object.entries(P)) {
+    const list = [];
+    for (const [m, geos] of Object.entries(parts)) {
+      c.setHex(TURRET_COLORS[m]);
+      for (const q of geos) {
+        const n = q.index ? q.toNonIndexed() : q;
+        const col = new Float32Array(n.attributes.position.count * 3);
+        for (let i = 0; i < col.length; i += 3) { col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b; }
+        n.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        list.push(n);
+      }
+    }
+    out[grp] = mergeGeometries(list);
+  }
+  _turretGeo[key] = out;
+  return out;
+}
+
+// Geschützturm des Zerstörers – Schnittstelle wie der frühere buildTurret() (userData.head/barrels, Mündung bei (0,5,0)):
+// userData.head (Drehung um y, wird beim Zerstören ausgeblendet) bei y = 4,5, userData.barrels (Neigung um x) 1,2 darüber,
+// Rohre nach −Z, Mündungs-/Zielpunkt der Spiellogik bei (0, 5, 0). Geometrien geteilt, Werkstoffe je Turm (das Wrack färbt sie ab).
+export function buildDestroyerTurret() {
+  const G = turretGeometries(16, true);
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.6, roughness: 0.5 });
+  g.add(new THREE.Mesh(G.base, mat));
+  const head = new THREE.Group();
+  head.position.y = HEAD_Y;
+  head.add(new THREE.Mesh(G.head, mat));
+  const barrels = new THREE.Group();
+  barrels.position.y = BARREL_Y;
+  barrels.add(new THREE.Mesh(G.barrels, mat));
+  head.add(barrels);
+  // rote Zielleuchte auf dem Dach (feindlich)
+  const light = new THREE.Mesh(
+    _turretGeo.lamp || (_turretGeo.lamp = new THREE.SphereGeometry(0.6, 6, 4)),
+    new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2010, emissiveIntensity: 2 })
+  );
+  light.position.set(0, 2.1, 1.4);
+  head.add(light);
+  g.add(head);
+  g.userData.head = head;
+  g.userData.barrels = barrels;
+  return g;
+}
+
 // ---------- Aufbau ----------
 export function buildDestroyer() {
   const g = new THREE.Group();
@@ -431,9 +540,11 @@ export function buildDestroyer() {
     frame: new THREE.MeshBasicMaterial({ color: 0xff3020 }),
     edge: new THREE.MeshStandardMaterial({ color: 0x3c4048, metalness: 0.3, roughness: 0.85 }),
     void: new THREE.MeshStandardMaterial({ color: 0x16181c, metalness: 0.2, roughness: 0.95 }),
+    // dunklere Deckplatte der Brücke (hebt sich in der Draufsicht von den hellen Terrassen ab)
+    bridgeDeck: new THREE.MeshStandardMaterial({ color: 0x6e737c, map: deck.map, bumpMap: deck.bump, bumpScale: 1.0, metalness: 0.45, roughness: 0.7 }),
     tWall: new THREE.MeshStandardMaterial({ color: 0xd2d5da, map: tw.map, emissive: 0xffe2b8, emissiveMap: tw.emissive, emissiveIntensity: 0.55, bumpMap: tw.bump, bumpScale: 1.0, metalness: 0.4, roughness: 0.8 }),
   };
-  const units = { edge: 40, tWall: 44, void: 40, deck: 96, deckLo: 96, deckHi: 96, wall: 34, trench: 30, dark: 40, hangar: 50, hangarDark: 40, hangarLight: 40, frame: 40 };
+  const units = { bridgeDeck: 64, edge: 40, tWall: 44, void: 40, deck: 96, deckLo: 96, deckHi: 96, wall: 34, trench: 30, dark: 40, hangar: 50, hangarDark: 40, hangarLight: 40, frame: 40 };
   const B = new Buckets(units);
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
@@ -740,14 +851,25 @@ export function buildDestroyer() {
     }
   }
 
-  // Geschützbatterien neben den Aufbauten (Draufsicht 2 × 4)
-  for (const sx of [1, -1]) {
-    for (const z of [78, 102, 126, 150]) {
-      const x = sx * 89, y = TY[0] + 0.3;
-      B.box('dark', [x - 7, y, z - 7], [x + 7, y + 1.3, z + 7]);
-      B.box('trench', [x - 5.6, y + 1.3, z - 5], [x + 5.6, y + 5.3, z + 6]);
-      B.box('wall', [x - 4, y + 5.3, z - 3.4], [x + 4, y + 6.5, z + 4.6]);
-      for (const bx of [-2, 2]) B.box('dark', [x + bx - 0.55, y + 2.5, z - 13], [x + bx + 0.55, y + 3.6, z - 4.2]);
+  // Turbolaser-Batterien neben den Aufbauten (Vorlage Draufsicht 2 × 4): achteckige Grundplatte mit dunklem Rand,
+  // runder Zwillingsturm, Doppelrohre nach außen
+  const batGeo = [];
+  {
+    const TG = turretGeometries(12, false);
+    const S = 1.45; // Turmeinheiten → Modelleinheiten
+    const oct = (r, h, x, y, z) => { const c = new THREE.CylinderGeometry(r, r, h, 8, 1, false); c.rotateY(Math.PI / 8); c.translate(x, y + h / 2, z); return c; };
+    for (const sx of [1, -1]) {
+      for (const z of [78, 102, 126, 150]) {
+        const x = sx * 89, y = TY[0] + 0.3;
+        B.geo('edge', oct(8.4, 0.7, x, y - 0.3, z));
+        B.geo('wall', oct(7.4, 0.5, x, y + 0.4, z));
+        const base = new THREE.Matrix4().makeTranslation(x, y + 0.9 - 3.0 * S, z)
+          .multiply(new THREE.Matrix4().makeRotationY(-sx * Math.PI / 2))
+          .multiply(new THREE.Matrix4().makeScale(S, S, S));
+        const head = base.clone().multiply(new THREE.Matrix4().makeTranslation(0, HEAD_Y, 0));
+        const brl = head.clone().multiply(new THREE.Matrix4().makeTranslation(0, BARREL_Y, 0)).multiply(new THREE.Matrix4().makeRotationX(0.06));
+        for (const [grp, mtx] of [['head', head], ['barrels', brl]]) batGeo.push(TG[grp].clone().applyMatrix4(mtx));
+      }
     }
   }
 
@@ -1064,6 +1186,8 @@ export function buildDestroyer() {
 
   // ---------- Hauptrumpf-Meshes ----------
   B.build(g, mats);
+  // Batterietürme (glatte Rundungen, Vertexfarben ohne Fenstertextur, ein Mesh)
+  g.add(new THREE.Mesh(mergeGeometries(batGeo), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.55 })));
 
   // ---------- Teilsysteme ----------
   // Brücke (T-förmiger Querbalken auf kurzem Hals) mit Fensterband und Sensorträger
@@ -1085,8 +1209,16 @@ export function buildDestroyer() {
     bridgeGroup.add(new THREE.Mesh(body, mats.wall));
     const BB = new Buckets(units);
     // Deckplatte, Sensorträger, Antennen
-    const yd = BT + 0.9;
-    BB.prism([[-42, 144], [42, 144], [48, 152], [48, 188], [42, 196], [-42, 196], [-48, 188], [-48, 152]], BT - 0.1, yd, 'dark', 'deck');
+    // Vorlage Draufsicht: Brücke als klar abgesetzte, dunklere Deckplatte mit hellem Rahmen und dunkler Außenkante
+    const yd = BT + 1.4;
+    const brPlan = [[-43, 143], [43, 143], [50, 151], [50, 189], [43, 197], [-43, 197], [-50, 189], [-50, 151]];
+    BB.prism(offsetPoly(brPlan, 1.6), BT - 0.1, BT + 0.5, 'edge', 'edge');
+    BB.prism(brPlan, BT + 0.5, BT + 0.9, 'dark', 'deckHi');
+    BB.prism(offsetPoly(brPlan, -3.2), BT + 0.9, yd, 'edge', 'bridgeDeck');
+    // Sensorbalken quer über die Platte (Vorlage: langer Steg mit Querrippen) und Lukenreihe
+    BB.box('wall', [-31, yd, 169.5], [31, yd + 1.3, 173.5]);
+    for (let x = -29; x <= 29; x += 4) BB.box('edge', [x - 0.6, yd + 1.3, 169.9], [x + 0.6, yd + 1.7, 173.1]);
+    for (const x of [-24, -12, 12, 24]) BB.box('edge', [x - 3, yd, 150], [x + 3, yd + 0.5, 155]);
     BB.box('wall', [-14, yd, 164], [14, yd + 3, 184]);
     BB.box('dark', [-9, yd + 3, 168], [9, yd + 4.6, 180]);
     for (const x of [-10, -4, 4, 10]) BB.box('dark', [x - 0.4, yd + 3, 174], [x + 0.4, yd + 11.6, 174.8]);

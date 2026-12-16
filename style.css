@@ -72,6 +72,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #power { top: 64px; right: 22px; bottom: auto; width: 210px; padding: 6px 12px; }
 .pw-row { display: flex; justify-content: space-between; align-items: center; margin: 3px 0; }
 .pw-row.cm { margin-top: 6px; }
+/* Schildausrichtung: zwei Balken (vorn / hinten), Breite = Anteil der Kapazität, Füllung = Ladung */
+.pw-row.sh .pw-name b { font-size: 10px; color: #8fd8ff; margin-left: 4px; }
+.shbars { display: flex; flex-direction: column; gap: 3px; width: 64px; }
+.shbar { display: block; height: 5px; width: 50%; background: rgba(80, 160, 255, 0.18); border: 1px solid rgba(110, 190, 255, 0.5); transition: width 0.15s linear; }
+.shbar i { display: block; height: 100%; width: 100%; background: #4cc0ff; box-shadow: 0 0 5px #30a0ff; }
+.shbar.low i { background: #ff7050; box-shadow: 0 0 5px #ff4030; }
 .pw-row b { color: #fff; }
 .pips { display: flex; gap: 3px; }
 .pip { width: 12px; height: 8px; border: 1px solid rgba(120,200,255,0.45); background: rgba(255,255,255,0.06); }

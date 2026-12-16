@@ -1,7 +1,7 @@
 // Jäger der eigenen Staffel „X-90 Spearhead“ (Vorlagen templates/Jaeger_ausgeklappt.jpg, templates/Jaeger_zusammengeklappt.jpg).
 // Lokale Achsen: Blick −Z, oben +Y. 1 Einheit = 1 m. Länge ≈12,5 m (Nase z=−6,62 … Düsen z=+5,9), Spannweite offen ≈12,7 m, zu ≈13,2 m.
 // Aufbau: Rumpf als ein Mesh mit gemaltem Atlas (Ober-, Unter-, Seiten-, Front- und Heckprojektion; stumpfe, facettierte Nase,
-// gerippter Rücken), Haube (Glas + Rahmen) und je Flügelviertel EIN zusammengeführtes Mesh (trapezförmiger Flügel, Wurzelverkleidung,
+// gerippter Rücken), getönte Rauchglas-Haube (Glas + Rahmen, darunter Instrumentenbrett mit Leuchtanzeigen und Sitz) und je Flügelviertel EIN zusammengeführtes Mesh (trapezförmiger Flügel, Wurzelverkleidung,
 // Triebwerk mit Lüfterschaufeln und Sechseckdüse, Kanone mit Mündungsdorn) mit gemeinsamem Atlas; obere und untere Flügel haben
 // je eine eigene (geteilte) Geometrie mit unterschiedlichem Grundriss. Geometrien und Texturen werden zwischen allen Instanzen geteilt; Materialien bekommt jede Instanz
 // selbst, weil Wracks ihre Materialfarbe verändern.
@@ -16,7 +16,7 @@ const BASE = {
   nose: '#6a7179', noseDark: '#4a5058', accent: '#ec8a2e', blue: '#5f87a3', blueDark: '#4b6d86',
   dark: '#41464d', darker: '#272b30', metal: '#9097a0', edge: '#aab1b9', engRear: '#555b63',
   lip: '#8fb6d6', glowCol: '#7cc8f0', glowEm: '#1d6fb8', flame: 0x55bbff,
-  glass: 0x1e3550, glassEm: 0x06101a, frame: 0x8e959d, seatLight: '#ffb040',
+  glass: 0x232c33, glassEm: 0x040607, frame: 0x9da4ab, dash: '#ff7c1a', seatLight: '#ffb040',
 };
 const PALETTES = {
   leader: BASE,
@@ -31,7 +31,7 @@ const PALETTES = {
     nose: '#2c2f35', noseDark: '#1f2226', accent: '#d02a2a', blue: '#8a2a30', blueDark: '#6a2025',
     dark: '#24272c', darker: '#16181b', metal: '#4f545c', edge: '#454a52', engRear: '#33373d',
     lip: '#a04040', glowCol: '#ffb0a0', glowEm: '#ff5a40', flame: 0xff3a22,
-    glass: 0x3a0c0c, glassEm: 0x300606, frame: 0x4a4f57, seatLight: '#ff4030',
+    glass: 0x3a0c0c, glassEm: 0x300606, frame: 0x4a4f57, seatLight: '#ff4030', dash: '#ff4030',
   },
 };
 
@@ -47,10 +47,10 @@ const WING_TIP = 5.88;
 // Trapezförmiger Grundriss je Flügelpaar: Vorder- und Hinterkante als Polylinie [x, z] von der Wurzel zur Spitze.
 // Obere Flügel schlanker mit stark vorgezogener Hinterkante, untere Flügel tiefer – von oben ragt der untere
 // Flügel vor dem oberen hervor, von unten zeigt sich die breite Fläche (Vorlage Drauf- und Unteransicht).
-// Die Vorderkante des unteren Flügels bleibt bis zum Knick (unter der Wurzelverkleidung) hinter dem Lüfter.
+// Die Vorderkante des unteren Flügels läuft gerade (ohne Knick) von der Wurzel zur Spitze und bleibt am Triebwerk hinter dem Lüfter.
 const PLAN = {
   upper: { le: [[0, 1.45], [WING_TIP, 2.22]], te: [[0, 4.95], [WING_TIP, 3.36]] },
-  lower: { le: [[0, 1.43], [2.3, 1.43], [WING_TIP, 1.02]], te: [[0, 4.9], [WING_TIP, 3.32]] },
+  lower: { le: [[0, 1.55], [WING_TIP, 1.02]], te: [[0, 4.9], [WING_TIP, 3.32]] },
 };
 const lerpX = (pts, x) => {
   let i = 0;
@@ -72,16 +72,16 @@ const fairing = (pl) => [
 // hw/yc/hs = Seitenkante (halbe Breite, Mitte, halbe Höhe), tw/yt = Oberkante, sw/ys = Schulter,
 // bw/yb = Unterseite, ti/yw = innerer Oberpunkt (im Cockpit: Wanne, dahinter: erhabener Rücken).
 const HULL = [
-  [-6.62, 0.24, 0, 0.03, 0.11, 0.07, 0.2, 0.05, 0.14, -0.05, 0.04, 0.075],
-  [-6.42, 0.37, 0, 0.05, 0.18, 0.16, 0.33, 0.11, 0.23, -0.15, 0.06, 0.165],
-  [-5.7, 0.54, 0, 0.07, 0.26, 0.3, 0.47, 0.2, 0.33, -0.31, 0.08, 0.3],
-  [-4.75, 0.68, 0, 0.09, 0.32, 0.44, 0.6, 0.29, 0.41, -0.46, 0.1, 0.44],
+  [-6.62, 0.27, 0, 0.03, 0.14, 0.07, 0.235, 0.05, 0.16, -0.05, 0.05, 0.075],
+  [-6.42, 0.39, 0, 0.05, 0.21, 0.16, 0.35, 0.11, 0.25, -0.15, 0.07, 0.165],
+  [-5.7, 0.55, 0, 0.07, 0.3, 0.3, 0.495, 0.2, 0.34, -0.31, 0.09, 0.3],
+  [-4.75, 0.685, 0, 0.09, 0.35, 0.44, 0.62, 0.29, 0.42, -0.46, 0.11, 0.44],
   [-3.5, 0.79, 0, 0.1, 0.37, 0.56, 0.69, 0.37, 0.46, -0.53, 0.12, 0.56],
-  [-2.2, 0.87, 0, 0.11, 0.46, 0.7, 0.77, 0.45, 0.54, -0.58, 0.15, 0.7],
-  [-1.26, 0.91, 0, 0.12, 0.6, 0.735, 0.83, 0.5, 0.57, -0.62, 0.3, 0.735],
-  [-1.18, 0.915, 0, 0.12, 0.6, 0.735, 0.835, 0.5, 0.57, -0.625, 0.5, 0.46],
-  [0.4, 0.98, 0, 0.14, 0.6, 0.76, 0.9, 0.52, 0.62, -0.72, 0.5, 0.46],
-  [0.48, 0.99, 0, 0.15, 0.55, 0.86, 0.91, 0.53, 0.62, -0.73, 0.3, 0.88],
+  [-2.2, 0.89, 0, 0.11, 0.47, 0.7, 0.79, 0.45, 0.55, -0.58, 0.15, 0.7],
+  [-1.26, 0.99, 0, 0.12, 0.67, 0.735, 0.9, 0.5, 0.61, -0.62, 0.3, 0.735],
+  [-1.18, 0.995, 0, 0.12, 0.67, 0.735, 0.905, 0.5, 0.61, -0.625, 0.5, 0.46],
+  [0.4, 1.12, 0, 0.14, 0.67, 0.76, 1.03, 0.52, 0.68, -0.72, 0.5, 0.46],
+  [0.48, 1.12, 0, 0.15, 0.58, 0.86, 1.03, 0.53, 0.68, -0.73, 0.3, 0.88],
   [1.25, 1.12, 0, 0.2, 0.58, 1.02, 1.02, 0.62, 0.68, -0.98, 0.42, 1.1],
   [4.45, 1.12, 0, 0.2, 0.58, 1.0, 1.02, 0.6, 0.68, -0.96, 0.42, 1.08],
   [5.05, 0.95, 0, 0.16, 0.5, 0.84, 0.86, 0.52, 0.56, -0.8, 0.36, 0.9],
@@ -100,10 +100,10 @@ const hullAt = (z, k) => {
 // Haube: z, Sockel (halbe Breite, Höhe), Schulter [x, y], Scheitel [x, y]
 const CANOPY = [
   { z: -2.05, b: 0.3, by: 0.715, s: [0.2, 0.76], t: [0.07, 0.775] },
-  { z: -1.25, b: 0.615, by: 0.73, s: [0.53, 0.97], t: [0.29, 1.08] },
-  { z: -0.3, b: 0.64, by: 0.735, s: [0.56, 1.03], t: [0.35, 1.15] },
-  { z: 0.62, b: 0.61, by: 0.76, s: [0.53, 1.01], t: [0.33, 1.12] },
-  { z: 0.92, b: 0.48, by: 0.88, s: [0.42, 0.98], t: [0.25, 1.03] },
+  { z: -1.25, b: 0.665, by: 0.73, s: [0.575, 0.97], t: [0.31, 1.08] },
+  { z: -0.3, b: 0.69, by: 0.735, s: [0.605, 1.03], t: [0.37, 1.15] },
+  { z: 0.62, b: 0.66, by: 0.76, s: [0.575, 1.01], t: [0.35, 1.12] },
+  { z: 0.92, b: 0.52, by: 0.88, s: [0.455, 0.98], t: [0.27, 1.03] },
 ];
 
 // Triebwerk (kanonisch, Achse bei ENG): [z, r, Farbschlüssel des folgenden Abschnitts]
@@ -821,6 +821,54 @@ function canopyGeometry() {
   return [_canopyGeo, _frameGeo];
 }
 
+// ---------- Cockpit-Einbauten unter der Haube (Instrumentenbrett mit Leuchtanzeigen, Sitz) ----------
+// Die getönte Haube der Vorlage lässt orange Anzeigen durchscheinen; Atlas 256×128: links Anzeigen, rechts dunkle Felder.
+function paintDash(P) {
+  const c = newCanvas(256, 128), e = newCanvas(256, 128);
+  const g = c.getContext('2d'), ge = e.getContext('2d');
+  fillR(g, '#2b2f35', 0, 0, 256, 128);
+  fillR(ge, '#000', 0, 0, 256, 128);
+  fillR(g, '#1d2024', 136, 0, 120, 128);
+  fillR(g, '#3a3f46', 196, 0, 60, 128);
+  const r = rng(31);
+  for (let k = 0; k < 22; k++) {
+    const x = 6 + (k % 11) * 11, y = 10 + Math.floor(k / 11) * 26 + (r() * 6) | 0;
+    const col = k % 5 === 2 ? '#7fd0ff' : P.dash;
+    fillR(g, col, x, y, 7, 10);
+    fillR(ge, col, x, y, 7, 10);
+  }
+  for (const [x, w] of [[12, 40], [70, 46]]) {
+    fillR(g, '#3d2a14', x, 70, w, 40);
+    strokeR(g, P.dash, 2, x, 70, w, 40);
+    strokeR(ge, P.dash, 2, x, 70, w, 40);
+    for (let j = 0; j < 4; j++) {
+      fillR(g, P.dash, x + 4, 76 + j * 9, w * (0.3 + r() * 0.6), 3);
+      fillR(ge, P.dash, x + 4, 76 + j * 9, w * (0.3 + r() * 0.6), 3);
+    }
+  }
+  return { map: canvasTex(c), emissiveMap: canvasTex(e) };
+}
+let _dashGeo = null;
+function dashGeometry() {
+  if (_dashGeo) return _dashGeo;
+  const dark = () => [226, 64];
+  // Instrumentenbrett: schräg zum Piloten geneigt, Anzeigen auf der Ober-/Rückseite
+  const dash = flat(new THREE.BoxGeometry(0.92, 0.12, 0.34));
+  dash.rotateX(0.75);
+  at(dash, 0, 0.74, -1.02);
+  mapUV(dash, 256, 128, (n, c, p) => (n.z > 0.3 && n.y > 0.3 ? [(0.5 + p.x / 0.92) * 128, 64 + (p.z + 1.02) * 300] : dark()));
+  // Sitz mit Kopfstütze
+  const seat = flat(new THREE.BoxGeometry(0.5, 0.6, 0.12));
+  seat.rotateX(-0.2);
+  at(seat, 0, 0.78, 0.32);
+  mapUV(seat, 256, 128, () => [166, 64]);
+  const head = flat(new THREE.BoxGeometry(0.3, 0.14, 0.12));
+  at(head, 0, 0.99, 0.36);
+  mapUV(head, 256, 128, () => [166, 64]);
+  _dashGeo = mergeGeometries([dash, seat, head].map((p) => (p.computeVertexNormals(), p)));
+  return _dashGeo;
+}
+
 // ---------- Flügelviertel (kanonisch oben rechts; andere Viertel gespiegelt) ----------
 // kind 'upper' = obere Flügel, 'lower' = untere Flügel (eigener Grundriss, sonst gleich)
 const _quarterGeo = {};
@@ -902,7 +950,7 @@ const _tex = {};
 function liveryTextures(variant) {
   if (!_tex[variant]) {
     const P = PALETTES[variant];
-    _tex[variant] = { hull: paintHull(P), quarter: paintQuarter(P) };
+    _tex[variant] = { hull: paintHull(P), quarter: paintQuarter(P), dash: paintDash(P) };
   }
   return _tex[variant];
 }
@@ -918,8 +966,12 @@ function buildFighter(variant) {
   const quarterMat = new THREE.MeshStandardMaterial({
     map: T.quarter.map, emissiveMap: T.quarter.emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.2, metalness: 0.3, roughness: 0.48,
   });
+  // Rauchglas wie Vorlage: dunkel getönt (grau mit leichtem Grünblaustich), Anzeigen darunter scheinen durch
   const glassMat = new THREE.MeshStandardMaterial({
-    color: P.glass, metalness: 0.55, roughness: 0.1, emissive: P.glassEm, transparent: true, opacity: 0.9, flatShading: true,
+    color: P.glass, metalness: 0.4, roughness: 0.08, emissive: P.glassEm, transparent: true, opacity: 0.5, flatShading: true,
+  });
+  const dashMat = new THREE.MeshStandardMaterial({
+    map: T.dash.map, emissiveMap: T.dash.emissiveMap, emissive: 0xffffff, emissiveIntensity: 4, metalness: 0.2, roughness: 0.6,
   });
   const frameMat = new THREE.MeshStandardMaterial({ color: P.frame, metalness: 0.35, roughness: 0.45 });
 
@@ -928,9 +980,10 @@ function buildFighter(variant) {
   const glass = new THREE.Mesh(canopyGeo, glassMat);
   glass.renderOrder = 1;
   const frame = new THREE.Mesh(frameGeo, frameMat);
-  g.add(glass, frame);
+  const dash = new THREE.Mesh(dashGeometry(), dashMat);
+  g.add(dash, glass, frame);
   // Teile, die in der Cockpit-Perspektive ausgeblendet werden (der Innenraum ersetzt sie)
-  g.userData.canopyParts = [glass, frame];
+  g.userData.canopyParts = [glass, frame, dash];
 
   // Flügelviertel: Drehpunkt an der Rumpfseite, Inhalt kanonisch (oben rechts) und per Skalierung gespiegelt;
   // die unteren Viertel nutzen die Geometrie der unteren Flügel (tieferer Grundriss)

@@ -47,6 +47,11 @@ npm start          # baut das Spiel und startet http://localhost:8080
   (bis +15 % Laserschaden, doppelt so schnelle Kühlung) oder **Schilde** (bis +15 % Schildkapazität, doppelt so
   schnelles Aufladen) – die anderen Systeme werden dabei schwächer. 4 (oder erneutes Drücken) verteilt wieder gleichmäßig.
   Die Anzeige oben rechts zeigt die Energiebalken.
+- **Schildausrichtung (5 / 6):** Der Schild hat eine vordere und eine hintere Hälfte. **5** bündelt ihn nach vorn
+  (für Frontalangriffe und Anflüge auf Zerstörer), **6** nach hinten (gegen Verfolger): Die gebündelte Seite bekommt
+  80 % der Kapazität, die Energie fließt von der anderen Seite herüber, die dann schwach ist. Treffer gehen auf die
+  Seite, von der sie kommen; ist sie leer, trifft es den Rumpf. Erneutes Drücken verteilt wieder gleichmäßig. Die
+  beiden Balken unter *SCHILD* (oben rechts) zeigen Kapazität (Breite) und Ladung (Füllung) beider Hälften.
 - **Drift-Kurve:** Boost und Bremse zugleich halten – der Jäger gleitet in der bisherigen Flugrichtung weiter, während die
   Nase deutlich schneller dreht (kostet Boost-Energie). Ideal, um einem Verfolger die Front zuzuwenden.
 - **Feindliche Lenkraketen:** Blutfalke-Jäger, die dich lange genug vor dem Bug haben, erfassen dich (Warnung
@@ -78,6 +83,7 @@ npm start          # baut das Spiel und startet http://localhost:8080
 | Staffel: Station verteidigen | R | Steuerkreuz ← |
 | Energie: Antrieb / Waffen / Schilde | 1 / 2 / 3 | L3 / Select / R3 |
 | Energie: ausgeglichen | 4 | – |
+| Schild nach vorn / hinten bündeln | 5 / 6 | – (im Admin-Bereich belegbar) |
 | Täuschkörper (gegen Lenkraketen) | X | Steuerkreuz → |
 | Drift-Kurve | Boost + Bremsen halten (Shift + C) | A + LT |
 | Pause | Esc oder P | Start |
@@ -97,36 +103,39 @@ Alles wird im Browser gespeichert (localStorage).
   warmes oder kühles Innenlicht (manche Fenster dunkel). Dazu Relief (Plattenfugen, Nieten, Lüftungsgitter) und
   glatte Glasflächen. Brückenfenster der Zerstörer und Gewächshaus-Scheiben des Trägers als gerahmte Scheibenreihen.
 - **Cockpit-Innenansicht** (Taste V) nach `templates/Cockpit View.jpg`: schwerer, mehrteiliger Haubenrahmen aus
-  Stahlprofilen (Fase, Mittelnut, Bolzenreihen, gerippte Leitungen an den Diagonalstreben), Armaturenbrett mit drei Live-Anzeigen (Ziel, Radar-Globus, Systeme), Warnleuchten, Seitenkonsolen mit beleuchteten
+  Stahlprofilen (Fase, Mittelnut, Bolzenreihen, gerippte Leitungen an den Diagonalstreben), tief sitzendes, breites Armaturenbrett mit sechseckigem Mittelgehäuse und drei Live-Anzeigen (Ziel, Radar-Globus, Systeme), Lampenleisten, Warnleuchten, Seitenkonsolen mit beleuchteten
   Schaltern, wuchtige Seitenkonsolen links und rechts unten (beleuchtete Quadrattasten, Drehknöpfe, Lüftungskästen),
-  Rundinstrument, Schubhebel mit rotem Knauf und Steuerknüppel mit Tasten und Abzug. Die Fliegerhandschuhe haben einzeln
-  gegliederte Finger mit offenen Kuppen, Knöchelplatten, Stulpe und Klettriemen; Hebel und Hände bewegen sich mit Schub und
-  Steuereingaben (Knüppel ziehen = Nase hoch, Schub vor = Hebel nach vorn). Dazu die Knie des Piloten. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
+  Rundinstrument, Schubhebel mit rotem Knauf und Steuerknüppel mit Tasten und Abzug. Die Fliegerhandschuhe sind rund modelliert mit einzeln
+  gegliederten Fingern mit offenen Kuppen, Knöchelplatten, Stulpe und Klettriemen; Hebel und Hände bewegen sich mit Schub und
+  Steuereingaben (Knüppel ziehen = Nase hoch, Schub vor = Hebel nach vorn). Dazu die Knie des Piloten mit Kniekappen und Stiefelspitzen im Fußraum. Davor ein Hologramm-HUD: Bögen für Schild und Rumpf, Tempo, Plasmakanonen-Status und
   S-Flügel-Stellung. Vor der Frontscheibe liegt die dunkel lackierte Nase des Jägers mit Markierungen.
 - **Zielmarkierungen:** rote Eckklammern um Feindjäger in der Nähe, blaue Klammern mit Rufzeichen um die Flügelmänner.
 - **Schiffe nach den Vorlagen in `templates/`:**
   - Eigener Jäger *Falke* (`src/models/fighter.js`): X-Flügel (12,5 m Spannweite bei 12,5 m Länge) mit
-    trapezförmigen, kräftigen Flügeln (obere und untere Flügel mit eigenem Grundriss), breiter stumpfer Nase, geripptem
-    Rücken, vier Triebwerken mit Lüfterschaufeln an keilförmigen Flügelwurzeln und Kanonen mit Leuchtring an den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
+    trapezförmigen, kräftigen Flügeln (obere und untere Flügel mit eigenem Grundriss), breiter stumpfer Nase und keilförmig breitem Vorderrumpf, rauchgrau getönter Haube (darunter leuchtende Anzeigen),
+    geripptem Rücken, vier Triebwerken mit Lüfterschaufeln an keilförmigen Flügelwurzeln und Kanonen mit Leuchtring an den Flügelspitzen, weiß mit orangen und blaugrauen Markierungen; die Flügelmänner tragen rote Akzente. Beim Boost
     und im Hangar klappen die Flügel zusammen (Reiseflug), sonst stehen sie in X-Stellung (Kampf).
   - Feindjäger *Blutfalke* (`src/models/enemyFighter.js`): roter Delta-Flügler mit geschwungener Vorderkante und
     hängenden Flügelspitzen, langer flacher Kanzel, Leuchtlinien, stark gepfeiltem Doppelleitwerk, runden Triebwerksbuckeln,
-    die fließend in den Flügel übergehen, schräg eingelassenen Lufteinlässen mit dunklem Rahmen,
+    die fließend in den Flügel übergehen, asymmetrisch schräg eingelassenen Rücken-Einlässen und offenen Bauch-Einlässen mit dunklem Rahmen und Schacht, weichem
+    Übergang vom Rumpf in den Flügel,
     eingelassenem Waben-Heck mit vier Düsen und vier Kanonen.
   - Zerstörer (`src/models/destroyer.js`): Keilrumpf mit Seitengraben, flachem, unregelmäßig gestaffeltem
-    Terrassenaufbau (Pfeil-Keil über dem Hangar, versetzte Decks mit hellen Stufenkanten), tiefem Brückenkörper mit zwei
-    Schild-Kuppeln, Rückenfinne zum Heck, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), kompakter Hangar weit vorn an
+    Terrassenaufbau (Pfeil-Keil über dem Hangar, versetzte Decks mit hellen Stufenkanten), tiefem Brückenkörper mit dunkler, hell gerahmter Deckplatte,
+    Sensorbalken und zwei Schild-Kuppeln, runden Zwillingstürmen mit Doppelrohren (fest und als bewegliche Geschütztürme), Rückenfinne zum Heck, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), kompakter Hangar weit vorn an
     der Unterseite mit Reaktor und Leitstrahl-Anlage, Bauchkuppel mit Rippen, gegliedertes Heck mit drei großen und
     vier kleinen Triebwerken.
   - Träger *Bastion* (`src/models/carrier.js`): weißer Rumpf aus geschwungenen Schalen mit Stufenkanten und
     Fensterbändern, der sich zum schlanken Heck verjüngt; kantiger Bug, große glatte Unterschale, ein langes Gewächshaus-
-    Fensterband mit erhabener weißer Einfassung und grauen Streben, Glaskuppel, Gitter-Andockrahmen und Andock-Aussparung
-    am Heck, Hangar im Bug mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass an gebogenen
-    Auslegern mit Verbindungsstrebe.
+    Fensterband mit erhabener weißer Einfassung und hellen Metallpfosten – spiegelndes Glas vor einer tiefen Halle mit
+    Bäumen und Büschen –, Glaskuppel, Gitter-Andockrahmen und Andock-Aussparung
+    am Heck, Hangar im Bug mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass, Düsenring und großer, nach außen
+    versetzter Heckkappe an gebogenen Auslegern mit Verbindungsstrebe.
   - Raumstation (`src/models/station.js`): breiter zentraler Turm mit Kuppel, Antennen und
-    Fusionsreaktor; sechs getrennte, gegenläufig rotierende Ringröhren mit Spalten und Streben dazwischen,
+    Fusionsreaktor; sechs getrennte Ringröhren mit Spalten und Streben dazwischen,
     Fensterbändern und Gewächshausfenstern, kräftigen dunklen Fugen und Konturen; Andockkapseln mit Schiffen an
-    Gitterarmen an den Ringen 3 und 5.
+    Gitterarmen an den Ringen 3 und 5. Diese beiden Andockringe stehen still (Ausleger, Kapseln und Schiffe haben
+    Kollisionsquader), die übrigen vier Ringe rotieren gegenläufig (`DOCK_STATIC` in `station.js`).
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.
@@ -156,7 +165,7 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `src/main.js` | Einstiegspunkt, Spielschleife |
 | `src/game.js` | Spielwelt, Kollisionen, Waffen, Kamera, Spielzustand |
 | `src/entities.js` | Spieler, KI-Flug (Dogfight), Feindjäger, Flügelmänner, Zerstörer mit Teilsystemen, Station, Türme, Reaktor, Raketen, Wracks |
-| `src/models.js` | Gemeinsame Modell-Helfer, Texturen, Cockpit, Geschütztürme, Raketen |
+| `src/models.js` | Gemeinsame Modell-Helfer, Texturen, Cockpit, Raketen |
 | `src/models/*.js` | Prozedurale Modelle nach `templates/`: Jäger, Feindjäger, Zerstörer, Träger, Raumstation |
 | `src/effects.js` | Explosionen, Laser, Weltraumkulisse, Boost-Effekte |
 | `src/planet.js` | Planet (Shader), Höhe über der Atmosphäre |

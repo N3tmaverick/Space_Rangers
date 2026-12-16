@@ -17,6 +17,23 @@ const RI = RM - TA, RO = RM + TA; // 228 / 280
 const SP = 90; // Ringabstand → echte Lücke von 42 m zwischen den Röhren (auch in der Schrägansicht offen)
 const LEVELS = [2.5, 1.5, 0.5, -0.5, -1.5, -2.5].map((k) => k * SP); // Ringebenen (y) von oben nach unten
 const DOCK_LEVELS = [2, 4]; // 3. und 5. Ring von oben
+// Andockringe drehen sich nicht (Andocken an rotierenden Habitaten ist unpraktisch): so bleiben die
+// achsparallelen Kollisionsquader von Gitterarmen, Kapseln und Schiffen deckungsgleich mit dem sichtbaren Teil.
+// Die übrigen vier Ringe rotieren unverändert gegenläufig (userData.rotors behält seine sechs Einträge,
+// an den Andockebenen stehen unsichtbare Platzhalter). false → alle Ringe rotieren wieder.
+const DOCK_STATIC = true;
+// Eingebrannter Schatten der Nachbarringe: Oberseite (außer oberster Ring) und Unterseite (außer unterstem Ring)
+// liegen im Schatten des darüber/darunter liegenden Rings → die Lücken wirken auch in steiler Schrägansicht dunkel.
+const GAP_TOP = 0.2, GAP_BOT = 0.4;
+const smooth = (e0, e1, x) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+// Helligkeit je Normalen-y für die Ebene li (Röhre, Manschetten)
+function gapShade(li) {
+  const top = li === 0 ? 1 : GAP_TOP, bot = li === LEVELS.length - 1 ? 1 : GAP_BOT;
+  return (ny) => 1 - (1 - top) * smooth(0.3, 0.92, ny) - (1 - bot) * smooth(0.3, 0.92, -ny);
+}
 const HUB_R = 78, HUB_H = 35; // Turmnabe je Ebene (Radius, halbe Höhe)
 const IR0 = 128, IR1 = 176; // innerer Ring (Innen-/Außenradius)
 const PROF_N = 40; // Punkte des Röhrenquerschnitts
@@ -442,8 +459,13 @@ function rcylX(col, a, y, cx, cy, cz, rad, len, seg = 16) {
 // liegende Andockkapsel. Unter dem Arm hängt ein kleines Schiff (addShip).
 const ARM_Y = 14; // Höhe der Armmitte über der Ringebene
 const ARM_Z0 = 287, ARM_Z1 = 338; // Arm vom Flansch bis zur Kapsel
-const POD_Z = 347, POD_Y = 11; // Kapselmitte
-function addPod(hull, dark, mid, glow, a, y) {
+const POD_Z = 347, POD_Y = 4; // Kapselmitte (fast mittig vor der Manschette wie in der Frontansicht der Vorlage)
+function addPod(hull, dark, mid, glow, line, a, y) {
+  // Dunkle, vertiefte Andockfläche auf der Manschette: Hintergrund, vor dem sich die Kapsel in der
+  // Frontansicht klar abhebt (Vorlage: Kapsel mit dunkler Kontur vor der Mittelmanschette)
+  rbox(dark, a, y, 0, POD_Y, RO + 5.1, 58, 30, 2);
+  rbox(mid, a, y, 0, POD_Y, RO + 5.3, 50, 24, 2);
+  rbox(dark, a, y, 0, POD_Y, RO + 5.6, 44, 20, 2);
   rbox(hull, a, y, 0, 4, 288, 22, 30, 6); // Kopplungsflansch auf der Manschette
   rbox(dark, a, y, 0, 4, 288, 24, 32, 4.5);
   rbox(dark, a, y, 0, ARM_Y, 291, 14, 12, 6); // Armwurzel
@@ -466,11 +488,18 @@ function addPod(hull, dark, mid, glow, a, y) {
   const pod = new THREE.CapsuleGeometry(9.5, 48, 4, 14);
   pod.rotateZ(Math.PI / 2);
   pod.translate(0, POD_Y, POD_Z);
-  hull.add(pod, radialMatrix(a, y));
+  hull.add(pod, radialMatrix(a, y), [1.18, 1.12, 0.9]); // etwas heller als die Manschette dahinter
+  // Kontur (Rückseiten-Hülle, Comic-/Blaupausenstil): nur der Rand um die Silhouette bleibt sichtbar
+  const rim = new THREE.CapsuleGeometry(11.2, 48, 3, 12);
+  rim.rotateZ(Math.PI / 2);
+  rim.translate(0, POD_Y, POD_Z);
+  line.add(rim, radialMatrix(a, y));
+  rbox(line, a, y, 0, POD_Y, POD_Z - 1, 25.5, 31.5, 16.5);
+  for (const x of [-11, 11]) rcylX(dark, a, y, x, POD_Y, POD_Z, 10.1, 1.6, 14); // zusätzliche Ringfugen
   for (const x of [-21, 21]) rcylX(dark, a, y, x, POD_Y, POD_Z, 10.1, 2.4, 14);
   for (const x of [-33.5, 33.5]) rcylX(dark, a, y, x, POD_Y, POD_Z, 4.6, 3, 10);
   for (const x of [-35.5, 35.5]) rcylX(glow, a, y, x, POD_Y, POD_Z, 3.2, 1.4, 10);
-  rbox(hull, a, y, 0, POD_Y, POD_Z - 1, 22, 24, 14); // Mittelmodul (nimmt den Arm auf)
+  rbox(hull, a, y, 0, POD_Y, POD_Z - 1, 22, 28, 14); // Mittelmodul (nimmt den Arm auf)
   rbox(dark, a, y, 0, POD_Y, POD_Z + 6.2, 15, 12, 0.6);
   rbox(glow, a, y, 0, POD_Y, POD_Z + 6.5, 10, 6, 0.6);
 }
@@ -514,7 +543,7 @@ export function buildStation() {
   const texB = ringTextures(57, 1.7, 0.85, 0.08);
   const ringMat = (t) => new THREE.MeshStandardMaterial({
     color: 0xffffff, map: t.map, emissive: 0xffffff, emissiveMap: t.emissive, emissiveIntensity: 1,
-    bumpMap: t.bump, bumpScale: 1.4, metalness: 0.22, roughness: 0.58,
+    bumpMap: t.bump, bumpScale: 1.4, metalness: 0.22, roughness: 0.58, vertexColors: true,
   });
   const ringMats = [ringMat(texA), ringMat(texB)];
   const plates = plateTextures();
@@ -525,6 +554,7 @@ export function buildStation() {
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f252e, metalness: 0.35, roughness: 0.6, vertexColors: true });
   const midMat = new THREE.MeshStandardMaterial({ color: 0x75808c, metalness: 0.3, roughness: 0.62, vertexColors: true });
   const glowMat = new THREE.MeshBasicMaterial({ color: 0x66c0f4 });
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x0b0f15, side: THREE.BackSide }); // Konturhülle
   const coreMat = new THREE.MeshBasicMaterial({ map: reactorTexture() });
   const lights = [];
 
@@ -539,6 +569,19 @@ export function buildStation() {
 
   // Röhren-Geometrie (für alle Ringe gleich, nur verschoben)
   const ringGeo = lathe(ringPts, 144, 8);
+  // Je Ebene eine Kopie mit eingebrannter Lückenverschattung (Vertexfarben; oben/Mitte/unten verschieden)
+  const ringGeos = new Map();
+  const ringGeoFor = (li) => {
+    const key = li === 0 ? 'o' : li === LEVELS.length - 1 ? 'u' : 'm';
+    if (!ringGeos.has(key)) {
+      const geo = ringGeo.clone(), nrm = geo.attributes.normal, sh = gapShade(li);
+      const c = new Float32Array(nrm.count * 3);
+      for (let i = 0; i < nrm.count; i++) c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = sh(nrm.getY(i));
+      geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      ringGeos.set(key, geo);
+    }
+    return ringGeos.get(key);
+  };
   const innerProf = hard([[IR0, 2.5], [IR0, -2.5], [IR0 + 3, -4], [IR1 - 3, -4], [IR1, -2.5], [IR1, 2.5], [IR1 - 3, 4], [IR0 + 3, 4], [IR0, 2.5]]);
   // Manschetten (für alle Ringe gleich)
   const cardCollar = collarGeo(-CARD_SPAN, CARD_SPAN, 5.5, 4.5, 0.3, 0.03);
@@ -551,13 +594,14 @@ export function buildStation() {
   LEVELS.forEach((y, li) => {
     const rot = new THREE.Group();
     rot.name = 'ring' + li;
-    const hull = collector(), dark = collector(), glow = collector(), mid = collector();
+    const hull = collector(), dark = collector(), glow = collector(), mid = collector(), line = collector();
     // Verschattung des Inneren (Speichen, innerer Ring): nur die Oberseite der obersten und die Unterseite
     // der untersten Ebene bleiben hell (Drauf-/Untersicht); dazwischen liegt alles im Schatten der Ringe.
     const IN = [li === 0 ? 1 : 0.2, li === 0 ? 0.75 : 0.3, li === LEVELS.length - 1 ? 1 : 0.26];
 
     // Habitatröhre
-    const ring = new THREE.Mesh(ringGeo, ringMats[li === 1 || li === 3 ? 1 : 0]); // 2. und 4. Ring: Gewächshausfenster außen
+    const OUT = gapShade(li); // Röhre und Manschetten: Ober-/Unterseite im Schatten der Nachbarringe
+    const ring = new THREE.Mesh(ringGeoFor(li), ringMats[li === 1 || li === 3 ? 1 : 0]); // 2. und 4. Ring: Gewächshausfenster außen
     ring.position.y = y;
     rot.add(ring);
 
@@ -575,7 +619,7 @@ export function buildStation() {
       const M = radialMatrix(a, y);
       // Manschetten-Modul auf der Röhre
       const [cGeo, cCap] = card ? cardCollar : diagCollar;
-      hull.add(cGeo.clone(), M);
+      hull.add(cGeo.clone(), M, OUT);
       dark.add(cCap.clone(), M); // dunkle Stirnfugen der Manschette
       const da = card ? 5.5 : 4.5, db = card ? 4.5 : 3.5;
       const zo = RO + da; // Außenfläche der Manschette
@@ -592,11 +636,11 @@ export function buildStation() {
         const T0 = TB + db; // Scheitel der Manschette
         if (card) {
           rbox(dark, a, y, 0, sg * (T0 - 2), RM - 1, 44, 4.2, 30);
-          rbox(hull, a, y, 0, sg * (T0 - 1.3), RM - 1, 38, 4.2, 25);
+          rbox(hull, a, y, 0, sg * (T0 - 1.3), RM - 1, 38, 4.2, 25, OUT);
           rbox(dark, a, y, 0, sg * (T0 - 0.9), RM - 1, 24, 4.2, 3);
         } else {
           rbox(dark, a, y, 0, sg * (T0 - 2), RM - 1, 22, 4.2, 22);
-          rbox(hull, a, y, 0, sg * (T0 - 1.2), RM - 1, 14, 4.2, 14);
+          rbox(hull, a, y, 0, sg * (T0 - 1.2), RM - 1, 14, 4.2, 14, OUT);
         }
       }
       if (card) {
@@ -612,7 +656,7 @@ export function buildStation() {
           rbox(dark, a, y, 0, 0, zo - 0.4, 34, 19, 2);
           for (let gy = -6; gy <= 6; gy += 3) rbox(hull, a, y, 0, gy, zo, 28, 1.2, 2);
         } else if (DOCK_LEVELS.includes(li)) {
-          addPod(hull, dark, mid, glow, a, y);
+          addPod(hull, dark, mid, glow, line, a, y);
           addShip(hull, dark, glow, a, y);
         } else {
           rbox(dark, a, y, 0, 0, zo - 0.4, 36, 24, 2);
@@ -637,10 +681,16 @@ export function buildStation() {
     finish(rot, hull, hullMat, 90);
     finish(rot, dark, darkMat);
     finish(rot, mid, midMat);
+    finish(rot, line, lineMat);
     const gm = finish(rot, glow, glowMat);
     if (gm) lights.push(gm);
     g.add(rot);
-    rotors.push(rot);
+    if (DOCK_STATIC && DOCK_LEVELS.includes(li)) {
+      // Andockring steht still; Platzhalter hält Index und Drehsinn der übrigen Ringe unverändert
+      const fix = new THREE.Object3D();
+      fix.name = 'ring' + li + '_fest';
+      rotors.push(fix);
+    } else rotors.push(rot);
   });
 
   // ---------- Statischer Kern: Turmachse, Naben, Kuppel, Reaktor ----------
@@ -776,6 +826,31 @@ export function buildStation() {
     col([-72, y - HUB_H, -32], [72, y + HUB_H, 32]);
     col([-32, y - HUB_H, -72], [32, y + HUB_H, 72]);
     col([-56, y - HUB_H, -56], [56, y + HUB_H, 56]);
+  }
+  // Andockausleger (Kopplungsflansch, Gitterarm, Kapsel, angedocktes Schiff) an den Hauptmanschetten der
+  // Andockringe. Lokale Radialkoordinaten (x tangential, y Höhe, z radial) → achsparalleler Quader; die
+  // Manschetten liegen bei Vielfachen von 90°, daher sind die Quader exakt. Die Andockringe stehen still
+  // (DOCK_STATIC), die Quader passen also dauerhaft zum sichtbaren Teil.
+  const rcol = (a, y, x0, x1, ya, yb, z0, z1) => {
+    const s = Math.round(Math.sin(a)), c = Math.round(Math.cos(a));
+    const xs = [x0 * c + z0 * s, x1 * c + z0 * s, x0 * c + z1 * s, x1 * c + z1 * s];
+    const zs = [-x0 * s + z0 * c, -x1 * s + z0 * c, -x0 * s + z1 * c, -x1 * s + z1 * c];
+    col([Math.min(...xs), y + ya, Math.min(...zs)], [Math.max(...xs), y + yb, Math.max(...zs)]);
+  };
+  for (const li of DOCK_LEVELS) {
+    const y = LEVELS[li];
+    for (let k = 0; k < 8; k += 2) {
+      const a = (k / 8) * TAU;
+      rcol(a, y, -12, 12, -12, 20, RO + 4, 292); // Flansch und Armwurzel
+      rcol(a, y, -5.5, 5.5, ARM_Y - 5, ARM_Y + 5, 292, ARM_Z1); // Gitterarm
+      rcol(a, y, -25, 25, POD_Y - 9.5, POD_Y + 9.5, ARM_Z1, POD_Z + 9.5); // Kapsel (Mitte)
+      for (const sg of [-1, 1]) rcol(a, y, sg > 0 ? 25 : -36.5, sg > 0 ? 36.5 : -25, POD_Y - 6.5, POD_Y + 6.5, POD_Z - 6.5, POD_Z + 6.5); // Kapselenden
+      rcol(a, y, -11, 11, POD_Y - 14, POD_Y + 14, ARM_Z1, POD_Z + 7); // Mittelmodul
+      rcol(a, y, -9.4, 9.4, SHIP_Y - 9.4, SHIP_Y + 9.4, SHIP_Z, SHIP_Z + 30); // Schiffsrumpf
+      rcol(a, y, -6.5, 6.5, SHIP_Y - 6.5, SHIP_Y + 6.5, SHIP_Z + 30, SHIP_Z + 46); // Bug
+      rcol(a, y, -18.8, 18.8, SHIP_Y - 1.4, SHIP_Y + 1.4, SHIP_Z + 5.5, SHIP_Z + 18.5); // Stummelflügel
+      rcol(a, y, -1.2, 1.2, SHIP_Y - 19.5, SHIP_Y - 9.4, SHIP_Z + 1, SHIP_Z + 16); // unteres Leitwerk
+    }
   }
   col([-22, yN, -22], [22, y0, 22]);
   col([-60, y0 + HUB_H, -60], [60, y0 + 47, 60]);
