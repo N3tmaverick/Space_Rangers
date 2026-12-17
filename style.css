@@ -33,10 +33,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #top-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 28px;
   font-size: 13px; letter-spacing: 2px; background: rgba(5,20,35,0.45); padding: 6px 18px; border: 1px solid rgba(90,200,255,0.3); border-radius: 4px; }
 #top-bar b { color: #fff; margin-left: 6px; }
+#top-bar > div { white-space: nowrap; }
+@media (max-width: 1500px) { #top-bar { gap: 14px; font-size: 11px; letter-spacing: 1px; padding: 6px 12px; } }
+@media (max-width: 1200px) { #top-bar { gap: 9px; font-size: 10px; letter-spacing: 0; } }
 .lives { color: #7fffb0 !important; }
 #status { position: absolute; top: 82px; left: 50%; transform: translateX(-50%); font-size: 15px; letter-spacing: 2px; font-weight: bold; }
 #messages { position: absolute; top: 26%; left: 50%; transform: translateX(-50%); width: 80%; text-align: center; }
 .msg { font-size: 17px; margin: 4px 0; letter-spacing: 1px; transition: opacity 0.2s; }
+/* Funksprüche (englische Untertitel) links unter der Statuszeile */
+#radio { position: absolute; top: 100px; left: 22px; width: 440px; font-size: 14px; letter-spacing: 0.5px; }
+.radio-line { margin: 3px 0; padding: 4px 8px; background: rgba(5,20,35,0.55); border-left: 3px solid #5ac8ff;
+  color: #d8f0ff; transition: opacity 0.2s; }
+.radio-line b { color: #8fd8ff; letter-spacing: 1px; }
+.radio-line.control { border-left-color: #ffd040; }
+.radio-line.control b { color: #ffd870; }
+.radio-line.alert { border-left-color: #ff6a50; }
+.radio-line.alert b { color: #ff8a70; }
 .good { color: #7fffb0; }
 .warn { color: #ffd040; }
 .alert { color: #ff6a50; }

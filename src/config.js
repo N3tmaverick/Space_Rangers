@@ -107,7 +107,31 @@ export const CONFIG = {
     fireCooldown: 0.42,
     laserDamage: 10,
     radius: 4.5,
-    callsigns: ['Falke 2', 'Falke 3', 'Falke 4', 'Falke 5'],
+    callsigns: ['Blue 2', 'Blue 3', 'Blue 4', 'Blue 5'],
+  },
+  // Träger: werden von den Hauptgeschützen der Zerstörer beschossen und können zerstört werden.
+  // Der zweite Träger springt erst später aus dem Subraum und startet Staffel Red.
+  carriers: {
+    hp: 9000,
+    second: {
+      name: 'Träger Zitadelle',
+      radioName: 'Citadel',
+      arrival: 85, // Sekunden nach Einsatzbeginn
+      position: [1700, 220, 500],
+      squad: 'Red',
+      launchCount: 5, // so viele Jäger starten sofort
+      reserve: 6, // Nachschub: so viele Jäger können danach noch starten
+      relaunchDelay: 18, // Sekunden zwischen zwei Nachschubstarts
+    },
+  },
+  // Feindliche Rotten (für den Funk): je Zerstörer eine
+  enemySquads: ['Charlie', 'Kilo', 'Sierra', 'Tango', 'Victor'],
+  // Englische Funksprüche (Sprachausgabe des Browsers, Untertitel im HUD)
+  radio: {
+    minGap: 1.8, // Sekunden Pause zwischen zwei Sprüchen
+    maxAge: 5, // ältere, noch nicht gesprochene Sprüche verfallen
+    queueMax: 4,
+    subtitleTime: 3.5,
   },
   // Raumstation, die verteidigt werden muss
   station: {
@@ -133,6 +157,25 @@ export const CONFIG = {
   // Feindliche Zerstörer (Name im Code: cruiser)
   cruiser: {
     count: 3,
+    // Ankunft aus dem Subraum: Zeitpunkte (s), Einsprungorte weit draußen und Vormarsch
+    arrivals: [15, 60, 105],
+    arrivalPositions: [
+      [-3900, 600, -7600],
+      [4300, -100, -7200],
+      [700, -1150, -8200],
+    ],
+    jumpTime: 1.6, // Dauer des Austritts aus dem Subraum
+    advanceSpeed: 45, // m/s beim Vormarsch
+    turnRate: 0.05, // rad/s
+    minAltitude: 2300, // m über der Atmosphäre, tiefer sinken sie beim Vormarsch nicht
+    // Hauptgeschütze: schwere Geschosse auf Träger, danach auf die Station
+    gunRange: 5000, // so nah rücken sie an ihr Ziel heran, dann halten sie und feuern
+    gunCooldown: 3.2, // Sekunden zwischen zwei Salven je Zerstörer
+    gunSalvo: 2,
+    gunSpeed: 650,
+    gunDamage: 40, // je Treffer auf einen Träger
+    gunStationMul: 0.6, // Treffer auf die Station zählen 60 % (sie fällt sonst zu schnell)
+    gunDamageFighter: 45, // falls ein Jäger in die Schussbahn gerät
     hullHp: 2500,
     reactorHp: 100,
     turretHp: 30,

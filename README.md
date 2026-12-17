@@ -1,9 +1,10 @@
 # Space Rangers
 
 Weltraum-Kampfspiel im Browser, gebaut mit [three.js](https://threejs.org).
-Du bist Space Ranger und Anführer der Staffel *Falke*: Starte mit deinem Jäger und vier Flügelmännern aus dem
-Hangar des Trägers *Bastion*, verteidige die Raumstation gegen die *Blutfalke*-Jäger und -Bomber und vernichte die
-drei feindlichen Zerstörer.
+Du bist Space Ranger und Anführer der Staffel *Blue*: Starte mit deinem Jäger und vier Flügelmännern aus dem
+Hangar des Trägers *Bastion*. Die drei feindlichen Zerstörer springen nacheinander aus dem Subraum und nehmen die
+Träger unter Feuer; später kommt der Träger *Zitadelle* mit Staffel *Red* zu Hilfe. Verteidige Träger und Raumstation
+gegen Zerstörer, *Blutfalke*-Jäger und -Bomber und vernichte alle Feinde.
 
 ## Spielen
 
@@ -18,7 +19,7 @@ npm start          # baut das Spiel und startet http://localhost:8080
 
 ## Spielprinzip
 
-- Du startest im Hangar des eigenen Trägers, zusammen mit **vier Flügelmännern** (Falke 2–5). Gib Schub und fliege
+- Du startest im Hangar des eigenen Trägers, zusammen mit **vier Flügelmännern** (Blue 2–5, du bist Blue 1). Gib Schub und fliege
   aus der Öffnung – die Staffel startet hinter dir und fliegt in V-Formation mit. Du bist der Staffelführer:
   - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
   - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
@@ -26,10 +27,18 @@ npm start          # baut das Spiel und startet http://localhost:8080
   Gefallene Flügelmänner kehren nicht zurück. Ist der Anführer im Hangar oder abgeschossen, kämpft die Staffel frei.
 - **Raumstation verteidigen:** Die feindlichen Bomber fliegen Angriffe auf die Raumstation (Anzeige *STATION* oben).
   Fällt die Station, ist die Mission gescheitert.
-- **Zerstörer:** Drei feindliche Zerstörer (~2,6 km lang) liegen im Gefechtsfeld. Aus ihrem Hangar an der Unterseite
-  (rot beleuchtete Öffnung) starten laufend Jäger, ihre **Geschütztürme** schießen mit Lasern. Türme kannst du abschießen.
+- **Zerstörer:** Zu Beginn ist noch kein Zerstörer da. Die drei feindlichen Zerstörer (~2,6 km lang) springen
+  nacheinander (nach ca. 15, 60 und 105 s) weit draußen aus dem Subraum – mit Blitz, Schockring und Donnern – und
+  rücken langsam vor, bis ihre **Hauptgeschütze** in Reichweite (5 km) des nächsten Trägers sind. Die schweren,
+  orange leuchtenden Geschosse treffen die Träger (Anzeige *TRÄGER* oben). Sind alle Träger zerstört, feuern die
+  Zerstörer auf die Raumstation. Aus ihrem Hangar an der Unterseite (rot beleuchtete Öffnung) starten laufend Jäger,
+  ihre **Geschütztürme** schießen mit Lasern auf Jäger in der Nähe. Türme kannst du abschießen.
+- **Träger:** *Bastion* ist von Anfang an da, *Zitadelle* springt nach ca. 85 s aus dem Subraum und startet
+  Staffel **Red** (5 Jäger, danach Nachschub aus einer Reserve von 6). Red jagt selbstständig Feindjäger.
+  Beide Träger lassen sich zum Aufmunitionieren anfliegen. Ein zerstörter Träger bleibt als dunkles Wrack stehen –
+  sein Hangar ist verloren. Neue Jäger starten aus einem intakten Träger, gibt es keinen mehr, bei der Station.
 - **Waffen:** Laser (unbegrenzt, können überhitzen) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
-- **Aufmunitionieren:** Fliege zurück in den Hangar des Trägers. Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
+- **Aufmunitionieren:** Fliege zurück in den Hangar eines intakten Trägers. Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
 - **Zerstörer vernichten – zwei Wege:**
   1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab; danach ist die
      **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
@@ -38,7 +47,8 @@ npm start          # baut das Spiel und startet http://localhost:8080
   - Zusätzlich lässt sich das **Hangarsystem** (Leitstrahl-Anlage an der Hangaröffnung) zerstören – dann starten
     dort keine Jäger mehr. Alle Teilsysteme lassen sich mit T als Ziel erfassen.
   (Der Rumpf selbst ist nur extrem langsam zu beschädigen.)
-- Sieg, wenn alle Zerstörer vernichtet sind und die Station steht. Du hast 3 Leben.
+- Sieg, wenn alle Zerstörer **und alle feindlichen Jäger** vernichtet sind und die Station steht. Sind die
+  Zerstörer gefallen, müssen noch die restlichen Jäger abgeschossen werden (Anzeige *FEINDJÄGER*). Du hast 3 Leben.
 - **Dogfights:** Jäger fliegen mit ~80–115 m/s statt aneinander vorbeizurasen. Am wendigsten ist dein Jäger im
   mittleren Schubbereich (35–65 %, auf der Schubanzeige markiert) – mit Vollschub oder Boost wird der Kurvenradius
   größer. Gegner setzen sich hinter dich, passen die Geschwindigkeit an, drehen bei Frontalbegegnungen seitlich ab
@@ -63,6 +73,20 @@ npm start          # baut das Spiel und startet http://localhost:8080
 - **Manövrierunfähige Schiffe:** Ein Zerstörer ohne Reaktor bleibt als brennendes Wrack zurück. Abgeschossene Jäger
   trudeln teilweise brennend weiter. Ist ein Wrack zu nah am Planeten (weniger als 1,9 km über der Atmosphäre),
   stürzt es ab, glüht beim Wiedereintritt auf und verglüht. Weiter oben bricht es nach einiger Zeit auseinander.
+
+## Funk (englische Sprachausgabe)
+
+Piloten, Träger und Station funken auf Englisch, zum Beispiel *„Blue 3: Under attack, please help!“*,
+*„Red 2: Seeing Charlie Squadron ahead!“*, *„Lead, you've got a bandit on your tail!“*, *„Splash one!“* oder
+*„Warning! Enemy destroyer dropping out of subspace!“*. Anlässe sind unter anderem: Feindrotte gesichtet (die Rotten
+heißen Charlie, Kilo, Sierra … nach ihrem Zerstörer), Flügelmann unter Beschuss oder ohne Schild, Abschüsse, Verluste,
+Raketenwarnung, Verfolger im Nacken, Bestätigung der Staffelbefehle, Zerstörer und Träger springen ein, Träger unter
+Beschuss (mit Rumpfstand), Station angegriffen, Brückenschild und Hangar zerstört, Sieg.
+
+Die Stimmen kommen aus der Sprachausgabe des Browsers (unter Windows z. B. *Microsoft David/Zira*, in Chrome
+zusätzlich *Google US/UK English*) – es werden keine Audiodateien gebraucht. Funk-Klicken und Untertitel (links oben)
+kommen vom Spiel. Wichtige Sprüche haben Vorrang, jeder Anlass hat eine Mindestpause, und alte Sprüche verfallen.
+Lautstärke im Admin-Bereich unter *Funksprüche* (0 = aus, die Untertitel bleiben). Werte in `src/config.js` (`radio`).
 
 ## Steuerung (Standard)
 
@@ -164,7 +188,7 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `index.html`, `style.css` | Seite, HUD, Menüs, Admin-Bereich |
 | `src/main.js` | Einstiegspunkt, Spielschleife |
 | `src/game.js` | Spielwelt, Kollisionen, Waffen, Kamera, Spielzustand |
-| `src/entities.js` | Spieler, KI-Flug (Dogfight), Feindjäger, Flügelmänner, Zerstörer mit Teilsystemen, Station, Türme, Reaktor, Raketen, Wracks |
+| `src/entities.js` | Spieler, KI-Flug (Dogfight), Feindjäger, Flügelmänner (Staffeln Blue/Red), Zerstörer mit Vormarsch, Hauptgeschützen und Teilsystemen, Träger, Station, Türme, Reaktor, Raketen, Wracks |
 | `src/models.js` | Gemeinsame Modell-Helfer, Texturen, Cockpit, Raketen |
 | `src/models/*.js` | Prozedurale Modelle nach `templates/`: Jäger, Feindjäger, Zerstörer, Träger, Raumstation |
 | `src/effects.js` | Explosionen, Laser, Weltraumkulisse, Boost-Effekte |
@@ -173,6 +197,7 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `src/admin.js` | Admin-Bereich (Tastenbelegung, Einstellungen) |
 | `src/input.js` | Tastatur/Gamepad, Belegungen |
 | `src/audio.js` | Soundeffekte, Musik |
-| `src/config.js` | Balancing-Werte und Musikliste |
+| `src/radio.js` | Englische Funksprüche: Warteschlange, Sprachausgabe, Untertitel |
+| `src/config.js` | Balancing-Werte (u. a. Ankunftszeiten, Hauptgeschütze, Träger, Funk) und Musikliste |
 
 Nach Änderungen in `src/` neu bauen: `npm run build` (oder `npm run watch` während der Entwicklung).

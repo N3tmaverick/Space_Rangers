@@ -35,6 +35,7 @@ export class AdminPanel {
     this.bindSetting('opt-vol-master', 'volumeMaster', 'range');
     this.bindSetting('opt-vol-sfx', 'volumeSfx', 'range');
     this.bindSetting('opt-vol-music', 'volumeMusic', 'range');
+    this.bindSetting('opt-vol-voice', 'volumeVoice', 'range');
     this.render();
   }
 

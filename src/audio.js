@@ -281,6 +281,67 @@ export class AudioSystem {
     setTimeout(() => this.beep(330, 0.25, 0.12, 'square'), 300);
   }
 
+  // Austritt aus dem Subraum: tiefes Anschwellen, dann ein dumpfer Schlag (hörbar auch auf große Entfernung)
+  hyperspace(dist) {
+    if (!this.ready) return;
+    const vol = Math.max(0.12, this.distGain(dist * 0.08)) * 0.8;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(900, t);
+    o.frequency.exponentialRampToValueAtTime(40, t + 1.1);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(2400, t);
+    f.frequency.exponentialRampToValueAtTime(120, t + 1.1);
+    const g = this.envGain(vol * 0.5, 0.05, 1.1);
+    o.connect(f).connect(g);
+    o.start(t);
+    o.stop(t + 1.25);
+    setTimeout(() => this.explosion(3, 0), 650);
+  }
+
+  // Schwere Kanone der Zerstörer: tiefer Knall, weit hörbar
+  heavyCannon(dist) {
+    if (!this.ready || !this.throttle('heavy', 0.12)) return;
+    const vol = this.distGain(dist * 0.25) * 0.55;
+    if (vol < 0.01) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(35, t + 0.5);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 500;
+    const g = this.envGain(vol, 0.005, 0.55);
+    o.connect(f).connect(g);
+    o.start(t);
+    o.stop(t + 0.6);
+  }
+
+  // Funk: kurzes Rauschen mit Klick beim Öffnen/Schließen des Kanals
+  radioClick(open = true) {
+    if (!this.ready) return;
+    const vol = (this.settings.volumeVoice ?? 0.9) * 0.35;
+    if (vol < 0.01) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 2200;
+    f.Q.value = 0.8;
+    const g = this.envGain(vol, 0.004, open ? 0.12 : 0.18);
+    n.connect(f).connect(g);
+    n.start(t);
+    n.stop(t + 0.25);
+    this.beep(open ? 1250 : 950, 0.04, vol * 0.5, 'square');
+  }
+
   denied() {
     if (!this.ready || !this.throttle('denied', 0.3)) return;
     this.beep(160, 0.15, 0.18, 'square');

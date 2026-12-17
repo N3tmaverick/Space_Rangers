@@ -92,11 +92,24 @@ export class Particles {
     this.emit(p, _tmpV, _tmpC, life);
   }
 
-  flash(p, size) {
+  // Austritt aus dem Subraum: grellweißblauer Blitz, Schockring und Funkenregen
+  hyperspace(p, size = 40) {
+    this.flash(p, size, 0xcfe6ff, 0x9fd0ff, 1.6);
+    this.flash(p, size * 0.45, 0xffffff, 0xd8ecff, 1.0);
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+    for (let k = 0; k < 260; k++) {
+      v.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize().multiplyScalar(80 + Math.random() * 260);
+      c.setHSL(0.58 + Math.random() * 0.05, 0.8, 0.75);
+      this.emit(p, v, c, 0.8 + Math.random() * 1.2);
+    }
+  }
+
+  flash(p, size, color = 0xffd090, ringColor = 0xffb070, dur = null) {
     const s = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture(),
-        color: 0xffd090,
+        color,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         transparent: true,
@@ -108,7 +121,7 @@ export class Particles {
     const ring = new THREE.Mesh(
       this.ringGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffb070,
+        color: ringColor,
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -118,7 +131,7 @@ export class Particles {
     ring.position.copy(p);
     ring.lookAt(p.x + Math.random() - 0.5, p.y + 1, p.z + Math.random() - 0.5);
     this.scene.add(ring);
-    this.flashes.push({ s, ring, t: 0, dur: 0.5 + size * 0.25, size });
+    this.flashes.push({ s, ring, t: 0, dur: dur || 0.5 + size * 0.25, size });
   }
 
   update(dt) {

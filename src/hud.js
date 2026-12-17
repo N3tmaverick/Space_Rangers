@@ -17,6 +17,7 @@ export class UI {
     this.game = null;
     this.admin = null;
     this.messages = [];
+    this.radioLines = [];
     this.damageFlash = 0;
     this.adminReturn = 'main';
 
@@ -58,6 +59,8 @@ export class UI {
       squadCount: $('squad-count'),
       squadOrder: $('squad-order'),
       stationHp: $('station-hp'),
+      carrierHp: $('carrier-hp'),
+      radio: $('radio'),
       brackets: $('brackets'),
       holoShield: $('holo-shield'),
       holoHull: $('holo-hull'),
@@ -130,6 +133,7 @@ export class UI {
 
   showPause() {
     this.game.state = 'paused';
+    this.game.radio.pause();
     this.audio.setEngine(false, 0, false);
     this.show(this.el.pauseMenu, true);
   }
@@ -139,6 +143,7 @@ export class UI {
     this.show(this.el.pauseMenu, false);
     this.show(this.el.adminPanel, false);
     this.game.state = 'playing';
+    this.game.radio.resume();
   }
 
   toMainMenu() {
@@ -158,7 +163,7 @@ export class UI {
     this.show(this.el.hud, false);
     this.show(this.el.endMenu, true);
     this.el.endTitle.textContent = victory
-      ? 'SIEG! Alle Zerstörer vernichtet'
+      ? 'SIEG! Alle Zerstörer und Jäger vernichtet'
       : game.endReason === 'station'
         ? 'MISSION GESCHEITERT – Station verloren'
         : 'MISSION GESCHEITERT';
@@ -167,8 +172,9 @@ export class UI {
     this.el.endStats.innerHTML =
       `Punkte: <b>${game.player.score}</b><br>` +
       `Zerstörer: ${k.cruisers} · Jäger: ${k.fighters} · Geschütztürme: ${k.turrets} · Teilsysteme: ${k.subsystems}<br>` +
-      `Abschüsse der Staffel: ${k.squad} · Flügelmänner übrig: ${game.wingmen.filter((w) => w.alive).length} / ${CONFIG.wingman.count}<br>` +
+      `Abschüsse der Staffeln: ${k.squad} · Flügelmänner übrig: ${game.wingmen.filter((w) => w.alive && w.squad === 'Blue').length} / ${CONFIG.wingman.count}<br>` +
       (game.station ? `Station: ${Math.max(0, Math.round((100 * game.station.hp) / game.station.maxHp))} %<br>` : '') +
+      `Träger: ${game.carriers.map((c) => c.name.replace('Träger ', '') + ' ' + (c.alive ? Math.round((100 * c.hp) / c.maxHp) + ' %' : 'zerstört')).join(' · ')}<br>` +
       `Einsatzzeit: ${Math.floor(game.time / 60)}:${String(Math.floor(game.time % 60)).padStart(2, '0')}`;
   }
 
@@ -233,6 +239,21 @@ export class UI {
   clearMessages() {
     for (const m of this.messages) m.div.remove();
     this.messages = [];
+    for (const r of this.radioLines) r.div.remove();
+    this.radioLines = [];
+  }
+
+  // Untertitel eines Funkspruchs (englisch): Rufzeichen + Text, verblasst nach einigen Sekunden
+  radioLine(speaker, text, cls = 'friend') {
+    const div = document.createElement('div');
+    div.className = 'radio-line ' + cls;
+    const b = document.createElement('b');
+    b.textContent = speaker.toUpperCase() + ': ';
+    div.appendChild(b);
+    div.appendChild(document.createTextNode(text));
+    this.el.radio.appendChild(div);
+    this.radioLines.push({ div, t: CONFIG.radio.subtitleTime + text.length * 0.03 });
+    while (this.radioLines.length > 3) this.radioLines.shift().div.remove();
   }
 
   flashDamage() {
@@ -255,6 +276,16 @@ export class UI {
       }
     }
 
+    for (let i = this.radioLines.length - 1; i >= 0; i--) {
+      const r = this.radioLines[i];
+      r.t -= dt;
+      r.div.style.opacity = Math.min(1, r.t * 2);
+      if (r.t <= 0) {
+        r.div.remove();
+        this.radioLines.splice(i, 1);
+      }
+    }
+
     this.damageFlash = Math.max(0, this.damageFlash - dt);
     e.damage.style.opacity = this.damageFlash;
 
@@ -271,10 +302,19 @@ export class UI {
     this.missileIcons.forEach((ic, i) => ic.classList.toggle('empty', i >= p.missiles));
     e.score.textContent = p.score;
     e.lives.textContent = '▲'.repeat(Math.max(0, p.lives));
+    // Zerstörer: im Gefecht / erwartet (noch im Subraum)
     const alive = game.cruisers.filter((c) => c.alive).length;
-    e.cruisers.textContent = alive + ' / ' + game.cruisers.length;
+    const waiting = game.incoming.filter((it) => it.kind === 'cruiser').length + game.jumps.filter((j) => j.kind === 'cruiser').length;
+    e.cruisers.textContent = alive + ' / ' + (game.cruisers.length + waiting) + (waiting ? ' · ' + waiting + ' erwartet' : '');
     e.fightersCount.textContent = game.fighters.length;
-    const squad = game.wingmen.filter((w) => w.alive);
+    e.carrierHp.innerHTML = game.carriers
+      .map((c) => {
+        const pct = Math.max(0, Math.round((100 * c.hp) / c.maxHp));
+        const col = !c.alive ? '#777' : pct < 30 ? '#ff6a50' : pct < 60 ? '#ffd040' : '#7fffb0';
+        return `<span style="color:${col}">${c.name.replace('Träger ', '').toUpperCase()} ${c.alive ? pct + ' %' : '✕'}</span>`;
+      })
+      .join(' · ');
+    const squad = game.wingmen.filter((w) => w.alive && w.squad === 'Blue');
     e.squadCount.textContent = squad.length + ' / ' + CONFIG.wingman.count;
     const ORD = { free: 'FREI', attack: 'ANGRIFF', cover: 'DECKUNG', defend: 'STATION' };
     e.squadOrder.textContent = squad.length ? ORD[squad[0].order] || '' : '';
@@ -287,7 +327,7 @@ export class UI {
     let status = '';
     let statusCls = '';
     if (game.playerInOwnHangar && p.alive) {
-      status = 'HANGAR · TRÄGER BASTION – Raketen & Rumpf werden aufgefüllt';
+      status = 'HANGAR · ' + (game.playerHangar ? game.playerHangar.name : 'Träger').toUpperCase() + ' – Raketen & Rumpf werden aufgefüllt';
       statusCls = 'good';
     } else if (game.enemyHangar) {
       status = 'FEINDLICHER HANGAR · NUR RAKETEN – Reaktor zerstören!';
@@ -541,7 +581,7 @@ export class UI {
       ctx.globalAlpha = 1;
     };
 
-    plot(game.carrier.center, '#4ab0ff', 6, 'square');
+    for (const k of game.carriers) plot(k.center, k.alive ? '#4ab0ff' : '#777', 6, 'square');
     if (game.station) plot(game.station.center, game.station.alive ? '#7fd8ff' : '#777', 5, 'square');
     for (const w of game.wingmen) if (w.alive && w.mode !== 'docked') plot(w.pos, '#7fffb0', 2.5);
     for (const c of game.cruisers) {

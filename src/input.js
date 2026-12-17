@@ -93,6 +93,7 @@ export const DEFAULT_SETTINGS = {
   volumeMaster: 0.8,
   volumeSfx: 0.9,
   volumeMusic: 0.5,
+  volumeVoice: 0.9,
   bloom: true,
 };
 
