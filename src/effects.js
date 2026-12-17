@@ -1,7 +1,9 @@
 // Partikel-Explosionen, Schockwellen, Laserbolzen und Weltraumkulisse.
 
 import * as THREE from 'three';
-import { glowTexture } from './models.js';
+import { glowTexture, glowSprite } from './models.js';
+import { CONFIG } from './config.js';
+import { atmoAltitude, downDir } from './planet.js';
 
 // ---------- Partikel ----------
 export class Particles {
@@ -181,6 +183,102 @@ export class Particles {
 
 const _tmpC = new THREE.Color();
 const _tmpV = new THREE.Vector3();
+const _dV = new THREE.Vector3();
+const _dQ = new THREE.Quaternion();
+const _dE = new THREE.Euler();
+
+// ---------- Trümmer (Pool) ----------
+// Rumpfteile, die bei den Explosionen eines sterbenden Zerstörers ins All geschleudert werden: drehen sich,
+// brennen mit Rauchspur, stürzen nahe am Planeten mit ab und verglühen in der Atmosphäre.
+export class Debris {
+  constructor(scene, particles, max = 220) {
+    this.particles = particles;
+    this.items = [];
+    const geos = [
+      new THREE.BoxGeometry(1, 0.32, 0.7),
+      new THREE.BoxGeometry(1.5, 0.18, 0.45),
+      new THREE.IcosahedronGeometry(0.6, 0),
+      new THREE.TetrahedronGeometry(0.75, 0),
+      new THREE.CylinderGeometry(0.25, 0.4, 1.3, 6),
+    ];
+    const cold = new THREE.MeshStandardMaterial({ color: 0x5a6068, metalness: 0.6, roughness: 0.55 });
+    const hot = new THREE.MeshStandardMaterial({ color: 0x3a3430, metalness: 0.5, roughness: 0.6, emissive: 0xff5a18, emissiveIntensity: 1.3 });
+    for (let i = 0; i < max; i++) {
+      const m = new THREE.Mesh(geos[i % geos.length], i % 3 === 0 ? hot : cold);
+      const glow = glowSprite(0xff7a2a, 2.6);
+      m.add(glow);
+      m.visible = false;
+      scene.add(m);
+      this.items.push({ mesh: m, glow, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0, maxLife: 1, size: 1, burning: false, active: false });
+    }
+    this.next = 0;
+  }
+
+  // n Teile vom Punkt pos aus wegschleudern (baseVel: Geschwindigkeit des Schiffs)
+  spawn(pos, baseVel, n = 6, sizeMin = 6, sizeMax = 26, speed = 90) {
+    for (let k = 0; k < n; k++) {
+      const it = this.items[this.next];
+      this.next = (this.next + 1) % this.items.length;
+      it.active = true;
+      it.size = sizeMin + Math.random() * (sizeMax - sizeMin);
+      it.maxLife = it.life = 7 + Math.random() * 9;
+      it.burning = Math.random() < 0.65;
+      it.glow.visible = it.burning;
+      it.glow.material.opacity = 0.9;
+      it.mesh.position.copy(pos);
+      it.mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      it.mesh.scale.set(it.size, it.size * (0.5 + Math.random()), it.size * (0.6 + Math.random() * 0.8));
+      it.mesh.visible = true;
+      it.vel.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.35 + Math.random() * 0.9));
+      if (baseVel) it.vel.add(baseVel);
+      it.spin.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+    }
+  }
+
+  get activeCount() {
+    let n = 0;
+    for (const it of this.items) if (it.active) n++;
+    return n;
+  }
+
+  update(dt) {
+    const PL = CONFIG.planet;
+    for (const it of this.items) {
+      if (!it.active) continue;
+      it.life -= dt;
+      const p = it.mesh.position;
+      const aa = atmoAltitude(p);
+      if (aa < PL.fallZone) it.vel.addScaledVector(downDir(p, _dV), PL.gravity * 1.5 * dt);
+      p.addScaledVector(it.vel, dt);
+      _dQ.setFromEuler(_dE.set(it.spin.x * dt, it.spin.y * dt, it.spin.z * dt));
+      it.mesh.quaternion.multiply(_dQ);
+      const fade = Math.min(1, it.life / 1.5);
+      if (it.burning) {
+        it.glow.material.opacity = (0.55 + Math.random() * 0.4) * fade;
+        if (Math.random() < 0.5) this.particles.trail(p, aa < 0 ? 0xffb060 : Math.random() < 0.5 ? 0xff7a30 : 0x6a6a6a, 0.9);
+      }
+      if (aa < 0) {
+        // Wiedereintritt: Teil glüht auf und verglüht schneller
+        it.burning = true;
+        it.glow.visible = true;
+        it.life -= dt * 1.5;
+      }
+      if (it.life <= 0 || aa < -1500) {
+        if (it.life <= 0 && Math.random() < 0.25) this.particles.explosion(p.clone(), 0.5 + it.size / 30);
+        this.kill(it);
+      }
+    }
+  }
+
+  kill(it) {
+    it.active = false;
+    it.mesh.visible = false;
+  }
+
+  clear() {
+    for (const it of this.items) this.kill(it);
+  }
+}
 
 // ---------- Laserbolzen (Pool) ----------
 export class LaserPool {

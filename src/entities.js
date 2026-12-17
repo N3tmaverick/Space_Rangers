@@ -1162,7 +1162,7 @@ export class Reactor {
     if (this.hp <= 0) {
       this.alive = false;
       this.cruiser.startDying(game, 'reactor');
-    }
+    } else if (game.onReactorHit) game.onReactorHit(this.cruiser);
   }
 
   update(dt, time) {
@@ -1326,8 +1326,22 @@ export class Cruiser {
   startDying(game, cause) {
     if (this.dying || !this.alive) return;
     this.dying = true;
-    this.dieTimer = 3.2;
+    this.deathCause = cause;
+    this.dieTimer = cause === 'reactor' ? CONFIG.cruiser.reactorDeath.dieTime : 3.2;
+    this.dieTime = this.dieTimer;
+    this.chainT = 0;
     game.onCruiserDying(this, cause);
+  }
+
+  // Zufälliger Rumpfpunkt höchstens reach (m) von p entfernt (Kettenexplosionen wandern vom Reaktor aus)
+  hullPointNear(p, reach, out) {
+    let best = null;
+    for (let i = 0; i < 10; i++) {
+      this.randomHullPoint(out);
+      if (out.distanceTo(p) <= reach) return out;
+      if (!best || out.distanceTo(p) < best.distanceTo(p)) best = (best || new THREE.Vector3()).copy(out);
+    }
+    return out.copy(best);
   }
 
   randomHullPoint(out) {
@@ -1338,6 +1352,8 @@ export class Cruiser {
       c.min.z + Math.random() * (c.max.z - c.min.z)
     );
     if (Math.random() < 0.5) out.y = c.min.y;
+    // Nach dem Auseinanderbrechen gehört der Bug zum zweiten Teil
+    if (this.bow && out.z < CONFIG.cruiser.reactorDeath.cutZ) return out.applyMatrix4(this.bow.matrixWorld);
     return out.applyMatrix4(this.group.matrixWorld);
   }
 
@@ -1350,6 +1366,17 @@ export class Cruiser {
     this.reactor.update(dt, time);
     if (this.dying) {
       this.dieTimer -= dt;
+      if (this.deathCause === 'reactor') {
+        // Kettenreaktion: Explosionen wandern vom Reaktor über den Rumpf und schleudern Trümmer ins All
+        const R = CONFIG.cruiser.reactorDeath;
+        this.chainT -= dt;
+        if (this.chainT <= 0) {
+          this.chainT = R.chainInterval[0] + Math.random() * (R.chainInterval[1] - R.chainInterval[0]);
+          const prog = 1 - this.dieTimer / this.dieTime;
+          const p = this.hullPointNear(this.reactor.worldPos, 150 + prog * R.chainReach, new THREE.Vector3());
+          game.wreckBlast(this, p, 3 + Math.random() * 4, 3 + Math.floor(Math.random() * 4));
+        }
+      }
       if (Math.random() < dt * 10) {
         const p = this.randomHullPoint(new THREE.Vector3());
         game.effects.explosion(p, 2 + Math.random() * 2);
@@ -1391,12 +1418,23 @@ Cruiser.prototype.becomeWreck = function (game) {
   this.burnedUp = false;
   this.vel = new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4);
   this.tumble = new THREE.Vector3((Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006, (Math.random() - 0.5) * 0.01);
+  // Reaktor zerstört: Schlagseite, Bug senkt sich, das Wrack sinkt aus jeder Höhe in die Atmosphäre
+  this.sinking = this.deathCause === 'reactor';
+  if (this.sinking) {
+    const R = CONFIG.cruiser.reactorDeath;
+    this.listTarget = (Math.random() < 0.5 ? -1 : 1) * R.listAngle;
+    this.listed = 0;
+    this.pitched = 0;
+    this.blastT = 0.8;
+    this.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(this.group.quaternion)).setY(0).normalize().multiplyScalar(R.drift);
+  }
   for (const t of this.turrets) t.alive = false;
   for (const s of this.subsystems) s.alive = false;
   // Lichter aus: Triebwerke, Hangarrahmen, Fenster
   this.materials = new Set();
   this.group.traverse((o) => {
-    if (o.isPointLight) o.visible = false;
+    // Stärke 0 statt unsichtbar: gleiche Lichtzahl, sonst übersetzt three.js alle Shader neu (~1,5 s Standbild)
+    if (o.isPointLight) o.intensity = 0;
     if (o.isSprite) o.visible = false;
     if (o.material && o.material.blending === THREE.AdditiveBlending) o.visible = false;
     if (o.isMesh && o.material) this.materials.add(o.material);
@@ -1429,22 +1467,26 @@ Cruiser.prototype.updateWreck = function (dt, game) {
   const PL = CONFIG.planet;
   this.wreckTime += dt;
   const aa = atmoAltitude(this.center);
-  if (!this.falling && aa < PL.fallZone) {
-    this.falling = true;
-    game.hud.message(this.name + ' ist manövrierunfähig und stürzt auf den Planeten!', 3.5, 'alert');
+  if (this.sinking) {
+    this.updateSinking(dt, game, aa);
+  } else {
+    if (!this.falling && aa < PL.fallZone) {
+      this.falling = true;
+      game.hud.message(this.name + ' ist manövrierunfähig und stürzt auf den Planeten!', 3.5, 'alert');
+    }
+    if (this.falling) {
+      // Schwerkraft; in der Atmosphäre zusätzlich Bremswirkung, aber stetiges Absinken
+      const g = PL.gravity * (aa < 0 ? 2.2 : 1);
+      this.vel.addScaledVector(downDir(this.center, _v1), g * dt);
+      if (aa < 0) this.vel.multiplyScalar(1 - 0.08 * dt);
+      // Bug kippt Richtung Planet
+      this.tumble.x += (0.015 - this.tumble.x) * dt * 0.2;
+    }
+    this.group.position.addScaledVector(this.vel, dt);
+    this.group.rotateX(this.tumble.x * dt);
+    this.group.rotateY(this.tumble.y * dt);
+    this.group.rotateZ(this.tumble.z * dt);
   }
-  if (this.falling) {
-    // Schwerkraft; in der Atmosphäre zusätzlich Bremswirkung, aber stetiges Absinken
-    const g = PL.gravity * (aa < 0 ? 2.2 : 1);
-    this.vel.addScaledVector(downDir(this.center, _v1), g * dt);
-    if (aa < 0) this.vel.multiplyScalar(1 - 0.08 * dt);
-    // Bug kippt Richtung Planet
-    this.tumble.x += (0.015 - this.tumble.x) * dt * 0.2;
-  }
-  this.group.position.addScaledVector(this.vel, dt);
-  this.group.rotateX(this.tumble.x * dt);
-  this.group.rotateY(this.tumble.y * dt);
-  this.group.rotateZ(this.tumble.z * dt);
   this.hull.refresh();
 
   // Brände flackern, Folgeexplosionen
@@ -1469,8 +1511,9 @@ Cruiser.prototype.updateWreck = function (dt, game) {
         m.emissiveMap = null;
         m.needsUpdate = true;
       }
-      m.emissive.setRGB(1, 0.35, 0.08);
-      m.emissiveIntensity = this.heat * 1.4;
+      // Glühen, ohne die Formen zu verschlucken (Hitze an der Hülle, Schatten bleiben sichtbar)
+      m.emissive.setRGB(1, 0.32, 0.06);
+      m.emissiveIntensity = this.heat * 0.7;
     }
     if (Math.random() < dt * 12) {
       const p = this.randomHullPoint(new THREE.Vector3());
@@ -1494,6 +1537,174 @@ Cruiser.prototype.updateWreck = function (dt, game) {
     this.burnedUp = true;
     game.onWreckGone(this, 'breakup');
   }
+};
+
+// Sinkendes Wrack nach Reaktortreffer: Schlagseite, Bug nach unten, beschleunigtes Sinken, Folgeexplosionen mit
+// Trümmern, in der Atmosphäre Auseinanderbrechen in zwei Teile
+Cruiser.prototype.updateSinking = function (dt, game, aa) {
+  const R = CONFIG.cruiser.reactorDeath;
+  if (!this.falling) {
+    this.falling = true;
+    game.onCruiserSinking(this);
+  }
+  // Schlagseite (um die Längsachse) und Bug nach unten
+  const dl = this.listTarget - this.listed;
+  const step = Math.sign(dl) * Math.min(Math.abs(dl), R.listRate * dt);
+  this.listed += step;
+  if (this.pitched < R.pitch) {
+    const s = Math.min(R.pitch - this.pitched, R.pitchRate * dt);
+    this.pitched += s;
+    this.group.rotateX(-s);
+  }
+  this.group.rotateZ(step);
+  // Sinken: beschleunigt bis zur Höchstgeschwindigkeit Richtung Planet
+  const down = downDir(this.center, _v1);
+  if (this.vel.dot(down) < R.maxSink) this.vel.addScaledVector(down, R.sinkAccel * (aa < 0 ? 1.6 : 1) * dt);
+  this.group.position.addScaledVector(this.vel, dt);
+  if (this.bow) {
+    this.bow.position.addScaledVector(this.bowVel, dt);
+    this.bowVel.addScaledVector(down, R.sinkAccel * 1.8 * dt);
+    this.bow.rotateX(this.bowSpin.x * dt);
+    this.bow.rotateZ(this.bowSpin.z * dt);
+    this.group.rotateX(this.sternSpin.x * dt);
+    this.group.rotateZ(this.sternSpin.z * dt);
+    this.updateCut();
+  }
+  // Folgeexplosionen über den ganzen Rumpf, Trümmer fliegen davon, neue Brandherde
+  this.blastT -= dt;
+  if (this.blastT <= 0) {
+    this.blastT = R.blastInterval[0] + Math.random() * (R.blastInterval[1] - R.blastInterval[0]);
+    const p = this.randomHullPoint(new THREE.Vector3());
+    game.wreckBlast(this, p, 3 + Math.random() * 4, 2 + Math.floor(Math.random() * 5));
+    if (this.fires.length < 18 && !this.bow) {
+      const sp = glowSprite(0xff7a2a, 40 + Math.random() * 50);
+      sp.position.copy(this.group.worldToLocal(p.clone()));
+      this.group.add(sp);
+      this.fires.push(sp);
+    }
+  }
+  // Shader für den Bruch vorbereiten – erneut, wenn sich die Lichtzahl der Szene seitdem geändert hat
+  if (!this.bow && aa < R.breakAltitude + R.prepAhead) {
+    this.prepT = (this.prepT || 0) - dt;
+    if (this.prepT <= 0) {
+      this.prepT = 0.5;
+      game.prepareBreakShaders(this);
+    }
+  }
+  if (!this.bow && aa < R.breakAltitude) this.breakApart(game);
+};
+
+// Das glühende Wrack bricht an der Stelle cutZ in Bug- und Heckteil: der Bug wird als Kopie mit eigenen Materialien
+// abgetrennt, beide Teile werden per Schnittebene beschnitten und treiben auseinander
+Cruiser.prototype.breakApart = function (game) {
+  const R = CONFIG.cruiser.reactorDeath;
+  // Hitzeglühen bleibt beim Heck (nicht mitkopieren, nicht wegfiltern)
+  this.group.remove(this.heatGlow);
+  const { bow, mats: bowMats } = this.cloneBow();
+  // Brandherde je Teil nur auf seiner Seite der Bruchstelle
+  const keepSide = (g, bowSide) => {
+    const drop = [];
+    for (const o of g.children) if (o.isSprite && (o.position.z < R.cutZ) !== bowSide) drop.push(o);
+    for (const o of drop) g.remove(o);
+  };
+  keepSide(bow, true);
+  keepSide(this.group, false);
+  this.group.add(this.heatGlow);
+  this.fires = this.fires.filter((f) => f.parent === this.group);
+  bow.traverse((o) => {
+    if (o.isSprite && o !== bow) this.fires.push(o);
+  });
+  this.scene.add(bow);
+  this.bow = bow;
+  // Schnittebenen im Modellraum: Heck behält z ≥ cutZ, Bug z ≤ cutZ
+  this.cutLocalStern = new THREE.Plane(new THREE.Vector3(0, 0, 1), -R.cutZ);
+  this.cutLocalBow = new THREE.Plane(new THREE.Vector3(0, 0, -1), R.cutZ);
+  this.cutStern = this.cutLocalStern.clone();
+  this.cutBow = this.cutLocalBow.clone();
+  for (const m of this.materials) {
+    m.clippingPlanes = [this.cutStern];
+    m.side = THREE.DoubleSide;
+    m.needsUpdate = true;
+  }
+  for (const m of bowMats) {
+    m.clippingPlanes = [this.cutBow];
+    m.side = THREE.DoubleSide;
+    m.needsUpdate = true;
+    this.materials.add(m);
+  }
+  this.bowMaterials = bowMats;
+  this.updateCut();
+  // Auseinandertreiben: Bug taucht nach vorn weg, Heck bleibt zurück und kippt
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.group.quaternion);
+  this.bowVel = this.vel.clone().addScaledVector(fwd, 28);
+  this.vel.addScaledVector(fwd, -14);
+  this.bowSpin = new THREE.Vector3(-0.05, 0, (Math.random() - 0.5) * 0.04);
+  this.sternSpin = new THREE.Vector3(0.03, 0, (Math.random() - 0.5) * 0.03);
+  game.onCruiserBreakup(this);
+};
+
+// Kopie des ganzen Schiffs mit eigenen Materialien (wird zum Bug-Teil oder zur Probe fürs Vorab-Übersetzen)
+Cruiser.prototype.cloneBow = function () {
+  // userData verweist auf Teilgruppen samt Geometrie – clone() würde sie per JSON kopieren (Ruckler > 0,5 s)
+  const saved = [];
+  this.group.traverse((o) => {
+    saved.push([o, o.userData]);
+    o.userData = {};
+  });
+  const bow = this.group.clone(true);
+  for (const [o, u] of saved) o.userData = u;
+  // keine Lichter in der Kopie: sie würden die Lichtzahl der Szene ändern (alle Shader neu übersetzen)
+  const lights = [];
+  bow.traverse((o) => o.isLight && lights.push(o));
+  for (const l of lights) l.removeFromParent();
+  const matMap = new Map();
+  const cloneMat = (m) => {
+    if (!matMap.has(m)) matMap.set(m, m.clone());
+    return matMap.get(m);
+  };
+  bow.traverse((o) => {
+    if (o.material) o.material = Array.isArray(o.material) ? o.material.map(cloneMat) : cloneMat(o.material);
+  });
+  return { bow, mats: [...matMap.values()] };
+};
+
+// Probe mit denselben Shader-Einstellungen wie die beiden Teile nach dem Bruch (Schnittebene, beidseitig)
+Cruiser.prototype.makeBreakProbe = function () {
+  if (this.breakProbe) return this.breakProbe;
+  // (Hitzeglühen bleibt drin: auch sein Material bekommt beim Bruch die Schnittebene)
+  const { bow, mats } = this.cloneBow();
+  const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e7);
+  for (const m of mats) {
+    m.clippingPlanes = [plane];
+    m.side = THREE.DoubleSide;
+    m.needsUpdate = true;
+  }
+  // Materialien bleiben bis zum Verschwinden des Wracks erhalten, sonst gibt three.js die Programme wieder frei
+  this.probeMaterials = mats;
+  this.breakProbe = bow;
+  this.probeLightCounts = new Set();
+  return bow;
+};
+
+// Bug-Teil aus der Szene nehmen und die geklonten Materialien (Bug, Probe) freigeben
+Cruiser.prototype.removeBow = function () {
+  if (this.bow) this.scene.remove(this.bow);
+  for (const m of this.bowMaterials || []) {
+    m.dispose();
+    if (this.materials) this.materials.delete(m);
+  }
+  for (const m of this.probeMaterials || []) m.dispose();
+  this.bowMaterials = null;
+  this.probeMaterials = null;
+  this.breakProbe = null;
+};
+
+// Schnittebenen in Weltkoordinaten nachführen
+Cruiser.prototype.updateCut = function () {
+  this.group.updateMatrixWorld(true);
+  this.bow.updateMatrixWorld(true);
+  this.cutStern.copy(this.cutLocalStern).applyMatrix4(this.group.matrixWorld);
+  this.cutBow.copy(this.cutLocalBow).applyMatrix4(this.bow.matrixWorld);
 };
 
 // Manövrierunfähiges Jäger-Wrack: trudelt, brennt und explodiert – oder stürzt nahe am Planeten ab und verglüht.

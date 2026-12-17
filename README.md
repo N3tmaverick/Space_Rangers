@@ -43,7 +43,10 @@ npm start          # baut das Spiel und startet http://localhost:8080
   1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab; danach ist die
      **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
   2. **Reaktor:** Fliege in den Hangar. Dort sind nur Raketen einsetzbar. Zwei Raketentreffer auf den Reaktorkern
-     bringen den Zerstörer zur Explosion – verlasse den Hangar rechtzeitig!
+     zerstören ihn – verlasse den Hangar rechtzeitig! Schon der erste Treffer löst Explosionen im Hangar aus.
+     Danach reißen nach und nach immer mehr Explosionen über den Rumpf und schleudern Trümmer ins All. Der
+     Zerstörer bekommt Schlagseite, senkt den Bug und stürzt langsam in die Atmosphäre. Dort glüht er auf, bricht
+     in Bug und Heck auseinander, und beide Teile verglühen.
   - Zusätzlich lässt sich das **Hangarsystem** (Leitstrahl-Anlage an der Hangaröffnung) zerstören – dann starten
     dort keine Jäger mehr. Alle Teilsysteme lassen sich mit T als Ziel erfassen.
   (Der Rumpf selbst ist nur extrem langsam zu beschädigen.)
@@ -70,7 +73,8 @@ npm start          # baut das Spiel und startet http://localhost:8080
 - **Vorhaltemarke:** Das gelbe Quadrat zeigt, wohin du für einen Treffer auf das erfasste Ziel zielen musst.
 - **Planet:** Das Gefecht findet knapp über der Atmosphäre eines erdgroßen Planeten statt (Radius 6371 km,
   Atmosphärenobergrenze 100 km). Wer in die Atmosphäre eintaucht, bekommt Hitzeschaden – steig wieder auf!
-- **Manövrierunfähige Schiffe:** Ein Zerstörer ohne Reaktor bleibt als brennendes Wrack zurück. Abgeschossene Jäger
+- **Manövrierunfähige Schiffe:** Ein Zerstörer mit zerstörter Brücke bleibt als brennendes Wrack zurück; einer mit
+  zerstörtem Reaktor stürzt ab (siehe oben). Abgeschossene Jäger
   trudeln teilweise brennend weiter. Ist ein Wrack zu nah am Planeten (weniger als 1,9 km über der Atmosphäre),
   stürzt es ab, glüht beim Wiedereintritt auf und verglüht. Weiter oben bricht es nach einiger Zeit auseinander.
 
@@ -191,7 +195,7 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `src/entities.js` | Spieler, KI-Flug (Dogfight), Feindjäger, Flügelmänner (Staffeln Blue/Red), Zerstörer mit Vormarsch, Hauptgeschützen und Teilsystemen, Träger, Station, Türme, Reaktor, Raketen, Wracks |
 | `src/models.js` | Gemeinsame Modell-Helfer, Texturen, Cockpit, Raketen |
 | `src/models/*.js` | Prozedurale Modelle nach `templates/`: Jäger, Feindjäger, Zerstörer, Träger, Raumstation |
-| `src/effects.js` | Explosionen, Laser, Weltraumkulisse, Boost-Effekte |
+| `src/effects.js` | Explosionen, Trümmerteile, Laser, Weltraumkulisse, Boost-Effekte |
 | `src/planet.js` | Planet (Shader), Höhe über der Atmosphäre |
 | `src/hud.js` | HUD, Radar, Zielerfassung, Menüs |
 | `src/admin.js` | Admin-Bereich (Tastenbelegung, Einstellungen) |

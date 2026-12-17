@@ -12,7 +12,7 @@ import { buildCockpit, glowSprite } from './models.js';
 import { buildCarrier } from './models/carrier.js';
 import { buildDestroyer } from './models/destroyer.js';
 import { buildStation } from './models/station.js';
-import { Particles, LaserPool, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
+import { Particles, LaserPool, Debris, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
 import { Player, EnemyFighter, Wingman, Station, Cruiser, Carrier, Missile, Wreck, segmentSphere, hullAimPoint } from './entities.js';
 import { PlanetView, atmoAltitude } from './planet.js';
 import { Radio } from './radio.js';
@@ -73,6 +73,7 @@ export class Game {
     this.boostFx = 0;
 
     this.effects = new Particles(this.scene);
+    this.debris = new Debris(this.scene, this.effects);
     this.playerLasers = new LaserPool(this.scene, 0x40e0ff, 160);
     this.wingLasers = new LaserPool(this.scene, 0x50d8ff, 200);
     this.enemyLasers = new LaserPool(this.scene, 0xff3020, 220);
@@ -137,7 +138,11 @@ export class Game {
     this.jumps = [];
     if (this.station) this.scene.remove(this.station.group);
     this.station = null;
-    for (const c of this.cruisers) this.scene.remove(c.group);
+    for (const c of this.cruisers) {
+      this.scene.remove(c.group);
+      c.removeBow();
+    }
+    this.debris.clear();
     for (const f of this.fighters) f.dispose();
     for (const w of this.wingmen) w.dispose();
     this.wingmen = [];
@@ -1027,7 +1032,79 @@ export class Game {
     }
     c.wreck = false;
     this.scene.remove(c.group);
+    c.removeBow();
     this.hulls = this.hulls.filter((h) => h !== c.hull);
+  }
+
+  // Shader für das Auseinanderbrechen vorab im Hintergrund übersetzen (sonst ~0,8 s Standbild beim Bruch):
+  // eine Probekopie des Bugs mit Schnittebene, für beide Renderwege (direkt und über den Composer)
+  // Die Programme hängen an der Zahl der Punktlichter – je neuer Zahl einmal übersetzen.
+  prepareBreakShaders(c) {
+    const probe = c.makeBreakProbe();
+    let lights = 0;
+    this.scene.traverseVisible((o) => {
+      if (o.isPointLight) lights++;
+    });
+    if (c.probeLightCounts.has(lights)) return;
+    c.probeLightCounts.add(lights);
+    const r = this.renderer;
+    const prev = r.getRenderTarget();
+    try {
+      // Zustände nach dem Bruch: Glühen ohne Leuchttextur, später beim Ausblenden transparent
+      for (const m of c.probeMaterials) if (m.isMeshStandardMaterial) m.emissiveMap = null;
+      for (const transparent of [false, true]) {
+        for (const m of c.probeMaterials) {
+          m.transparent = transparent;
+          m.needsUpdate = true;
+        }
+        for (const target of [null, this.composer.renderTarget1]) {
+          r.setRenderTarget(target);
+          r.compileAsync(probe, this.camera, this.scene).catch(() => {});
+        }
+      }
+    } catch (e) {
+      console.warn('Vorab-Übersetzung für den Bruch fehlgeschlagen', e);
+    }
+    r.setRenderTarget(prev);
+  }
+
+  // Explosion am Rumpf eines sterbenden Zerstörers mit Trümmern, die ins All fliegen
+  wreckBlast(c, p, size, nDebris) {
+    // Partikel begrenzt, dafür großer Blitz – auf Kilometer sichtbar
+    this.effects.explosion(p, Math.min(size, 4));
+    this.effects.flash(p, size * 5.5, 0xffc080, 0xff9050, 1.4 + size * 0.15);
+    this.audio.explosion(Math.min(3, size * 0.5), p.distanceTo(this.camera.position) * 0.6);
+    if (nDebris > 0) this.debris.spawn(p, c.vel || null, nDebris, 6, 18 + size * 4, 60 + size * 12);
+  }
+
+  // Erster Treffer auf den Reaktor: Folgeexplosionen im Hangar
+  onReactorHit(c) {
+    for (let i = 0; i < 2; i++) this.wreckBlast(c, c.hullPointNear(c.reactor.worldPos, 160, new THREE.Vector3()), 2.5, 3);
+  }
+
+  // Reaktor zerstört, Wrack bekommt Schlagseite und sinkt
+  onCruiserSinking(c) {
+    this.hud.message(c.name + ' hat Schlagseite und stürzt in die Atmosphäre!', 4, 'alert');
+    this.radio.say(this.controlName(), ["She's listing! " + c.name.replace('Zerstörer', 'Destroyer') + ' is going down into the atmosphere!', 'Destroyer is losing altitude! She is falling into the atmosphere!'], { prio: 2, cls: 'control' });
+  }
+
+  // Glühendes Wrack bricht in der Atmosphäre auseinander
+  onCruiserBreakup(c) {
+    const R = CONFIG.cruiser.reactorDeath;
+    // Explosionen entlang der Bruchstelle, Trümmerregen
+    const inv = c.group.matrixWorld;
+    for (let i = 0; i < 9; i++) {
+      const p = new THREE.Vector3((Math.random() - 0.5) * 150, (Math.random() - 0.5) * 50, R.cutZ + (Math.random() - 0.5) * 30).applyMatrix4(inv);
+      this.effects.explosion(p, 7 + Math.random() * 5);
+    }
+    const mid = new THREE.Vector3(0, 0, R.cutZ).applyMatrix4(inv);
+    this.effects.explosion(mid, 14);
+    this.debris.spawn(mid, c.vel, 30, 10, 45, 140);
+    this.audio.explosion(5, mid.distanceTo(this.camera.position) * 0.4);
+    this.hulls = this.hulls.filter((h) => h !== c.hull);
+    this.hud.message(c.name + ' bricht glühend auseinander!', 3.5, 'good');
+    const w = this.bluePilot();
+    this.radio.say(w ? w.name : this.controlName(), ["Look at that! She's breaking apart!", 'She just broke in half! What a sight!'], { prio: 2, cls: w ? 'friend' : 'control' });
   }
 
   // from: Weltposition, aus der der Treffer kommt (für die Schildhälfte vorn/hinten); ohne Angabe trifft er beide
@@ -1249,6 +1326,7 @@ export class Game {
     this.checkVictory();
     this.radio.update(dt);
     this.effects.update(dt);
+    this.debris.update(dt);
     this.updateCamera(dt);
 
     if (this.endTimer > 0) {
