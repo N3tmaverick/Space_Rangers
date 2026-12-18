@@ -473,8 +473,7 @@ export class Game {
     p.missileCd = CONFIG.missile.cooldown;
     p.missiles--;
     let target = null;
-    if (this.enemyHangar && this.enemyHangar.reactor.alive) target = this.enemyHangar.reactor;
-    else if (p.target && p.target.alive && this.isLockable(p.target)) target = p.target;
+    if (p.target && p.target.alive && p.target.type !== 'reactor' && this.isLockable(p.target)) target = p.target;
     const start = p.mesh.userData.missileMuzzle.clone().applyMatrix4(p.mesh.matrixWorld);
     const m = new Missile(this.scene, start, p.forward(_v1), target, p.speed + 40);
     this.missiles.push(m);
@@ -1007,6 +1006,10 @@ export class Game {
       if (c.shieldGens.every((g) => !g.alive)) {
         this.hud.message('Schild der Brücke von ' + c.name + ' ausgefallen – die Brücke ist jetzt angreifbar!', 3.5, 'good');
         this.radio.say(w ? w.name : this.controlName(), ['Bridge shields are down! Hit it now!', 'Their bridge is exposed! Go for it, lead!'], { prio: 2, cls: w ? 'friend' : 'control', mood: 'tense' });
+        if (c.bridge && c.bridge.alive) {
+          const t = this.player.target;
+          if (!t || !t.alive || t === c || (t.cruiser === c && (t.kind === 'shield' || t.type === 'reactor'))) this.player.target = c.bridge;
+        }
       } else this.hud.message('Schildgenerator zerstört +' + C.shieldGenScore + ' – noch einer!', 2.5, 'good');
     } else if (s.kind === 'hangar') {
       c.hangarDestroyed = true;
@@ -1312,18 +1315,16 @@ export class Game {
       this.playerHangar = this.carriers.find((k) => k.arrived && k.inHangar(p.pos)) || null;
       this.playerInOwnHangar = !!this.playerHangar;
       if (this.playerInOwnHangar) this.serviceInHangar(dt, !wasInOwn);
-      const prevEnemy = this.enemyHangar;
-      this.enemyHangar = null;
+      const prevBay = this._bayHint;
+      this._bayHint = null;
       for (const c of this.cruisers) {
-        if (c.alive && c.hull.inHangar(p.pos)) this.enemyHangar = c;
+        if (c.alive && c.hull.inHangar(p.pos)) this._bayHint = c;
       }
-      if (this.enemyHangar && this.enemyHangar !== prevEnemy) {
-        this.hud.message('Feindlicher Hangar! Nur Raketen – ziele auf den Reaktorkern!', 3, 'alert');
-        const w = this.bluePilot();
-        if (w) this.radio.say(w.name, ["Lead, you're in their hangar! Missiles on the reactor!", 'Crazy move, lead! Hit that reactor and get out!'], { prio: 2, key: 'enemyHangar', cooldown: 25, mood: 'tense' });
-        if (this.enemyHangar.reactor.alive) p.target = this.enemyHangar.reactor;
+      // Die Bucht liegt offen auf dem Rücken: Laser bleiben nutzbar. Der Zerstörer fällt nicht hier.
+      if (this._bayHint && this._bayHint !== prevBay) {
+        this.hud.message('Hangar von ' + this._bayHint.name + ' – oben vorn. Zerstörer fallen nur über beide Schildgeneratoren und danach die Brücke!', 3.4, 'alert');
       }
-      if (!this.enemyHangar && p.target && p.target.type === 'reactor') p.target = null;
+      this.enemyHangar = null;
       this.setInsideHangarView(this.playerInOwnHangar ? this.playerHangar : null);
 
       // Waffen
@@ -1549,11 +1550,11 @@ export class Game {
       }
       if (c.reactor.alive && segmentSphere(a, b, c.reactor.worldPos, c.reactor.radius)) {
         this.effects.sparks(b.clone(), 0xffffff, 6);
-        if (fromPlayer) this.hud.message('Reaktor ist abgeschirmt – nur Raketen wirken!', 2, 'warn', 'reactorShield');
+        if (fromPlayer) this.hud.message('Der Reaktor hält – erst beide Schildgeneratoren, dann die Brücke!', 2, 'warn', 'reactorHold');
         return true;
       }
       if (c.hull.pointInside(b)) {
-        c.damage(fromPlayer ? 2 : 1, this);
+        c.damage(fromPlayer ? 2 : 1, this, fromPlayer);
         this.effects.sparks(b.clone(), 0xffaa60, 5);
         return true;
       }
@@ -1616,12 +1617,11 @@ export class Game {
       if (!m.alive) continue;
       const a = m.prev;
       const b = m.mesh.position;
-      // Reaktoren
+      // Reaktor: Treffer, aber kein Untergang. Der Zerstörer fällt nur über Schilde und Brücke.
       for (const c of this.cruisers) {
         if (!c.alive || !c.reactor.alive) continue;
         if (segmentSphere(a, b, c.reactor.worldPos, c.reactor.radius + 1)) {
-          c.reactor.damage(CONFIG.missile.damage * (5 / 6), this);
-          if (c.reactor.alive) this.hud.message('Reaktor getroffen! Noch ein Treffer!', 2, 'good');
+          c.reactor.damage(CONFIG.missile.damage, this);
           this.explodeMissile(m, b);
           break;
         }
@@ -1639,7 +1639,7 @@ export class Game {
       if (!m.alive) continue;
       for (const c of this.cruisers) {
         if (c.alive && c.hull.pointInside(b)) {
-          c.damage(CONFIG.missile.damage * 0.8, this);
+          c.damage(CONFIG.missile.damage * 0.8, this, true);
           this.explodeMissile(m, b);
           break;
         }

@@ -1247,12 +1247,12 @@ export class Reactor {
   }
 
   damage(n, game) {
-    if (!this.alive) return;
-    this.hp -= n;
-    if (this.hp <= 0) {
-      this.alive = false;
-      this.cruiser.startDying(game, 'reactor');
-    } else if (game.onReactorHit) game.onReactorHit(this.cruiser);
+    if (!this.alive || !this.cruiser.alive || this.cruiser.dying) return;
+    // Der Reaktor zerstört den Zerstörer nicht. Nur beide Schildgeneratoren, dann die Brücke.
+    if (game && game.hud) {
+      game.hud.message('Der Reaktor hält – erst beide Schildgeneratoren, dann die Brücke!', 2.4, 'warn', 'reactorHold');
+    }
+    void n;
   }
 
   update(dt, time) {
@@ -1407,21 +1407,33 @@ export class Cruiser {
     return out.copy(this.center);
   }
 
-  damage(n, game) {
+  damage(n, game, fromPlayer = false) {
     if (!this.alive || this.dying) return;
-    this.hp -= n;
-    if (this.hp <= 0) this.startDying(game, 'hull');
+    // Der Rumpf hält. Der Zerstörer fällt nur, wenn beide Schildgeneratoren aus sind und die Brücke zerstört wird.
+    if (!fromPlayer || !game || !game.hud) return;
+    const open = this.shieldGens.every((s) => !s.alive);
+    game.hud.message(
+      open
+        ? 'Der Rumpf hält – zerstöre die Brücke!'
+        : 'Der Rumpf hält – zuerst beide Schildgeneratoren, dann die Brücke!',
+      2.2,
+      'warn',
+      open ? 'hullHoldBridge' : 'hullHoldShield'
+    );
+    void n;
   }
 
   startDying(game, cause) {
     if (this.dying || !this.alive) return;
     this.dying = true;
     this.deathCause = cause;
-    this.dieTimer = cause === 'reactor' ? CONFIG.cruiser.reactorDeath.dieTime : 3.2;
+    // Brücke (und der alte Reaktorweg) lösen den langen Untergang aus
+    const fatal = cause === 'bridge' || cause === 'reactor';
+    this.dieTimer = fatal ? CONFIG.cruiser.reactorDeath.dieTime : 3.2;
     this.dieTime = this.dieTimer;
     this.chainT = 0;
     // Rauch schon während der Explosionen im All (Schiff noch intakt, Triebwerke bleiben an)
-    if (cause === 'reactor' && !this.deathSmoke) {
+    if (fatal && !this.deathSmoke) {
       this.deathSmoke = [];
       const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
       for (let i = 0; i < 8; i++) {
@@ -1477,14 +1489,15 @@ export class Cruiser {
     this.reactor.update(dt, time);
     if (this.dying) {
       this.dieTimer -= dt;
-      if (this.deathCause === 'reactor') {
-        // Kettenreaktion: Explosionen wandern vom Reaktor über den noch intakten Rumpf
+      if (this.deathCause === 'bridge' || this.deathCause === 'reactor') {
+        // Kettenreaktion: Explosionen wandern von der getroffenen Brücke über den noch intakten Rumpf
         const R = CONFIG.cruiser.reactorDeath;
         this.chainT -= dt;
         if (this.chainT <= 0) {
           this.chainT = R.chainInterval[0] + Math.random() * (R.chainInterval[1] - R.chainInterval[0]);
           const prog = 1 - this.dieTimer / this.dieTime;
-          const p = this.hullPointNear(this.reactor.worldPos, 150 + prog * R.chainReach, new THREE.Vector3());
+          const origin = this.deathCause === 'bridge' && this.bridge ? this.bridge.worldPos : this.reactor.worldPos;
+          const p = this.hullPointNear(origin, 150 + prog * R.chainReach, new THREE.Vector3());
           game.wreckBlast(this, p, 3 + Math.random() * 4, 3 + Math.floor(Math.random() * 4));
         }
         if (this.deathDrift) {
@@ -1541,8 +1554,8 @@ Cruiser.prototype.becomeWreck = function (game) {
   this.burnedUp = false;
   this.vel = new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4);
   this.tumble = new THREE.Vector3((Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006, (Math.random() - 0.5) * 0.01);
-  // Reaktor zerstört: Schlagseite, Bug senkt sich, das Wrack sinkt aus jeder Höhe in die Atmosphäre
-  this.sinking = this.deathCause === 'reactor';
+  // Brücke zerstört: Schlagseite, Bug senkt sich, das Wrack sinkt aus jeder Höhe in die Atmosphäre
+  this.sinking = this.deathCause === 'bridge' || this.deathCause === 'reactor';
   if (this.sinking) {
     const R = CONFIG.cruiser.reactorDeath;
     this.listTarget = (Math.random() < 0.5 ? -1 : 1) * R.listAngle;

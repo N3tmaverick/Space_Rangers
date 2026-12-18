@@ -330,7 +330,7 @@ export class UI {
       status = 'HANGAR · ' + (game.playerHangar ? game.playerHangar.name : 'Träger').toUpperCase() + ' – Raketen & Rumpf werden aufgefüllt';
       statusCls = 'good';
     } else if (game.enemyHangar) {
-      status = 'FEINDLICHER HANGAR · NUR RAKETEN – Reaktor zerstören!';
+      status = 'FEINDLICHER HANGAR · Schilde, dann die Brücke!';
       statusCls = 'alert';
     } else if (p.missiles === 0) {
       status = 'RAKETEN LEER – zurück zum Hangar des Trägers';
@@ -461,7 +461,7 @@ export class UI {
       } else this.show(e.lead, false);
     } else this.show(e.lead, false);
 
-    const lockable = game.isLockable(t) || t.type === 'reactor';
+    const lockable = game.isLockable(t);
     this.show(e.lock, lockable && p.missiles > 0);
     e.target.classList.toggle('locked', lockable);
   }
