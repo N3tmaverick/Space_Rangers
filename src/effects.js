@@ -337,19 +337,50 @@ export class Debris {
 }
 
 // ---------- Laserbolzen (Pool) ----------
+// Dicke, weithin lesbare Bolzen (Vorbild: die fetten Schüsse in Star Wars: Squadrons):
+// weicher Leuchthof, farbige Hülle, überstrahlter weißer Kern. Maße in Metern.
+// Jäger nutzen Skala 1. Geschütztürme und Zerstörer-Hauptgeschütze skalieren das Mesh.
 export class LaserPool {
   constructor(scene, color, max = 300) {
     this.items = [];
-    const geo = new THREE.CylinderGeometry(0.18, 0.18, 7, 5);
+    const geo = new THREE.CylinderGeometry(1.35, 1.35, 24, 10);
     geo.rotateX(Math.PI / 2);
-    const coreGeo = new THREE.CylinderGeometry(0.07, 0.07, 6, 4);
+    const coreGeo = new THREE.CylinderGeometry(0.5, 0.5, 21, 8);
     coreGeo.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const haloGeo = new THREE.CylinderGeometry(2.7, 2.7, 28, 10);
+    haloGeo.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(3.2, 3.2, 3.2),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const haloMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
     for (let i = 0; i < max; i++) {
       const m = new THREE.Mesh(geo, mat);
+      m.add(new THREE.Mesh(haloGeo, haloMat));
       m.add(new THREE.Mesh(coreGeo, coreMat));
+      const glow = glowSprite(color, 7.5);
+      glow.material.toneMapped = false;
+      glow.material.opacity = 0.9;
+      m.add(glow);
       m.visible = false;
+      m.frustumCulled = false;
       scene.add(m);
       this.items.push({ mesh: m, vel: new THREE.Vector3(), prev: new THREE.Vector3(), life: 0, damage: 0, active: false, owner: null });
     }
