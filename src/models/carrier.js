@@ -9,7 +9,7 @@ import {
   rng, glowMaterial, glowSprite, SE_SEG, seColliders, subtractBox,
 } from '../models.js';
 import { CONFIG } from '../config.js';
-import { buildHangar, HALL as HANGAR, DOOR } from './hangar.js';
+import { buildHangar, HALL as HANGAR } from './hangar.js';
 import { GEAR_HEIGHT } from './fighter.js';
 
 // Rumpfflächen, die durch die Hangarhalle laufen, werden dort im Shader ausgespart (die Schalen sind
@@ -18,8 +18,8 @@ function clipHall(mat) {
   const prev = mat.onBeforeCompile;
   const prevKey = mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey ? mat.customProgramCacheKey : null;
   const m = 0.3;
-  const lo = `vec3(${(-HANGAR.x + m).toFixed(2)}, ${(HANGAR.y0 + m).toFixed(2)}, ${(HANGAR.z0 + m).toFixed(2)})`;
-  const hi = `vec3(${(HANGAR.x - m).toFixed(2)}, ${(HANGAR.y1 - m).toFixed(2)}, ${(HANGAR.z1 - m).toFixed(2)})`;
+  const lo = `vec3(${(HANGAR.x0 + m).toFixed(2)}, ${(HANGAR.y0 + m).toFixed(2)}, ${(HANGAR.z0 + m).toFixed(2)})`;
+  const hi = `vec3(${(HANGAR.x1 - m).toFixed(2)}, ${(HANGAR.y1 - m).toFixed(2)}, ${(HANGAR.z1 - m).toFixed(2)})`;
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
     sh.vertexShader = sh.vertexShader
@@ -850,10 +850,10 @@ export function buildCarrier() {
 
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
-  // Hangar: Halle (Aufenthaltsbereich inkl. Torlaibung) und für die Kollision Halle + schmalerer Ausgang
-  const cavity = [[-HANGAR.x, HANGAR.y0, DOOR.zFront], [HANGAR.x, HANGAR.y1, HANGAR.z1]];
-  const hallCut = [[-HANGAR.x, HANGAR.y0, HANGAR.z0], [HANGAR.x, HANGAR.y1, HANGAR.z1]];
-  const doorCut = [[-DOOR.x, HANGAR.y0, -420], [DOOR.x, DOOR.y1, HANGAR.z0 + 1]];
+  // Startkorridor (quer, Austritt Steuerbord) und die Öffnung durch die Flanke
+  const cavity = [[HANGAR.x0, HANGAR.y0, HANGAR.z0], [HANGAR.x1, HANGAR.y1, HANGAR.z1]];
+  const hallCut = cavity;
+  const doorCut = [[HANGAR.x0, HANGAR.y0 - 1, HANGAR.z0], [HANGAR.x1 + 8, HANGAR.y1 + 1, HANGAR.z1]];
   // Kollisionsquader der Schalen: Halle ausgespart (seColliders), zusätzlich der Ausgang
   const colShell = (a, b) => {
     const cv = [doorCut[0].map((v, k) => Math.max(v, a[k])), doorCut[1].map((v, k) => Math.min(v, b[k]))];
@@ -1042,8 +1042,7 @@ export function buildCarrier() {
     put(leaves, tg);
   }
 
-  // ----- Bugring mit Hangaröffnung -----
-  // Kantiger Bug: fast rechteckiger Querschnitt mit kleinen Eckradien (keine Pillenform)
+  // ----- Geschlossener Bug (Vorlage: spitze, glatte Nase, keine Stirnöffnung) -----
   const BOW = [[-268, 60, 42, -40, 4], [-265, 65, 47, -43, 4.4], [-258, 67, 50, -45, 4.6], [-246, 67, 50, -44, 4.6]];
   const bow = dense(BOW, 3);
   put(white, smoothLoft(bow, { capStart: false, capEnd: false, vUnit: 100 }));
@@ -1054,30 +1053,94 @@ export function buildCarrier() {
     if (j === 0) front.moveTo(x, y);
     else front.lineTo(x, y);
   }
-  const hole = new THREE.Path();
-  const dx = DOOR.x + 1.5, dy0 = HANGAR.y0 - 0.5, dy1 = DOOR.y1 + 1.5;
-  hole.moveTo(-dx, dy0); hole.lineTo(dx, dy0); hole.lineTo(dx, dy1); hole.lineTo(-dx, dy1); hole.closePath();
-  front.holes.push(hole);
+  front.closePath();
   const frontGeo = new THREE.ShapeGeometry(front, 4);
   frontGeo.rotateY(Math.PI);
   put(plain, place(frontGeo, [0, 0, -268]));
-  // Abgesetzte Rahmenplatten um die Öffnung (Schürze), dunkle Fugen
-  put(grey, boxGeo([-dx - 7, dy1, -269.5], [dx + 7, dy1 + 6, -266]));
-  put(grey, boxGeo([-dx - 7, dy0 - 6, -269.5], [dx + 7, dy0, -266]));
-  put(grey, boxGeo([-dx - 7, dy0, -269.5], [-dx, dy1, -266]));
-  put(grey, boxGeo([dx, dy0, -269.5], [dx + 7, dy1, -266]));
-  for (const [a, b] of [
-    [[-dx - 1, dy1 - 0.5, -270.2], [dx + 1, dy1 + 1, -269]], [[-dx - 1, dy0 - 1, -270.2], [dx + 1, dy0 + 0.5, -269]],
-    [[-dx - 1.5, dy0 - 1, -270.2], [-dx, dy1 + 1, -269]], [[dx, dy0 - 1, -270.2], [dx + 1.5, dy1 + 1, -269]],
-  ]) put(frameGlow, boxGeo(a, b));
-  // Leitlichter (Chevrons) unter der Öffnung
-  for (let k = 0; k < 5; k++) {
-    for (const s of [-1, 1]) put(blue, beamGeo([s * (6 + k * 6), -31, -268.6], [s * (10 + k * 6), -35, -268.6], 1.2));
-  }
+  put(seamMat, place(new THREE.TorusGeometry(28, 0.7, 6, 28), [0, 2, -266.5], [Math.PI / 2, 0, 0], [1.6, 1.15, 1]));
 
-  // ----- Hangarhalle (eigenes Modul, Vorlage templates/Jet_Starting.mp4) -----
+  // ----- Startkorridor (mündet in der mittleren Steuerbordbucht) -----
   const hangar = buildHangar();
   g.add(hangar);
+
+  // ----- Startbuchten an beiden Flanken (Vorlage Carrier.jpg: drei leuchtende Achtecke je Seite) -----
+  // Eigene Meshes, nicht im Hallen-Clip: die offene Bucht sitzt genau im ausgesparten Volumen.
+  const bayFrameMat = new THREE.MeshStandardMaterial({ color: 0xd5dbe2, metalness: 0.35, roughness: 0.4 });
+  const bayGlowMat = new THREE.MeshBasicMaterial({ color: 0x8fd8ff });
+  const bayGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x102028, metalness: 0.15, roughness: 0.08, transparent: true, opacity: 0.55,
+    emissive: 0x1a6ea8, emissiveIntensity: 0.85,
+  });
+  const bayInnerMat = new THREE.MeshStandardMaterial({ color: 0x1a222c, metalness: 0.5, roughness: 0.55, emissive: 0x0c3a58, emissiveIntensity: 0.4 });
+  const bayShipMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd4, metalness: 0.4, roughness: 0.45 });
+  const bayOct = (rx, ry, hole = 0) => {
+    const s = new THREE.Shape();
+    const pts = (k) => {
+      const out = [];
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + (i * Math.PI) / 4;
+        out.push([Math.cos(a) * rx * k, Math.sin(a) * ry * k]);
+      }
+      return out;
+    };
+    pts(1).forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+    s.closePath();
+    if (hole > 0) {
+      const h = new THREE.Path();
+      pts(hole).forEach(([x, y], i) => (i ? h.lineTo(x, y) : h.moveTo(x, y)));
+      h.closePath();
+      s.holes.push(h);
+    }
+    return s;
+  };
+  const bays = new THREE.Group();
+  bays.name = 'launch-bays';
+  // side, z, y, rx, ry, open
+  const baySpecs = [
+    [1, -130, -2, 24, 15, false],
+    [1, -50, -4, 26, 16, true],
+    [1, 30, -6, 22, 14, false],
+    [-1, -130, -2, 24, 15, false],
+    [-1, -50, -4, 26, 16, false],
+    [-1, 30, -6, 22, 14, false],
+  ];
+  for (const [side, z, y, rx, ry, open] of baySpecs) {
+    const rm = ringAt(mid, z);
+    const skin = seSideX(rm, y);
+    const x = side * (skin - 0.4);
+    const grp = new THREE.Group();
+    grp.position.set(x, y, z);
+    // Form in XY, Extrusion +Z; für die Flanke so drehen, dass +Z nach außen (side * +X) zeigt
+    grp.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const frame = new THREE.Mesh(new THREE.ExtrudeGeometry(bayOct(rx, ry, 0.78), { depth: 3.2, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.5, bevelSegments: 2 }), bayFrameMat);
+    frame.position.z = -1.2;
+    grp.add(frame);
+    const glow = new THREE.Mesh(new THREE.ExtrudeGeometry(bayOct(rx * 0.9, ry * 0.9, 0.82), { depth: 0.5, bevelEnabled: false }), bayGlowMat);
+    glow.position.z = 1.6;
+    grp.add(glow);
+    if (!open) {
+      const glass = new THREE.Mesh(new THREE.ShapeGeometry(bayOct(rx * 0.76, ry * 0.76)), bayGlassMat);
+      glass.position.z = 0.4;
+      grp.add(glass);
+      const bay = new THREE.Group();
+      bay.position.z = -6;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(rx * 1.3, 0.6, ry * 0.5), bayInnerMat);
+      deck.position.y = -ry * 0.35;
+      bay.add(deck);
+      for (const ox of [-rx * 0.28, rx * 0.22]) {
+        const ship = new THREE.Mesh(new THREE.ConeGeometry(1.6, 9, 4), bayShipMat);
+        ship.rotation.x = Math.PI / 2;
+        ship.position.set(ox, -ry * 0.15, 0);
+        bay.add(ship);
+      }
+      grp.add(bay);
+      const glowIn = new THREE.PointLight(0x7ec8ff, 0.6, rx * 4, 1.4);
+      glowIn.position.z = -4;
+      grp.add(glowIn);
+    }
+    bays.add(grp);
+  }
+  g.add(bays);
 
   // ----- Oberdeck: flache Glaskuppel und Antennen -----
   const dz = 140, dTop = ringAt(up, dz).top;
@@ -1301,6 +1364,16 @@ export function buildCarrier() {
     put(grey, place(new THREE.CylinderGeometry(1.6, 1.6, 2, 8), [x, y - h * 0.7, z]));
   }
 
+  // ----- Fahrwerk: kleine Fahrwerke unter dem Rumpf (Vorlage) -----
+  for (const [x, z] of [[-28, -150], [28, -150], [-22, -40], [22, -40], [-16, 40], [16, 40]]) {
+    const r = ringAt(low, z);
+    const y = r.bot + 2;
+    put(grey, place(new THREE.CylinderGeometry(1.4, 1.8, 10, 6), [x, y - 6, z]));
+    put(dark, boxGeo([x - 4.5, y - 12, z - 2.2], [x + 4.5, y - 9.5, z + 2.2]));
+    put(grey, place(new THREE.CylinderGeometry(1.5, 1.5, 1.2, 10), [x - 3.2, y - 12, z], [0, 0, Math.PI / 2]));
+    put(grey, place(new THREE.CylinderGeometry(1.5, 1.5, 1.2, 10), [x + 3.2, y - 12, z], [0, 0, Math.PI / 2]));
+  }
+
   // ----- Navigationslichter am Bug -----
   put(red, place(new THREE.SphereGeometry(2, 8, 6), [-67.5, 0, -252]));
   put(green, place(new THREE.SphereGeometry(2, 8, 6), [67.5, 0, -252]));
@@ -1315,16 +1388,25 @@ export function buildCarrier() {
 
   g.userData.colliders = colliders;
   g.userData.hangar = { min: new THREE.Vector3(...cavity[0]), max: new THREE.Vector3(...cavity[1]) };
-  // Startplätze auf dem Hallenboden (Fahrwerk ausgefahren): Anführer vorn Mitte, Flügelmänner versetzt dahinter
-  // auf eigenen Rollbahnen, Nase zum Ausgang
-  const dir = () => new THREE.Vector3(0, 0, -1);
-  const gy = HANGAR.y0 + GEAR_HEIGHT / CONFIG.scale.carrier;
+  // Start im Korridor, schwebend, Nase zur Steuerbordbucht (+X). Anführer vorn, Flügelmänner versetzt dahinter.
+  const dir = () => new THREE.Vector3(1, 0, 0);
+  const gy = HANGAR.y0 + (GEAR_HEIGHT + 8) / CONFIG.scale.carrier;
+  const zc = (HANGAR.z0 + HANGAR.z1) / 2;
   const spawns = [
-    [0, gy, -178], [-12, gy, -166], [12, gy, -166], [-24, gy, -154], [24, gy, -154],
+    [-4, gy, zc],
+    [-18, gy, zc - 8],
+    [-18, gy, zc + 8],
+    [-32, gy, zc - 12],
+    [-32, gy, zc + 12],
   ].map((p) => ({ pos: new THREE.Vector3(...p), dir: dir() }));
   g.userData.hangarFloor = HANGAR.y0;
   g.userData.forceField = hangar.userData.forceField;
-  g.userData.door = { x: DOOR.x, y0: HANGAR.y0, y1: DOOR.y1, z: DOOR.zFront, zHall: HANGAR.z0 };
+  g.userData.door = {
+    apron: {
+      min: new THREE.Vector3(HANGAR.x0 - 4, HANGAR.y0 - 6, HANGAR.z0 - 8),
+      max: new THREE.Vector3(HANGAR.x1 + 70, HANGAR.y1 + 16, HANGAR.z1 + 8),
+    },
+  };
   g.userData.spawns = spawns;
   g.userData.spawn = { pos: spawns[0].pos.clone(), dir: dir() };
   // Bounding-Sphäre um den lokalen Ursprung

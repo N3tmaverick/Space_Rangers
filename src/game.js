@@ -15,7 +15,7 @@ import { buildDestroyer } from './models/destroyer.js';
 import { buildStation } from './models/station.js';
 import { Particles, LaserPool, Debris, Dust, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
 import { Player, EnemyFighter, Wingman, Station, Cruiser, Carrier, Missile, Wreck, segmentSphere, hullAimPoint } from './entities.js';
-import { PlanetView, atmoAltitude } from './planet.js';
+import { PlanetView, atmoAltitude, downDir } from './planet.js';
 import { Radio } from './radio.js';
 
 const _v1 = new THREE.Vector3();
@@ -302,12 +302,11 @@ export class Game {
     this.stationTargetAnnounced = false;
     this.destroyersDownAnnounced = false;
     this.tailCheck = 0;
-    // Staffel: 4 Flügelmänner im Hangar neben dem Anführer
-    const launchDir = new THREE.Vector3(0, 0, -1).transformDirection(this.carrierGroup.matrixWorld);
+    // Staffel: 4 Flügelmänner im Korridor hinter dem Anführer, alle mit der Nase zur seitlichen Startbucht
     for (let i = 0; i < CONFIG.wingman.count; i++) {
       const w = new Wingman(this.scene, i, 'Blue', this.carrier);
       const s = this.carrierSpawn(i + 1);
-      w.dock(s.pos, s.dir, launchDir);
+      w.dock(s.pos, s.dir, s.dir.clone());
       this.wingmen.push(w);
     }
     this.squadLaunched = false;
@@ -317,7 +316,7 @@ export class Game {
     this.endTimer = 0;
     this.pendingEnd = null;
     this.time = 0;
-    this.hud.message('Staffel Blue: Rolle mit Schub (' + this.hud.bindingHint('throttleUp') + ') an – das Kraftfeld am Ausgang schaltet ab, ab ' + CONFIG.taxi.liftoffSpeed + ' m/s Nase hoch. Deine 4 Flügelmänner rollen hinter dir an.', 7);
+    this.hud.message('Staffel Blue: Gib Schub (' + this.hud.bindingHint('throttleUp') + ') – du fliegst durch den Startkorridor und aus der seitlichen Bucht. Das Kraftfeld öffnet sich, deine 4 Flügelmänner folgen.', 7);
     this.hud.message('Feindliche Zerstörer werden aus dem Subraum erwartet: Schütze Träger und Raumstation und vernichte Zerstörer und Jäger!', 8);
     this.radio.say('Bastion Control', 'Blue Squadron, this is Bastion Control. You are cleared for launch. Enemy destroyers are expected out of subspace any moment.', { prio: 2, cls: 'control', mood: 'control' });
   }
@@ -331,15 +330,15 @@ export class Game {
       this.player.spawnAt(pos, dir);
       this.playerInOwnHangar = true;
       this.playerHangar = home;
-      // Auf dem Fahrwerk, Flügel zugeklappt, Triebwerke im Leerlauf (wie in der Startvorlage)
-      this.player.onGround = true;
+      // Schwebend im seitlichen Startkorridor, Flügel in Kampfstellung, Triebwerke im Leerlauf
+      this.player.onGround = false;
       this.player.groundY = home.groundY();
       this.player.inHangar = true;
-      ud.foil = 0;
-      ud.setFoil(0);
-      ud.gear = 1;
-      ud.setGear(1);
-      if (ud.setThrust) ud.setThrust(0);
+      ud.foil = 1;
+      ud.setFoil(1);
+      ud.gear = 0;
+      ud.setGear(0);
+      if (ud.setThrust) ud.setThrust(0.15);
     } else {
       const st = this.station;
       const base = st ? st.center.clone() : new THREE.Vector3();
@@ -743,7 +742,7 @@ export class Game {
     while (used.has(k.squad + ' ' + n)) n++;
     const w = new Wingman(this.scene, n - 1, k.squad, k, k.squad + ' ' + n);
     const s = this.carrierSpawn(slot % 5, k);
-    w.dock(s.pos, s.dir, new THREE.Vector3(0, 0, -1).transformDirection(k.group.matrixWorld));
+    w.dock(s.pos, s.dir, s.dir.clone());
     w.launch(delay);
     this.wingmen.push(w);
     return w;
@@ -1101,11 +1100,16 @@ export class Game {
 
   // Explosion am Rumpf eines sterbenden Zerstörers mit Trümmern, die ins All fliegen
   wreckBlast(c, p, size, nDebris) {
-    // Partikel begrenzt, dafür großer Blitz – auf Kilometer sichtbar
-    this.effects.explosion(p, Math.min(size, 4));
-    this.effects.flash(p, size * 5.5, 0xffc080, 0xff9050, 1.4 + size * 0.15);
-    this.audio.explosion(Math.min(3, size * 0.5), p.distanceTo(this.camera.position) * 0.6);
-    if (nDebris > 0) this.debris.spawn(p, c.vel || null, nDebris, 6, 18 + size * 4, 60 + size * 12);
+    this.effects.explosion(p, Math.min(size, 5));
+    this.effects.flash(p, Math.max(22, size * 14), 0xffe6b0, 0xff6a22, 1.7);
+    this.effects.flash(p, Math.max(12, size * 7), 0xff4a14, 0xff2a08, 1.05);
+    this.audio.explosion(Math.min(4.2, 1.2 + size * 0.35), p.distanceTo(this.camera.position) * 0.5);
+    if (nDebris > 0) this.debris.spawn(p, c.vel || null, nDebris, 8, 30 + size * 8, 70 + size * 18);
+    const up = downDir(p, _v2).multiplyScalar(-1);
+    up.x += (Math.random() - 0.5) * 0.4;
+    up.z += (Math.random() - 0.5) * 0.4;
+    this.dust.puff(p, up.multiplyScalar(16 + Math.random() * 22), 70 + size * 18, 8, 0x121418, 0.72);
+    this.dust.puff(p, up.clone().multiplyScalar(6), 36 + size * 8, 5.5, 0x3a3028, 0.4);
   }
 
   // Erster Treffer auf den Reaktor: Folgeexplosionen im Hangar
@@ -1115,8 +1119,8 @@ export class Game {
 
   // Reaktor zerstört, Wrack bekommt Schlagseite und sinkt
   onCruiserSinking(c) {
-    this.hud.message(c.name + ' hat Schlagseite und stürzt in die Atmosphäre!', 4, 'alert');
-    this.radio.say(this.controlName(), ["She's listing! " + c.name.replace('Zerstörer', 'Destroyer') + ' is going down into the atmosphere!', 'Destroyer is losing altitude! She is falling into the atmosphere!'], { prio: 2, cls: 'control', mood: 'tense' });
+    this.hud.message(c.name + ' ist manövrierunfähig und sinkt langsam auf den Planeten!', 4, 'alert');
+    this.radio.say(this.controlName(), ["She's dead in space! " + c.name.replace('Zerstörer', 'Destroyer') + ' is falling toward the planet!', 'Destroyer is losing altitude — she is going down into the atmosphere!'], { prio: 2, cls: 'control', mood: 'tense' });
   }
 
   // Glühendes Wrack bricht in der Atmosphäre auseinander
@@ -1218,14 +1222,15 @@ export class Game {
       for (const h of this.hulls) {
         const n = h.pushOut(p.pos, pr);
         if (n) {
-          const impact = -p.vel.dot(n);
-          if (impact > 25 && !this.playerInOwnHangar) {
-            this.damagePlayer(impact * 0.35);
+          const impact = Math.max(0, -p.vel.dot(n));
+          if (impact > 8 && !this.playerInOwnHangar && (p._hullBump || 0) + 0.35 < this.time) {
+            p._hullBump = this.time;
+            this.damagePlayer(Math.min(48, 6 + impact * 0.42), p.pos);
             this.effects.sparks(p.pos.clone(), 0xffd080, 20);
-          } else if (impact > 25) {
+          } else if (impact > 12) {
             this.effects.sparks(p.pos.clone(), 0xffd080, 8);
           }
-          if (impact > 5) p.speed *= 0.5;
+          if (impact > 4) p.speed *= 0.55;
         }
       }
       // Spielfeldgrenze
@@ -1602,15 +1607,42 @@ export class Game {
       if (this.hulls.some((h) => h.pointInside(b))) this.explodeMissile(m, b);
     }
 
-    // Spieler rammt Jäger
-    if (p.alive) {
-      for (const f of this.fighters) {
-        if (f.alive && f.pos.distanceToSquared(p.pos) < (f.radius + p.radius) ** 2) {
-          f.damage(999, this);
-          this.damagePlayer(40, f.pos);
-        }
-      }
+    // Jäger gegen Jäger und gegen den Spieler: jedes Anstoßen kostet Hülle
+    const bumpers = [];
+    if (p.alive && !this.playerInOwnHangar) bumpers.push(p);
+    for (const w of this.wingmen) if (w.alive && w.mode !== 'docked' && w.mode !== 'launchWait' && w.mode !== 'launch') bumpers.push(w);
+    for (const f of this.fighters) if (f.alive && f.mode !== 'launch') bumpers.push(f);
+    for (let i = 0; i < bumpers.length; i++) {
+      for (let j = i + 1; j < bumpers.length; j++) this.ramShips(bumpers[i], bumpers[j]);
     }
+  }
+
+  ramShips(a, b) {
+    const ra = a.radius || 4.5;
+    const rb = b.radius || 4.5;
+    const d = a.pos.distanceTo(b.pos);
+    const min = ra + rb;
+    if (d >= min || d < 0.05) return;
+    const n = _v1.subVectors(a.pos, b.pos).multiplyScalar(1 / d);
+    const push = (min - d) * 0.55;
+    a.pos.addScaledVector(n, push);
+    b.pos.addScaledVector(n, -push);
+    const rel = Math.abs((a.speed || 0) - (b.speed || 0));
+    if ((a._bumpAt || 0) + 0.45 > this.time || (b._bumpAt || 0) + 0.45 > this.time) {
+      a.speed *= 0.92;
+      b.speed *= 0.92;
+      return;
+    }
+    a._bumpAt = b._bumpAt = this.time;
+    const dmg = Math.min(42, 7 + rel * 0.22);
+    const hurt = (s, from) => {
+      if (s === this.player) this.damagePlayer(dmg, from);
+      else if (s.damage) s.damage(dmg, this);
+      s.speed *= 0.65;
+    };
+    hurt(a, b.pos);
+    hurt(b, a.pos);
+    this.effects.sparks(a.pos.clone().add(b.pos).multiplyScalar(0.5), 0xffe0a0, 16);
   }
 
   // ---------- Kamera ----------

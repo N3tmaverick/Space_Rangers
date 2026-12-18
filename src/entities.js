@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { buildMissile, glowSprite } from './models.js';
+import { buildMissile, glowSprite, glowTexture } from './models.js';
 import { buildDestroyerTurret } from './models/destroyer.js';
 import { buildPlayerShip, GEAR_HEIGHT } from './models/fighter.js';
 import { buildEnemyFighter } from './models/enemyFighter.js';
@@ -485,8 +485,8 @@ export class Player {
       ud0.setGear(ud0.gear);
     }
 
-    // Flügel: im Boost (Reiseflug) und im eigenen Hangar zusammengeklappt, sonst Kampfstellung
-    const foilTarget = this.boosting || this.inHangar ? 0 : 1;
+    // Flügel: im Boost (Reiseflug) und beim Rollen zusammengeklappt, im Korridor und im Kampf offen
+    const foilTarget = this.boosting || (this.inHangar && this.onGround) ? 0 : 1;
     const ud = this.mesh.userData;
     if (ud.setFoil) {
       const step = 1.6 * dt;
@@ -699,7 +699,18 @@ export class AIShip {
     this.speed += (speedTarget - this.speed) * Math.min(1, 1.2 * dt);
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.pos.addScaledVector(this.vel, dt);
-    for (const h of game.hulls) h.pushOut(this.pos, this.radius);
+    const bumping = this.mode !== 'launch' && this.mode !== 'launchWait' && this.mode !== 'docked';
+    for (const h of game.hulls) {
+      const n = h.pushOut(this.pos, this.radius);
+      if (!n || !bumping) continue;
+      const impact = this.speed;
+      this.speed *= 0.62;
+      if (impact > 10 && this.damage && (this._bumpAt || 0) + 0.4 < (game.time || 0)) {
+        this._bumpAt = game.time;
+        this.damage(Math.min(34, 8 + impact * 0.28), game);
+        game.effects.sparks(this.pos.clone(), 0xffc080, 14);
+      }
+    }
     // Kurve → Hochachse zeigt zum Kurvenmittelpunkt (wie ein Flugzeug in der Schräglage)
     const turn = _ai1.subVectors(this.fwd, this.prevFwd).divideScalar(Math.max(dt, 1e-3));
     this.prevFwd.copy(this.fwd);
@@ -1028,22 +1039,23 @@ export class Wingman extends AIShip {
       return;
     }
     if (this.mode === 'launch') {
-      // Geradeaus aus dem Hangar: auf dem Fahrwerk anrollen, dann knapp über dem Boden hinaus
+      // Durch den Korridor fliegen (nicht rollen): Nase auf den Ausgang, Flügel in Kampfstellung
       desired.copy(this.launchDir);
       speed = W.speed;
-      this.speed = Math.min(this.speed + CONFIG.taxi.wingAccel * dt, W.speed);
+      this.speed = Math.min(this.speed + CONFIG.taxi.wingAccel * 1.35 * dt, W.speed);
       const ud = this.mesh.userData;
-      if (ud.setGear && ud.gear > 0 && !(this.home || game.carrier).hull.inHangar(this.pos)) {
-        ud.gear = Math.max(0, ud.gear - 1.4 * dt);
+      if (ud.setGear && ud.gear > 0) {
+        ud.gear = Math.max(0, ud.gear - 1.8 * dt);
         ud.setGear(ud.gear);
       }
       if (this.timer <= 0 && !(this.home || game.carrier).hull.inHangar(this.pos)) this.mode = 'fly';
       this.fwd.copy(this.launchDir);
       this.vel.copy(this.fwd).multiplyScalar(this.speed);
       this.pos.addScaledVector(this.vel, dt);
+      for (const h of game.hulls) h.pushOut(this.pos, Math.min(this.radius, 2.4));
       this.mesh.updateMatrixWorld();
       this.updateEngines();
-      this.updateFoil(dt, 0);
+      this.updateFoil(dt, 1);
       return;
     }
 
@@ -1408,6 +1420,27 @@ export class Cruiser {
     this.dieTimer = cause === 'reactor' ? CONFIG.cruiser.reactorDeath.dieTime : 3.2;
     this.dieTime = this.dieTimer;
     this.chainT = 0;
+    // Rauch schon während der Explosionen im All (Schiff noch intakt, Triebwerke bleiben an)
+    if (cause === 'reactor' && !this.deathSmoke) {
+      this.deathSmoke = [];
+      const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
+      for (let i = 0; i < 8; i++) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: glowTexture(), color: 0x1a1c20, transparent: true, opacity: 0.5, depthWrite: false,
+        }));
+        sp.scale.setScalar((70 + Math.random() * 90) / this.group.scale.x);
+        sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
+        sp.position.y += (12 + Math.random() * 20) / this.group.scale.x;
+        sp.userData.rise = 0.4 + Math.random() * 1.2;
+        sp.userData.smoke = true;
+        this.group.add(sp);
+        this.deathSmoke.push(sp);
+      }
+      this.deathDrift = new THREE.Vector3(0, 0, -1).applyQuaternion(this.group.quaternion);
+      this.deathDrift.y = 0;
+      if (this.deathDrift.lengthSq() < 1e-4) this.deathDrift.set(0, 0, -1);
+      this.deathDrift.normalize().multiplyScalar(6);
+    }
     game.onCruiserDying(this, cause);
   }
 
@@ -1445,7 +1478,7 @@ export class Cruiser {
     if (this.dying) {
       this.dieTimer -= dt;
       if (this.deathCause === 'reactor') {
-        // Kettenreaktion: Explosionen wandern vom Reaktor über den Rumpf und schleudern Trümmer ins All
+        // Kettenreaktion: Explosionen wandern vom Reaktor über den noch intakten Rumpf
         const R = CONFIG.cruiser.reactorDeath;
         this.chainT -= dt;
         if (this.chainT <= 0) {
@@ -1453,6 +1486,18 @@ export class Cruiser {
           const prog = 1 - this.dieTimer / this.dieTime;
           const p = this.hullPointNear(this.reactor.worldPos, 150 + prog * R.chainReach, new THREE.Vector3());
           game.wreckBlast(this, p, 3 + Math.random() * 4, 3 + Math.floor(Math.random() * 4));
+        }
+        if (this.deathDrift) {
+          this.group.position.addScaledVector(this.deathDrift, dt);
+          this.syncTransform();
+        }
+        if (this.deathSmoke) {
+          const s = this.group.scale.x;
+          for (const sp of this.deathSmoke) {
+            sp.position.y += sp.userData.rise * dt * (14 / s);
+            sp.scale.setScalar(Math.min(200 / s, sp.scale.x * (1 + 0.12 * dt)));
+            sp.material.opacity = 0.32 + Math.random() * 0.3;
+          }
         }
       }
       if (Math.random() < dt * 10) {
@@ -1508,30 +1553,37 @@ Cruiser.prototype.becomeWreck = function (game) {
   }
   for (const t of this.turrets) t.alive = false;
   for (const s of this.subsystems) s.alive = false;
-  // Lichter aus: Triebwerke, Hangarrahmen, Fenster
+  // Triebwerke bleiben zunächst an (wie in der Vorlage): blaues Glühen während der Explosionen im All
   this.materials = new Set();
+  this.engineGlows = [];
+  this.engineLights = [];
   this.group.traverse((o) => {
-    // Stärke 0 statt unsichtbar: gleiche Lichtzahl, sonst übersetzt three.js alle Shader neu (~1,5 s Standbild)
-    if (o.isPointLight) o.intensity = 0;
-    if (o.isSprite) o.visible = false;
-    if (o.material && o.material.blending === THREE.AdditiveBlending) o.visible = false;
+    if (o.isPointLight) this.engineLights.push(o);
+    if (o.isSprite && o.material && o.material.blending === THREE.AdditiveBlending) this.engineGlows.push(o);
     if (o.isMesh && o.material) this.materials.add(o.material);
   });
-  for (const m of this.materials) {
-    if (m.isMeshBasicMaterial) m.color.multiplyScalar(0.15);
-    if (m.isMeshStandardMaterial) {
-      m.color.multiplyScalar(0.6);
-      m.emissiveIntensity = 0;
-    }
-  }
-  // Brandherde
+  // Brandherde auf dem Rumpf
   this.fires = [];
   const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
-  for (let i = 0; i < 7; i++) {
-    const sp = glowSprite(0xff7a2a, 40 + Math.random() * 50);
+  for (let i = 0; i < 9; i++) {
+    const sp = glowSprite(0xff7a2a, 55 + Math.random() * 70);
     sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
     this.group.add(sp);
     this.fires.push(sp);
+  }
+  // Dunkle Rauchsäulen, die mit dem Wrack sinken (die aus der Explosionsphase bleiben)
+  this.smokes = this.deathSmoke ? this.deathSmoke.slice() : [];
+  for (let i = 0; i < 12; i++) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color: 0x16181c, transparent: true, opacity: 0.55, depthWrite: false,
+    }));
+    const sz = (90 + Math.random() * 110) / this.group.scale.x;
+    sp.scale.setScalar(sz);
+    sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
+    sp.userData.rise = 0.6 + Math.random() * 1.4;
+    sp.userData.smoke = true;
+    this.group.add(sp);
+    this.smokes.push(sp);
   }
   // Glühen beim Eintritt in die Atmosphäre (Plasmahülle)
   this.heatGlow = glowSprite(0xff6a20, 1);
@@ -1567,6 +1619,17 @@ Cruiser.prototype.updateWreck = function (dt, game) {
   }
   this.hull.refresh();
 
+  // Rauch steigt und quillt auf
+  if (this.smokes) {
+    const sc = this.group.scale.x;
+    for (const sp of this.smokes) {
+      if (!sp.parent) continue;
+      sp.position.y += (sp.userData.rise || 1) * dt * (16 / sc);
+      sp.scale.setScalar(Math.min(240 / sc, sp.scale.x * (1 + 0.08 * dt)));
+      sp.material.opacity = 0.28 + Math.random() * 0.38;
+    }
+  }
+
   // Brände flackern, Folgeexplosionen
   for (const f of this.fires) f.material.opacity = 0.55 + Math.random() * 0.45;
   if (Math.random() < dt * (this.falling && aa < 0 ? 4 : 1.4)) {
@@ -1575,13 +1638,14 @@ Cruiser.prototype.updateWreck = function (dt, game) {
     game.audio.explosion(1.2, p.distanceTo(game.camera.position));
   }
 
-  if (aa < 0) {
-    // Wiedereintritt: Plasmaglühen, Feuerschweif, Hülle glüht
-    this.heat = Math.min(1, -aa / 1500);
+  const heatStart = 500;
+  if (aa < heatStart) {
+    // Wiedereintritt beginnt schon knapp über der Atmosphäre: Plasmaglühen, Hülle wird rot
+    this.heat = Math.min(1, (heatStart - aa) / 1600);
     const s = this.group.scale.x;
     this.heatGlow.visible = true;
     this.heatGlow.scale.setScalar((300 + this.heat * 500) / s);
-    this.heatGlow.material.opacity = 0.35 + this.heat * 0.6;
+    this.heatGlow.material.opacity = 0.25 + this.heat * 0.65;
     this.heatGlow.position.copy(this.group.worldToLocal(_v1.copy(this.center).addScaledVector(downDir(this.center, _v2), 120)));
     for (const m of this.materials) {
       if (!m.isMeshStandardMaterial) continue;
@@ -1589,15 +1653,24 @@ Cruiser.prototype.updateWreck = function (dt, game) {
         m.emissiveMap = null;
         m.needsUpdate = true;
       }
-      // Glühen, ohne die Formen zu verschlucken (Hitze an der Hülle, Schatten bleiben sichtbar)
       m.emissive.setRGB(1, 0.32, 0.06);
       m.emissiveIntensity = this.heat * 0.7;
     }
-    if (Math.random() < dt * 12) {
+    // Blaue Triebwerke erlöschen erst mit der Hitze
+    const dim = 1 - this.heat;
+    for (const sp of this.engineGlows || []) {
+      if (sp.userData.baseOp == null) sp.userData.baseOp = sp.material.opacity || 0.85;
+      sp.material.opacity = sp.userData.baseOp * dim;
+    }
+    for (const l of this.engineLights || []) {
+      if (l.userData.baseI == null) l.userData.baseI = l.intensity;
+      l.intensity = l.userData.baseI * dim;
+    }
+    if (Math.random() < dt * (6 + this.heat * 10)) {
       const p = this.randomHullPoint(new THREE.Vector3());
       game.effects.explosion(p, 1 + this.heat * 1.5);
     }
-    // Ausblenden, je tiefer es sinkt (verglüht / im Dunst verschwunden)
+    // Ausblenden, je tiefer es sinkt (verglüht / im Dunst verschwunden) – erst nach dem Auseinanderbrechen
     const fade = Math.max(0, Math.min(1, (-aa - 2200) / 1500));
     if (fade > 0) {
       for (const m of this.materials) {
@@ -1625,16 +1698,21 @@ Cruiser.prototype.updateSinking = function (dt, game, aa) {
     this.falling = true;
     game.onCruiserSinking(this);
   }
-  // Schlagseite (um die Längsachse) und Bug nach unten
-  const dl = this.listTarget - this.listed;
-  const step = Math.sign(dl) * Math.min(Math.abs(dl), R.listRate * dt);
-  this.listed += step;
-  if (this.pitched < R.pitch) {
-    const s = Math.min(R.pitch - this.pitched, R.pitchRate * dt);
-    this.pitched += s;
-    this.group.rotateX(-s);
+  // Im All bleibt das Wrack gerade (blaue Triebwerke, Rauch, Explosionen). Schlagseite und Bug-nick
+  // erst knapp über der Atmosphäre, das Auseinanderbrechen erst tief darin.
+  const nearAtmo = aa < 1400;
+  let step = 0;
+  if (nearAtmo) {
+    const dl = this.listTarget - this.listed;
+    step = Math.sign(dl) * Math.min(Math.abs(dl), R.listRate * dt);
+    this.listed += step;
+    if (this.pitched < R.pitch) {
+      const s = Math.min(R.pitch - this.pitched, R.pitchRate * dt);
+      this.pitched += s;
+      this.group.rotateX(-s);
+    }
+    this.group.rotateZ(step);
   }
-  this.group.rotateZ(step);
   // Sinken: beschleunigt bis zur Höchstgeschwindigkeit Richtung Planet
   const down = downDir(this.center, _v1);
   if (this.vel.dot(down) < R.maxSink) this.vel.addScaledVector(down, R.sinkAccel * (aa < 0 ? 1.6 : 1) * dt);
@@ -1689,8 +1767,11 @@ Cruiser.prototype.breakApart = function (game) {
   keepSide(this.group, false);
   this.group.add(this.heatGlow);
   this.fires = this.fires.filter((f) => f.parent === this.group);
+  this.smokes = (this.smokes || []).filter((s) => s.parent === this.group);
   bow.traverse((o) => {
-    if (o.isSprite && o !== bow) this.fires.push(o);
+    if (!o.isSprite || o === bow) return;
+    if (o.userData.smoke) this.smokes.push(o);
+    else this.fires.push(o);
   });
   this.scene.add(bow);
   this.bow = bow;
@@ -1714,10 +1795,10 @@ Cruiser.prototype.breakApart = function (game) {
   this.updateCut();
   // Auseinandertreiben: Bug taucht nach vorn weg, Heck bleibt zurück und kippt
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.group.quaternion);
-  this.bowVel = this.vel.clone().addScaledVector(fwd, 28);
-  this.vel.addScaledVector(fwd, -14);
-  this.bowSpin = new THREE.Vector3(-0.05, 0, (Math.random() - 0.5) * 0.04);
-  this.sternSpin = new THREE.Vector3(0.03, 0, (Math.random() - 0.5) * 0.03);
+  this.bowVel = this.vel.clone().addScaledVector(fwd, 12);
+  this.vel.addScaledVector(fwd, -6);
+  this.bowSpin = new THREE.Vector3(-0.025, 0, (Math.random() - 0.5) * 0.02);
+  this.sternSpin = new THREE.Vector3(0.015, 0, (Math.random() - 0.5) * 0.015);
   game.onCruiserBreakup(this);
 };
 
@@ -1957,30 +2038,29 @@ export class Carrier {
     return g.position.y + g.userData.hangarFloor * g.scale.y + GEAR_HEIGHT;
   }
 
-  // Liegt p im Bereich vor oder hinter dem Ausgang (Startbahn im Hangar bzw. Anflugschneise davor)?
+  // Liegt p im Korridor oder in der Schneise vor der seitlichen Startbucht?
   nearDoor(p) {
     const d = this.group.userData.door;
-    if (!d || !this.hull.near(p, 350)) return false;
+    if (!d || !d.apron || !this.hull.near(p, 400)) return false;
     const l = this.hull.toLocal(p, _v1);
-    return Math.abs(l.x) < d.x + 14 && l.y > d.y0 - 12 && l.y < d.y1 + 24 && l.z > d.z - 190 && l.z < d.zHall + 110;
+    const a = d.apron;
+    return l.x > a.min.x && l.x < a.max.x && l.y > a.min.y && l.y < a.max.y && l.z > a.min.z && l.z < a.max.z;
   }
 
-  // Dunst am Ausgang: schnelle eigene Jäger knapp über dem Boden wirbeln Wolken auf (Schwelle und kurz davor)
+  // Dunst am Ausgang: schnelle eigene Jäger in der Bucht wirbeln Wolken auf
   exitDust(dt, game) {
     const d = this.group.userData.door;
-    if (!d) return;
-    const sc = this.group.scale.y;
+    if (!d || !d.apron) return;
+    const a = d.apron;
     for (let i = -1; i < game.wingmen.length; i++) {
       const s = i < 0 ? game.player : game.wingmen[i];
-      if (!s.alive || s.speed < 25 || !this.hull.near(s.pos, 350)) continue;
+      if (!s.alive || s.speed < 25 || !this.hull.near(s.pos, 400)) continue;
       const l = this.hull.toLocal(s.pos, _v1);
-      if (Math.abs(l.x) > d.x || l.y > d.y0 + 9 || l.z > d.zHall + 30 || l.z < d.z - 60) continue;
+      if (l.x < a.max.x - 90 || l.x > a.max.x - 10 || l.y < a.min.y || l.y > a.min.y + 22 || l.z < a.min.z || l.z > a.max.z) continue;
       if (Math.random() > dt * 9) continue;
-      const floor = this.group.position.y + d.y0 * sc;
-      const p = _v2.set(s.pos.x + (Math.random() - 0.5) * 14, floor + 1 + Math.random() * 3, s.pos.z + (Math.random() - 0.5) * 10);
-      // Wolken treiben mit dem Jäger hinaus und seitlich auseinander
-      const v = _v3.copy(s.vel).multiplyScalar(0.12);
-      v.x += (Math.random() - 0.5) * 18;
+      const p = s.pos.clone();
+      p.y -= 2;
+      const v = _v3.copy(s.vel).multiplyScalar(0.15);
       v.y += 2 + Math.random() * 4;
       game.dust.puff(p, v, 7, 2.4);
     }

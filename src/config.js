@@ -192,22 +192,23 @@ export const CONFIG = {
     gunDamage: 40, // je Treffer auf einen Träger
     gunStationMul: 0.6, // Treffer auf die Station zählen 60 % (sie fällt sonst zu schnell)
     gunDamageFighter: 45, // falls ein Jäger in die Schussbahn gerät
-    // Untergang nach Zerstörung des Reaktors: Kettenexplosionen mit Trümmern, Schlagseite, Sinken in die
-    // Atmosphäre, Verglühen und Auseinanderbrechen in Bug- und Heckteil
+    // Untergang nach Zerstörung des Reaktors, angelehnt an templates/Destroyer_Destroyed.mp4:
+    // erst Explosionen und Rauch im All (Schiff bleibt gerade, Triebwerke leuchten), dann langsames
+    // Sinken, in der Atmosphäre rot glühen und dort erst auseinanderbrechen.
     reactorDeath: {
-      dieTime: 4, // Sekunden vom Reaktortreffer bis zum Wrack (Zeit, um aus dem Hangar zu fliehen)
-      chainInterval: [0.18, 0.4], // Abstand der Kettenexplosionen während des Sterbens
-      chainReach: 1500, // so weit (m) wandern die Explosionen vom Reaktor über den Rumpf
-      listAngle: 0.52, // Schlagseite (rad, ~30°)
-      listRate: 0.035, // rad/s
-      pitch: 0.22, // Bug senkt sich (rad)
-      pitchRate: 0.012,
-      drift: 14, // m/s Restfahrt nach vorn
-      sinkAccel: 3.5, // m/s² Richtung Planet
-      maxSink: 150, // m/s
-      blastInterval: [0.6, 1.8], // Folgeexplosionen beim Sinken
-      breakAltitude: -700, prepAhead: 2500, // m in der Atmosphäre: hier bricht das glühende Wrack auseinander
-      cutZ: 30, // Bruchstelle im Modell (lokale z-Koordinate)
+      dieTime: 11, // Sekunden Explosionen, bevor das Wrack zu sinken beginnt
+      chainInterval: [0.12, 0.28],
+      chainReach: 2200,
+      listAngle: 0.14,
+      listRate: 0.008,
+      pitch: 0.05,
+      pitchRate: 0.003,
+      drift: 6,
+      sinkAccel: 1.65,
+      maxSink: 42,
+      blastInterval: [0.32, 0.75],
+      breakAltitude: -1200, prepAhead: 2400, // erst tief in der Atmosphäre brechen
+      cutZ: 30,
     },
     hullHp: 2500,
     reactorHp: 100,

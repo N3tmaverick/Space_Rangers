@@ -19,11 +19,10 @@ npm start          # baut das Spiel und startet http://localhost:8080
 
 ## Spielprinzip
 
-- Du startest im großen Hangar des eigenen Trägers (nach `templates/Jet_Starting.mp4`), zusammen mit **vier Flügelmännern**
-  (Blue 2–5, du bist Blue 1); an den Seiten stehen weitere geparkte Jäger. Die Jäger stehen auf ihrem **Fahrwerk**:
-  Gib Schub (W) – du rollst an (A/D lenkt), das blau schimmernde **Kraftfeld** am Hangarausgang schaltet mit Brummen ab,
-  ab 30 m/s hebst du mit *Nase hoch* (↓) ab (spätestens bei 55 m/s von selbst), das Fahrwerk fährt ein. Die Staffel rollt
-  versetzt hinter dir an, wirbelt am Ausgang Staub auf und fliegt dann in V-Formation mit. Ist die Startbahn wieder
+- Du startest im **Startkorridor** des eigenen Trägers (achteckiger Tunnel wie in `templates/Jet_Starting_2.mp4`), zusammen mit **vier Flügelmännern**
+  (Blue 2–5, du bist Blue 1). Die Startbuchten liegen **seitlich** im Rumpf (wie in `templates/Carrier.jpg`): drei leuchtende Achtecke je Flanke,
+  der Korridor mündet in der mittleren Steuerbordbucht. Gib Schub (W) – du fliegst mit ausgeklappten Flügeln durch den Tunnel, das blau schimmernde
+  **Kraftfeld** am Ausgang schaltet mit Brummen ab, die Staffel folgt versetzt und wirbelt am Ausgang Staub auf. Ist die Startbahn wieder
   frei, schaltet sich das Kraftfeld nach 3 s wieder ein. Du bist der Staffelführer:
   - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
   - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
@@ -48,14 +47,16 @@ npm start          # baut das Spiel und startet http://localhost:8080
      **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
   2. **Reaktor:** Fliege in den Hangar. Dort sind nur Raketen einsetzbar. Zwei Raketentreffer auf den Reaktorkern
      zerstören ihn – verlasse den Hangar rechtzeitig! Schon der erste Treffer löst Explosionen im Hangar aus.
-     Danach reißen nach und nach immer mehr Explosionen über den Rumpf und schleudern Trümmer ins All. Der
-     Zerstörer bekommt Schlagseite, senkt den Bug und stürzt langsam in die Atmosphäre. Dort glüht er auf, bricht
-     in Bug und Heck auseinander, und beide Teile verglühen.
+     Danach reißen nach und nach immer mehr Explosionen über den noch intakten Rumpf (Triebwerke leuchten weiter blau,
+     schwarzer Rauch steigt auf). Erst danach sinkt der Zerstörer langsam, bleibt im All weitgehend gerade, taucht
+     in die Atmosphäre ein, glüht dort rot auf und bricht **erst dort** in Bug und Heck auseinander. Beide Teile verglühen.
   - Zusätzlich lässt sich das **Hangarsystem** (Leitstrahl-Anlage an der Hangaröffnung) zerstören – dann starten
     dort keine Jäger mehr. Alle Teilsysteme lassen sich mit T als Ziel erfassen.
   (Der Rumpf selbst ist nur extrem langsam zu beschädigen.)
 - Sieg, wenn alle Zerstörer **und alle feindlichen Jäger** vernichtet sind und die Station steht. Sind die
   Zerstörer gefallen, müssen noch die restlichen Jäger abgeschossen werden (Anzeige *FEINDJÄGER*). Du hast 3 Leben.
+- **Zusammenstöße:** Jäger, die im Flug an einen Rumpf oder an einen anderen Jäger stoßen, nehmen Hüllenschaden
+  (Funken, Tempo bricht ein). Im eigenen Startkorridor und während des Ausschleusens gibt es keinen Schaden, damit der Start nicht zur Falle wird.
 - **Dogfights:** Jäger fliegen mit ~80–115 m/s statt aneinander vorbeizurasen. Am wendigsten ist dein Jäger im
   mittleren Schubbereich (35–65 %, auf der Schubanzeige markiert) – mit Vollschub oder Boost wird der Kurvenradius
   größer. Gegner setzen sich hinter dich, passen die Geschwindigkeit an, drehen bei Frontalbegegnungen seitlich ab

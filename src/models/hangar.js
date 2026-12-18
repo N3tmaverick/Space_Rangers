@@ -1,8 +1,7 @@
-// Hangarhalle der Träger nach der Vorlage templates/Jet_Starting.mp4: breite, hohe Halle mit grauen
-// Plattenwänden, Stützpfeilern, großen Seitentoren und Galerie, gelbem Portalkran unter einer Decke aus
-// Fachwerkträgern mit vielen kleinen Deckenlichtern, Boden aus Stahlplatten mit Gitterrinnen und gelben Linien,
-// einer Reihe abgestellter Jäger auf Fahrwerken und dem Ausgang mit Kraftfeld (schmaler als die Halle).
-// Koordinaten in lokalen Einheiten des Trägers (vor der Skalierung, Bug −Z, oben +Y).
+// Startkorridor der Träger nach templates/Jet_Starting_2.mp4 und templates/Carrier.jpg.
+// Der Korridor liegt quer im Rumpf (Flugrichtung +X) und mündet in die mittlere Startbucht
+// an der Steuerbordflanke: achteckiger Tunnel, Rippen, gelbe Bodenlinien, geparkte Jäger,
+// Kraftfeld am Ausgang. Koordinaten in lokalen Einheiten des Trägers (Bug −Z, oben +Y).
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -10,10 +9,10 @@ import { CONFIG } from '../config.js';
 import { rng } from '../models.js';
 import { buildPlayerShip, GEAR_HEIGHT } from './fighter.js';
 
-// Halle: Boden y0, Decke y1, Stirnwand mit Ausgang bei z0, Rückwand bei z1
-export const HALL = { x: 56, y0: -24, y1: 6, z0: -262, z1: -70 };
-// Ausgang in der Stirnwand (der Bugring des Trägers liegt davor bei z = −268)
-export const DOOR = { x: 44, y1: 2, zFront: -268 };
+// Korridor: Länge entlang +X (Innenwand → durch die Flanke hinaus), Querschnitt in Y/Z.
+// Öffnung deckt sich mit der mittleren Steuerbord-Startbucht (Mitte z = −50, y = −4).
+export const HALL = { x0: -48, x1: 100, y0: -20, y1: 12, z0: -76, z1: -24 };
+export const DOOR = { x: 74, y0: HALL.y0, y1: HALL.y1, z0: HALL.z0, z1: HALL.z1 };
 
 // ---------- Texturen ----------
 function canvasTex(w, h, draw, srgb = true) {
@@ -194,7 +193,14 @@ function noSun(mat) {
 export function buildHangar() {
   const g = new THREE.Group();
   g.name = 'hangar';
-  const { x: HX, y0, y1, z0, z1 } = HALL;
+  const { x0, x1, y0, y1, z0, z1 } = HALL;
+  const yc = (y0 + y1) / 2;
+  const zc = (z0 + z1) / 2;
+  const hy = (y1 - y0) / 2;
+  const hz = (z1 - z0) / 2;
+  const cham = 0.38;
+  const xIn = x0 + 1.2;
+  const xOut = DOOR.x + 6;
 
   const wall = new THREE.MeshStandardMaterial({ color: 0xc4cad1, map: wallTexture(), metalness: 0.5, roughness: 0.55 });
   const floorMat = new THREE.MeshStandardMaterial({ color: 0xd0d5da, map: floorTexture(), metalness: 0.55, roughness: 0.55 });
@@ -206,7 +212,6 @@ export function buildHangar() {
   const hazard = new THREE.MeshStandardMaterial({ color: 0xffffff, map: hazardTexture(), metalness: 0.2, roughness: 0.6 });
   const lamp = new THREE.MeshBasicMaterial({ color: 0xf6f9ff });
   const guide = new THREE.MeshBasicMaterial({ color: 0x8fd8ff });
-  const windowMat = new THREE.MeshBasicMaterial({ color: 0x9fc4e0 });
   const emitter = new THREE.MeshBasicMaterial({ color: 0x9fe2ff });
 
   const buckets = new Map();
@@ -216,7 +221,6 @@ export function buildHangar() {
     for (const k of Object.keys(ng.attributes)) if (!['position', 'normal', 'uv'].includes(k)) ng.deleteAttribute(k);
     buckets.get(mat).push(ng);
   };
-  // Quader von a nach b; UVs nach Weltmaß (unit Einheiten je Texturwiederholung)
   const box = (mat, a, b, unit = 0) => {
     const w = b[0] - a[0], h = b[1] - a[1], d = b[2] - a[2];
     const geo = new THREE.BoxGeometry(w, h, d);
@@ -231,135 +235,84 @@ export function buildHangar() {
     geo.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
     put(mat, geo);
   };
+  // Langer Kasten entlang der Flugrichtung, um die X-Achse gedreht (Ecken des Achtecks)
+  const chamferWall = (mat, y, z, thick) => {
+    const geo = new THREE.BoxGeometry(xOut - xIn, thick, thick);
+    geo.applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI / 4));
+    geo.translate((xIn + xOut) / 2, y, z);
+    put(mat, geo);
+  };
 
-  // ----- Hülle der Halle -----
-  box(floorMat, [-HX, y0 - 1, z0], [HX, y0, z1], 24);
-  box(wall, [-HX, y1, z0], [HX, y1 + 1, z1], 20);
-  for (const s of [-1, 1]) box(wall, [s > 0 ? HX : -HX - 1, y0, z0], [s > 0 ? HX + 1 : -HX, y1, z1], 15);
-  box(wall, [-HX, y0, z1], [HX, y1, z1 + 1], 15);
-  // Stirnwand innen neben und über dem Ausgang
-  for (const s of [-1, 1]) box(wall, [s > 0 ? DOOR.x : -HX, y0, z0 - 1], [s > 0 ? HX : -DOOR.x, y1, z0], 15);
-  box(wall, [-DOOR.x, DOOR.y1, z0 - 1], [DOOR.x, y1, z0], 15);
-  // Torlaibung (Tunnel durch die Stirnwand bis zum Bugring) mit schwerem Rahmen
-  for (const s of [-1, 1]) {
-    box(darkSteel, [s > 0 ? DOOR.x : -DOOR.x - 1.5, y0, DOOR.zFront], [s > 0 ? DOOR.x + 1.5 : -DOOR.x, DOOR.y1, z0]);
-    box(steel, [s > 0 ? DOOR.x - 0.6 : -DOOR.x - 2.6, y0, z0 - 0.4], [s > 0 ? DOOR.x + 2.6 : -DOOR.x + 0.6, DOOR.y1 + 2, z0 + 1.2]);
-    box(hazard, [s > 0 ? DOOR.x - 0.62 : -DOOR.x - 2.62, y0, z0 + 1.2], [s > 0 ? DOOR.x + 2.62 : -DOOR.x + 0.62, y0 + 3, z0 + 1.3], 3);
-    // Feldprojektoren: leuchtende Leisten in der Laibung
-    box(emitter, [s > 0 ? DOOR.x - 0.1 : -DOOR.x, y0 + 0.5, -266.5], [s > 0 ? DOOR.x : -DOOR.x + 0.1, DOOR.y1 - 0.5, -265.5]);
-  }
-  box(darkSteel, [-DOOR.x - 1.5, DOOR.y1, DOOR.zFront], [DOOR.x + 1.5, DOOR.y1 + 1.5, z0]);
-  box(steel, [-DOOR.x - 2.6, DOOR.y1, z0 - 0.4], [DOOR.x + 2.6, DOOR.y1 + 2, z0 + 1.2]);
-  box(emitter, [-DOOR.x, DOOR.y1 - 0.1, -266.5], [DOOR.x, DOOR.y1, -265.5]);
-  box(floorMat, [-DOOR.x, y0 - 1, DOOR.zFront - 0.5], [DOOR.x, y0, z0], 24);
-  // Lichtkante am Boden des Ausgangs (in der Vorlage ein heller Streifen an der Schwelle)
-  box(guide, [-DOOR.x, y0, -266.9], [DOOR.x, y0 + 0.08, -266.5]);
+  const zFlat = hz * (1 - cham);
+  const yFlat = hy * (1 - cham);
 
-  // ----- Boden: Rollbahnen mit Gitterrinnen, gelbe Linien, Leitlichter -----
-  const laneZ0 = z0 - 4, laneZ1 = -100;
-  for (const x of [0, -12, 12, -24, 24]) {
-    box(grate, [x - 1.3, y0, laneZ0], [x + 1.3, y0 + 0.06, laneZ1], 2.6);
-  }
-  // Breite Gitterrinnen am Rand der Hauptbahn wie in der Vorlage
-  for (const s of [-1, 1]) box(grate, [s * 6.6 - 1.6, y0, laneZ0], [s * 6.6 + 1.6, y0 + 0.06, laneZ1], 3.2);
-  // Gelbe Begrenzungslinien der Rollbahnen
-  for (const x of [-30, -18, -9, 9, 18, 30]) box(lineMat, [x - 0.22, y0, laneZ0], [x + 0.22, y0 + 0.07, laneZ1]);
-  // Gestrichelte Mittellinien zwischen den Bahnen
-  for (const x of [-6, 6]) {
-    for (let z = laneZ0 + 2; z < laneZ1; z += 9) box(lineMat, [x * 3.5 - 0.16, y0, z], [x * 3.5 + 0.16, y0 + 0.07, z + 4.5]);
-  }
-  // Leitlichter der Hauptbahn
-  for (let z = laneZ0; z <= laneZ1; z += 8) box(guide, [-0.35, y0 + 0.06, z - 1.2], [0.35, y0 + 0.12, z + 1.2]);
-  // Querlinie (Haltelinie) vor dem Ausgang
-  box(lineMat, [-DOOR.x + 2, y0, z0 + 5], [DOOR.x - 2, y0 + 0.07, z0 + 5.6]);
+  // ----- Achteckiger Tunnel -----
+  // Boden und Decke (gerade Abschnitte)
+  box(floorMat, [xIn, y0 - 1.1, zc - zFlat], [xOut, y0, zc + zFlat], 18);
+  box(wall, [xIn, y1, zc - zFlat], [xOut, y1 + 1.3, zc + zFlat], 16);
+  // Seitenwände
+  box(wall, [xIn, yc - yFlat, z1], [xOut, yc + yFlat, z1 + 1.3], 14);
+  box(wall, [xIn, yc - yFlat, z0 - 1.3], [xOut, yc + yFlat, z0], 14);
+  // Abgeschrägte Ecken
+  const cz = hz * (1 - cham * 0.45);
+  const cy = hy * (1 - cham * 0.45);
+  chamferWall(darkSteel, yc + cy, zc + cz, 7.2);
+  chamferWall(darkSteel, yc + cy, zc - cz, 7.2);
+  chamferWall(darkSteel, yc - cy, zc + cz, 7.2);
+  chamferWall(darkSteel, yc - cy, zc - cz, 7.2);
 
-  // ----- Abstellplätze: Rechtecke in gelb -----
-  const parked = [];
-  for (const x of [-48, -37, 37, 48]) for (const z of [-240, -205, -170, -135, -100]) parked.push([x, z]);
-  for (const [x, z] of parked) {
-    const hw = 5, hl = 6.5;
-    box(lineMat, [x - hw, y0, z - hl], [x + hw, y0 + 0.07, z - hl + 0.35]);
-    box(lineMat, [x - hw, y0, z + hl - 0.35], [x + hw, y0 + 0.07, z + hl]);
-    box(lineMat, [x - hw, y0, z - hl], [x - hw + 0.35, y0 + 0.07, z + hl]);
-    box(lineMat, [x + hw - 0.35, y0, z - hl], [x + hw, y0 + 0.07, z + hl]);
+  // Rückwand (Schott hinter der Staffel)
+  box(darkSteel, [x0, y0, z0], [x0 + 1.4, y1, z1]);
+  box(steel, [x0 + 1.4, yc - 6, zc - 10], [x0 + 1.7, yc + 8, zc + 10]);
+  box(hazard, [x0 + 1.45, y0, zc - zFlat], [x0 + 1.7, y0 + 1.4, zc + zFlat], 2.4);
+
+  // Rippen wie die Spanten im Korridor der Vorlage, alle paar Meter
+  for (let x = xIn + 8; x < xOut - 4; x += 16) {
+    box(darkSteel, [x - 0.7, y1 - 1.5, zc - zFlat], [x + 0.7, y1 + 0.3, zc + zFlat]);
+    box(darkSteel, [x - 0.7, y0 - 0.2, zc - zFlat], [x + 0.7, y0 + 1.6, zc + zFlat]);
+    box(darkSteel, [x - 0.55, yc - yFlat, z1 - 0.2], [x + 0.55, yc + yFlat, z1 + 0.5]);
+    box(darkSteel, [x - 0.55, yc - yFlat, z0 - 0.5], [x + 0.55, yc + yFlat, z0 + 0.2]);
+    box(yellow, [x - 1.5, y1 - 0.35, zc - 8], [x + 1.5, y1 - 0.05, zc + 8]);
   }
 
-  // ----- Seitenwände: Stützpfeiler, Tore, Galerie -----
-  const bay = 18;
-  for (const s of [-1, 1]) {
-    const xw = s * HX;
-    for (let z = z0 + 6; z <= z1 - 4; z += bay) {
-      // I-Profil-Pfeiler mit Fuß und Kopfstrebe
-      box(darkSteel, [Math.min(xw, xw - s * 3.2), y0, z - 0.35], [Math.max(xw, xw - s * 3.2), y1, z + 0.35]);
-      box(steel, [Math.min(xw, xw - s * 3.2), y0, z - 1.4], [Math.max(xw, xw - s * 3.2), y1, z - 0.9]);
-      box(steel, [Math.min(xw, xw - s * 3.2), y0, z + 0.9], [Math.max(xw, xw - s * 3.2), y1, z + 1.4]);
-      box(darkSteel, [Math.min(xw, xw - s * 4), y0, z - 1.8], [Math.max(xw, xw - s * 4), y0 + 1.2, z + 1.8]);
-    }
-    // Große Seitentore (jedes zweite Feld) mit Rahmen und Warnstreifen
-    for (let z = z0 + 6 + bay / 2; z < z1 - bay / 2; z += bay * 2) {
-      const xi = xw - s * 0.5;
-      box(darkSteel, [Math.min(xi, xi - s * 0.6), y0, z - 6], [Math.max(xi, xi - s * 0.6), y0 + 14, z + 6]);
-      box(wall, [Math.min(xi - s * 0.6, xi - s * 0.9), y0, z - 5.2], [Math.max(xi - s * 0.6, xi - s * 0.9), y0 + 13.2, z + 5.2], 6);
-      box(steel, [Math.min(xi - s * 0.9, xi - s * 1.1), y0, z - 0.15], [Math.max(xi - s * 0.9, xi - s * 1.1), y0 + 13.2, z + 0.15]);
-      box(hazard, [Math.min(xi - s * 0.9, xi - s * 1.2), y0, z - 5.2], [Math.max(xi - s * 0.9, xi - s * 1.2), y0 + 1.2, z + 5.2], 2.4);
-      box(lamp, [Math.min(xi - s * 0.6, xi - s * 1.0), y0 + 14.4, z - 0.8], [Math.max(xi - s * 0.6, xi - s * 1.0), y0 + 15, z + 0.8]);
-    }
-    // Galerie mit Geländer auf halber Höhe
-    const gy = y0 + 17;
-    const xi = xw - s * 4.5;
-    box(darkSteel, [Math.min(xw, xi), gy - 0.6, z0 + 2], [Math.max(xw, xi), gy, z1 - 2]);
-    box(steel, [Math.min(xi, xi + s * 0.2), gy + 2.1, z0 + 2], [Math.max(xi, xi + s * 0.2), gy + 2.35, z1 - 2]);
-    box(steel, [Math.min(xi, xi + s * 0.2), gy + 1.1, z0 + 2], [Math.max(xi, xi + s * 0.2), gy + 1.25, z1 - 2]);
-    for (let z = z0 + 3; z < z1 - 2; z += 3) box(steel, [Math.min(xi, xi + s * 0.2), gy, z], [Math.max(xi, xi + s * 0.2), gy + 2.35, z + 0.2]);
-    // Fensterband der Leitstände über der Galerie
-    for (let z = z0 + 24; z < z1 - 10; z += 36) box(windowMat, [Math.min(xw, xw - s * 0.3), gy + 3.5, z - 5], [Math.max(xw, xw - s * 0.3), gy + 5.5, z + 5]);
+  // ----- Boden: Leitlinien in Flugrichtung, Gitter, Schwelle -----
+  box(grate, [xIn, y0, zc - 2.2], [xOut, y0 + 0.08, zc + 2.2], 2.6);
+  for (const z of [zc - 9, zc + 9]) box(lineMat, [xIn, y0, z - 0.22], [xOut - 2, y0 + 0.09, z + 0.22]);
+  for (let x = xIn + 3; x < xOut - 6; x += 10) box(lineMat, [x, y0, zc - 0.18], [x + 5, y0 + 0.1, zc + 0.18]);
+  for (let x = xIn + 2; x < xOut; x += 9) box(guide, [x, y0 + 0.08, zc - 0.45], [x + 2.2, y0 + 0.16, zc + 0.45]);
+  // Haltelinie vor dem Kraftfeld
+  box(lineMat, [DOOR.x - 6, y0, zc - zFlat + 1], [DOOR.x - 5.2, y0 + 0.1, zc + zFlat - 1]);
+  box(hazard, [DOOR.x - 2.2, y0, z0 + 1], [DOOR.x - 1.2, y0 + 1.1, z1 - 1], 2.2);
+
+  // Feldprojektoren in der Laibung
+  box(emitter, [DOOR.x - 0.4, y0 + 0.4, z0 + 0.4], [DOOR.x + 0.3, y1 - 0.4, z0 + 1.1]);
+  box(emitter, [DOOR.x - 0.4, y0 + 0.4, z1 - 1.1], [DOOR.x + 0.3, y1 - 0.4, z1 - 0.4]);
+  box(emitter, [DOOR.x - 0.4, y1 - 0.7, zc - zFlat], [DOOR.x + 0.3, y1 - 0.15, zc + zFlat]);
+  box(steel, [DOOR.x - 1.6, y0, z0], [DOOR.x + 1.2, y0 + 1.6, z1]);
+  box(steel, [DOOR.x - 1.6, y1 - 1.6, z0], [DOOR.x + 1.2, y1, z1]);
+
+  // Deckenlichter
+  for (let x = xIn + 6; x < xOut - 2; x += 11) {
+    box(lamp, [x - 1.4, y1 - 0.45, zc - 6], [x + 1.4, y1 - 0.08, zc - 3.2]);
+    box(lamp, [x - 1.4, y1 - 0.45, zc + 3.2], [x + 1.4, y1 - 0.08, zc + 6]);
   }
 
-  // ----- Rückwand: großes Schott mit Warnstreifen und Leitstand -----
-  box(darkSteel, [-26, y0, z1 - 0.6], [26, y0 + 20, z1]);
-  box(wall, [-24, y0, z1 - 1], [-0.2, y0 + 18, z1 - 0.6], 6);
-  box(wall, [0.2, y0, z1 - 1], [24, y0 + 18, z1 - 0.6], 6);
-  box(hazard, [-24, y0 + 18, z1 - 1.05], [24, y0 + 19.2, z1 - 0.6], 2.4);
-  box(windowMat, [-16, y0 + 22, z1 - 0.4], [16, y0 + 25, z1 - 0.1]);
-
-  // ----- Decke: Fachwerkträger, Längsträger, Lichtraster -----
-  for (let z = z0 + 6; z <= z1 - 4; z += bay) {
-    box(darkSteel, [-HX, y1 - 1.8, z - 0.7], [HX, y1, z + 0.7]);
-    box(steel, [-HX, y1 - 2.4, z - 0.9], [HX, y1 - 1.8, z + 0.9]);
-  }
-  for (const x of [-30, 0, 30]) box(darkSteel, [x - 0.8, y1 - 1.6, z0], [x + 0.8, y1, z1]);
-  for (const x of [-46, -38, -22, -14, -6, 6, 14, 22, 38, 46]) {
-    for (let z = z0 + 10; z < z1 - 4; z += 9) box(lamp, [x - 1.3, y1 - 0.35, z - 0.45], [x + 1.3, y1 - 0.05, z + 0.45]);
-  }
-
-  // ----- Gelber Portalkran (Laufschienen an den Wänden, Brückenträger quer durch die Halle) -----
-  for (const s of [-1, 1]) box(darkSteel, [s > 0 ? HX - 3 : -HX, y1 - 4.4, z0 + 2], [s > 0 ? HX : -HX + 3, y1 - 3.6, z1 - 2]);
-  for (const zc of [-215, -128]) {
-    box(yellow, [-HX + 0.5, y1 - 6.2, zc - 1.4], [HX - 0.5, y1 - 4.4, zc + 1.4]);
-    box(yellow, [-HX + 0.5, y1 - 6.6, zc - 1.6], [HX - 0.5, y1 - 6.2, zc + 1.6]);
-    for (const s of [-1, 1]) box(yellow, [s > 0 ? HX - 3.5 : -HX + 0.5, y1 - 5.6, zc - 3.5], [s > 0 ? HX - 0.5 : -HX + 3.5, y1 - 3.6, zc + 3.5]);
-    // Laufkatze mit Seilen
-    const tx = zc === -215 ? -18 : 22;
-    box(yellow, [tx - 2.5, y1 - 7.8, zc - 2], [tx + 2.5, y1 - 6.6, zc + 2]);
-    box(darkSteel, [tx - 0.08, y1 - 14, zc - 0.5], [tx + 0.08, y1 - 7.8, zc - 0.34]);
-    box(darkSteel, [tx - 0.08, y1 - 14, zc + 0.34], [tx + 0.08, y1 - 7.8, zc + 0.5]);
-    box(darkSteel, [tx - 1, y1 - 14.6, zc - 0.8], [tx + 1, y1 - 14, zc + 0.8]);
-  }
-
-  // ----- Kisten und Gerät am Rand (wie die gelbe Kiste am Ausgang der Vorlage) -----
-  for (const [x, z, w, d, h] of [[52, -252, 2.4, 2.4, 1.8], [50.5, -252.5, 1.6, 1.6, 1.2], [-52, -112, 2.6, 2.2, 1.6], [53, -150, 1.8, 4, 1.4], [-53, -188, 2, 2, 2.2]]) {
-    box(yellow, [x - w / 2, y0, z - d / 2], [x + w / 2, y0 + h, z + d / 2]);
-    box(darkSteel, [x - w / 2 - 0.05, y0 + h * 0.45, z - d / 2 - 0.05], [x + w / 2 + 0.05, y0 + h * 0.55, z + d / 2 + 0.05]);
-  }
+  // Gelbe Laufkatze / Kranstück unter der Decke (wie die Traverse im Korridor)
+  box(yellow, [xIn + 18, y1 - 3.2, zc - 1.3], [xOut - 10, y1 - 2.2, zc + 1.3]);
+  box(darkSteel, [-12, y1 - 5.4, zc - 1.6], [-8, y1 - 3.2, zc + 1.6]);
 
   for (const [mat, geos] of buckets) {
     if (mat.isMeshStandardMaterial) noSun(mat);
     g.add(new THREE.Mesh(mergeGeometries(geos, false), mat));
   }
 
-  // ----- Abgestellte Jäger (Instanzen: wenige Zeichenaufrufe) -----
+  // ----- Geparkte Jäger an beiden Wänden, Nase zum Ausgang (+X) -----
   const sc = 1 / CONFIG.scale.carrier;
-  const gy = y0 + GEAR_HEIGHT * sc;
+  const gy = y0 + GEAR_HEIGHT * sc + 0.15;
+  const parked = [];
+  for (const z of [zc - hz + 8.5, zc + hz - 8.5]) {
+    for (let x = xIn + 14; x < DOOR.x - 18; x += 22) parked.push([x, z]);
+  }
   const tpl = buildPlayerShip('wing');
   tpl.userData.setFoil(0);
   tpl.userData.setGear(1);
@@ -368,20 +321,20 @@ export function buildHangar() {
   tpl.traverse((o) => {
     if (!o.isMesh) return;
     let vis = true;
-    for (let p = o; p; p = p.parent) if (!p.visible) vis = false;
+    for (let n = o; n; n = n.parent) if (!n.visible) vis = false;
     if (vis) parts.push(o);
   });
   const slot = new THREE.Matrix4();
   const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0));
   const r = rng(19);
   for (const o of parts) {
     if (o.material.isMeshStandardMaterial) noSun(o.material);
     const im = new THREE.InstancedMesh(o.geometry, o.material, parked.length);
     parked.forEach(([x, z], i) => {
-      // leicht unterschiedliche Ausrichtung, Nase zum Ausgang (−Z)
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (r() - 0.5) * 0.06);
-      slot.compose(new THREE.Vector3(x, gy, z), q, new THREE.Vector3(sc, sc, sc));
+      const qq = q.clone();
+      qq.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (r() - 0.5) * 0.05));
+      slot.compose(new THREE.Vector3(x, gy, z), qq, new THREE.Vector3(sc, sc, sc));
       im.setMatrixAt(i, m.multiplyMatrices(slot, o.matrixWorld));
     });
     im.instanceMatrix.needsUpdate = true;
@@ -389,25 +342,36 @@ export function buildHangar() {
     g.add(im);
   }
 
-  // ----- Kraftfeld -----
+  // ----- Kraftfeld in der Startbucht (Y/Z-Ebene) -----
   const ffMat = forceFieldMaterial();
-  const ff = new THREE.Mesh(new THREE.PlaneGeometry(DOOR.x * 2, DOOR.y1 - y0), ffMat);
-  ff.position.set(0, (DOOR.y1 + y0) / 2, -266);
+  ffMat.uniforms.size.value.set((z1 - z0) * 1.6, (y1 - y0) * 1.6);
+  const ffShape = new THREE.Shape();
+  const oct = [
+    [-hz * (1 - cham), hy], [hz * (1 - cham), hy], [hz, hy * (1 - cham)], [hz, -hy * (1 - cham)],
+    [hz * (1 - cham), -hy], [-hz * (1 - cham), -hy], [-hz, -hy * (1 - cham)], [-hz, hy * (1 - cham)],
+  ];
+  oct.forEach(([z, y], i) => (i ? ffShape.lineTo(z, y) : ffShape.moveTo(z, y)));
+  ffShape.closePath();
+  const ff = new THREE.Mesh(new THREE.ShapeGeometry(ffShape), ffMat);
+  // Shape liegt in XY; X der Form ist die Schiff-Z-Achse, Y bleibt Y. Drehen, damit die Fläche nach +X zeigt.
+  ff.geometry.rotateY(Math.PI / 2);
+  ff.position.set(DOOR.x, yc, zc);
   ff.renderOrder = 5;
   g.add(ff);
   const emitterBase = emitter.color.clone();
 
-  // Hallenlicht
-  const light = new THREE.PointLight(0xdfeaff, 1.7, 320, 0.7);
-  light.position.set(0, y1 - 3, -170);
+  const light = new THREE.PointLight(0xdfeaff, 2.2, 280, 0.7);
+  light.position.set((xIn + DOOR.x) / 2, y1 - 3, zc);
   g.add(light);
+  const light2 = new THREE.PointLight(0xdfeaff, 1.4, 180, 0.8);
+  light2.position.set(DOOR.x - 12, yc, zc);
+  g.add(light2);
 
   g.userData = {
     parkedCount: parked.length,
     floorY: y0,
     forceField: {
       mesh: ff,
-      // Zustand setzen: level 0 … 1, flicker 0 … 1, t = Zeit
       set(level, flicker, t) {
         ffMat.uniforms.level.value = level;
         ffMat.uniforms.flicker.value = flicker;
@@ -419,4 +383,3 @@ export function buildHangar() {
   };
   return g;
 }
-

@@ -185,7 +185,7 @@ export class Particles {
 // Weiche, graublaue Wolken (normale Mischung, nicht leuchtend): wirbeln am Hangarausgang auf, wenn ein Jäger
 // tief über den Boden hinausschießt (wie der Dunst in templates/Jet_Starting.mp4).
 export class Dust {
-  constructor(scene, max = 100) {
+  constructor(scene, max = 180) {
     this.scene = scene;
     this.items = [];
     const tex = glowTexture();
@@ -198,7 +198,7 @@ export class Dust {
     this.next = 0;
   }
 
-  puff(pos, vel, size = 8, life = 2.2) {
+  puff(pos, vel, size = 8, life = 2.2, color = 0xa4b2c2, opacity = 0.32) {
     const it = this.items[this.next];
     this.next = (this.next + 1) % this.items.length;
     it.s.position.copy(pos);
@@ -206,6 +206,8 @@ export class Dust {
     it.life = it.max = life * (0.8 + Math.random() * 0.4);
     it.size = size * (0.7 + Math.random() * 0.6);
     it.grow = 1.6 + Math.random() * 1.2;
+    it.peak = opacity;
+    it.s.material.color.set(color);
     it.s.material.rotation = Math.random() * Math.PI * 2;
     it.s.visible = true;
   }
@@ -223,7 +225,7 @@ export class Dust {
       it.s.position.addScaledVector(it.vel, dt);
       it.s.scale.setScalar(it.size * (1 + a * it.grow));
       // schnell einblenden, langsam verwehen
-      it.s.material.opacity = 0.32 * Math.min(1, a * 6) * (1 - a);
+      it.s.material.opacity = (it.peak || 0.32) * Math.min(1, a * 6) * (1 - a);
     }
   }
 

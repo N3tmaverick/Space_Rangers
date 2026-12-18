@@ -17,6 +17,19 @@ function boot() {
 
   // Für Tests/Debugging erreichbar
   window.__spaceRangers = { game, ui, input, audio, settings };
+  window.__controlsTest = {
+    getYaw() {
+      const f = game.player.forward();
+      return Math.atan2(-f.x, -f.z);
+    },
+    getSpeed() {
+      return game.player.speed || 0;
+    },
+    setKeys(codes) {
+      input.keysDown.clear();
+      for (const c of codes || []) input.keysDown.add(c);
+    },
+  };
 
   let last = performance.now();
   function frame(now) {
