@@ -337,28 +337,29 @@ export class Debris {
 }
 
 // ---------- Laserbolzen (Pool) ----------
-// Dicke, weithin lesbare Bolzen (Vorbild: die fetten Schüsse in Star Wars: Squadrons):
-// weicher Leuchthof, farbige Hülle, überstrahlter weißer Kern. Maße in Metern.
+// Dicke, weithin lesbare Bolzen (Vorbild: die fetten Schüsse in Star Wars: Squadrons).
+// Von hinten (eigene Schüsse) zählt der leuchtende Querschnitt, von der Seite die Länge.
 // Jäger nutzen Skala 1. Geschütztürme und Zerstörer-Hauptgeschütze skalieren das Mesh.
 export class LaserPool {
   constructor(scene, color, max = 300) {
     this.items = [];
-    const geo = new THREE.CylinderGeometry(1.35, 1.35, 24, 10);
+    const geo = new THREE.CylinderGeometry(2.6, 2.6, 34, 12);
     geo.rotateX(Math.PI / 2);
-    const coreGeo = new THREE.CylinderGeometry(0.5, 0.5, 21, 8);
+    const coreGeo = new THREE.CylinderGeometry(1.05, 1.05, 30, 8);
     coreGeo.rotateX(Math.PI / 2);
-    const haloGeo = new THREE.CylinderGeometry(2.7, 2.7, 28, 10);
+    const haloGeo = new THREE.CylinderGeometry(5.2, 4.2, 40, 12);
     haloGeo.rotateX(Math.PI / 2);
+    const faceGeo = new THREE.PlaneGeometry(16, 16);
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
     const coreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(3.2, 3.2, 3.2),
+      color: new THREE.Color(4, 4, 4),
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -366,18 +367,31 @@ export class LaserPool {
     const haloMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.4,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const faceMat = new THREE.MeshBasicMaterial({
+      map: glowTexture(),
+      color,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
     });
     for (let i = 0; i < max; i++) {
       const m = new THREE.Mesh(geo, mat);
       m.add(new THREE.Mesh(haloGeo, haloMat));
       m.add(new THREE.Mesh(coreGeo, coreMat));
-      const glow = glowSprite(color, 7.5);
+      const face = new THREE.Mesh(faceGeo, faceMat);
+      m.add(face);
+      const glow = glowSprite(color, 18);
       glow.material.toneMapped = false;
-      glow.material.opacity = 0.9;
+      glow.material.opacity = 0.85;
       m.add(glow);
       m.visible = false;
       m.frustumCulled = false;

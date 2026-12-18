@@ -95,13 +95,13 @@ export class Game {
     this.enemyLasers = new LaserPool(this.scene, 0xff3020, 220);
     this.turretLasers = new LaserPool(this.scene, 0xff5a20, 120);
     // Dicker als Jägerlaser, aber nicht mehr das alte 2,2-fache auf 18-cm-Bolzen.
-    for (const it of this.turretLasers.items) it.mesh.scale.set(1.7, 1.7, 1.25);
+    for (const it of this.turretLasers.items) it.mesh.scale.set(1.15, 1.15, 1.2);
     // Schwere Geschosse der Zerstörer-Hauptgeschütze: dick, mit Leuchthof, auch auf Kilometer sichtbar.
     // Basis-Bolzen sind jetzt ~7× dicker; die Skala hält die alte Weltgröße (plus etwas mehr Leuchthof).
     this.heavyShots = new LaserPool(this.scene, 0xff6a20, 60);
     for (const it of this.heavyShots.items) {
-      it.mesh.scale.set(1.55, 1.55, 2.15);
-      const halo = glowSprite(0xff8a40, 46);
+      it.mesh.scale.set(1.05, 1.05, 1.45);
+      const halo = glowSprite(0xff8a40, 70);
       halo.material.toneMapped = false;
       it.mesh.add(halo);
     }
