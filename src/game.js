@@ -44,11 +44,25 @@ export class Game {
     this.time = 0;
     this.cameraMode = 'chase';
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      alpha: false,
+      preserveDrawingBuffer: false,
+    });
+    // Volle Retina-Auflösung plus Bloom macht den Start ruckelig und überstrahlt die Halle.
+    const fitRatio = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+      const edge = Math.max(window.innerWidth, window.innerHeight);
+      return edge * dpr > 1440 ? 1440 / edge : dpr;
+    };
+    this._fitRatio = fitRatio;
+    this.renderer.setPixelRatio(fitRatio());
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setClearColor(0x02030a, 1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x02030a);
@@ -59,12 +73,12 @@ export class Game {
     // Weiche Umgebungsreflexionen für metallische/lackierte Oberflächen
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.35;
+    this.scene.environmentIntensity = 0.22;
     pmrem.dispose();
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.45, 0.92);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.28, 0.92);
     this.composer.addPass(this.bloom);
     // Boost: radiale Bewegungsunschärfe – die Sterne um einen herum verschwimmen
     this.zoomBlur = new ShaderPass(ZoomBlurShader);
@@ -128,6 +142,7 @@ export class Game {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this._fitRatio());
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
   }
@@ -214,6 +229,7 @@ export class Game {
       this.incoming.push({ kind: 'cruiser', obj: c, at: C.arrivals[i] ?? 15 + 45 * i });
     }
     this.precompile();
+    this.pristine = true;
   }
 
   // Shader der später eintreffenden Schiffe vorab übersetzen (kein Ruckler beim Austritt aus dem Subraum)
@@ -294,7 +310,18 @@ export class Game {
   }
 
   newGame() {
-    this.buildWorld();
+    // Die Welt steht nach dem Laden schon. Ein zweiter Aufbau beim Klick auf Start hat den
+    // Bildschirm eingefroren (und dabei weiß aufblitzen lassen). Nur nach einem Einsatz neu bauen.
+    if (!this.pristine) {
+      const el = document.getElementById('loading');
+      if (el) {
+        el.textContent = 'Neuer Einsatz…';
+        el.classList.remove('hidden');
+      }
+      this.buildWorld();
+      if (el) el.classList.add('hidden');
+    }
+    this.pristine = false;
     this.player.lives = CONFIG.player.lives;
     this.player.score = 0;
     this.kills = { fighters: 0, turrets: 0, cruisers: 0, subsystems: 0, squad: 0, carriersLost: 0 };
@@ -354,7 +381,40 @@ export class Game {
     this.player.mesh.updateMatrixWorld(true);
     this.enemyHangar = null;
     this.respawnTimer = 0;
+    this.setInsideHangarView(this.playerInOwnHangar ? this.playerHangar : null);
     this.snapCamera();
+  }
+
+  // Im Korridor den schweren Rumpf ausblenden. Er liegt vor der Kamera, füllt das Bild
+  // und wirft die Pixel erst im Shader weg – das war der weiße/schwarze Start und der Ruckler.
+  setInsideHangarView(carrier) {
+    if (this._insideCarrier === carrier) return;
+    const apply = (k, inside) => {
+      if (!k || !k.group) return;
+      k.group.traverse((o) => {
+        if (!o.isMesh) return;
+        let p = o.parent;
+        let inHangar = false;
+        while (p) {
+          if (p.name === 'hangar') { inHangar = true; break; }
+          p = p.parent;
+        }
+        if (inHangar) {
+          if (!(o.material && o.material.transparent)) o.renderOrder = inside ? -1 : 0;
+          return;
+        }
+        if (inside) {
+          if (o.userData.visBeforeInterior === undefined) o.userData.visBeforeInterior = o.visible;
+          o.visible = false;
+        } else if (o.userData.visBeforeInterior !== undefined) {
+          o.visible = o.userData.visBeforeInterior;
+          delete o.userData.visBeforeInterior;
+        }
+      });
+    };
+    apply(this._insideCarrier, false);
+    this._insideCarrier = carrier || null;
+    apply(this._insideCarrier, true);
   }
 
   // ---------- Waffen ----------
@@ -1260,6 +1320,7 @@ export class Game {
         if (this.enemyHangar.reactor.alive) p.target = this.enemyHangar.reactor;
       }
       if (!this.enemyHangar && p.target && p.target.type === 'reactor') p.target = null;
+      this.setInsideHangarView(this.playerInOwnHangar ? this.playerHangar : null);
 
       // Waffen
       p.laserCd -= dt;

@@ -23,7 +23,7 @@ function canvasTex(w, h, draw, srgb = true) {
   const t = new THREE.CanvasTexture(el);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 4;
   return t;
 }
 
@@ -163,8 +163,8 @@ function forceFieldMaterial() {
         float edge = pow(max(abs(vUv.x - 0.5) * 2.0, abs(vUv.y - 0.5) * 2.0), 6.0);
         float a = 0.03 + cells * (0.09 + 0.14 * wave) + scan * 0.4 + edge * 0.3;
         float l = level * (1.0 - flicker * step(0.5, fract(sin(floor(time * 30.0)) * 43758.5)));
-        vec3 col = mix(vec3(0.25, 0.6, 1.0), vec3(0.75, 0.95, 1.0), cells * wave + edge * 0.5);
-        gl_FragColor = vec4(col * a * l, 1.0);
+        vec3 col = mix(vec3(0.2, 0.5, 0.85), vec3(0.55, 0.8, 1.0), cells * wave + edge * 0.5);
+        gl_FragColor = vec4(col * a * l * 0.7, 1.0);
       }`,
     transparent: true,
     depthWrite: false,
@@ -202,17 +202,25 @@ export function buildHangar() {
   const xIn = x0 + 1.2;
   const xOut = DOOR.x + 6;
 
-  const wall = new THREE.MeshStandardMaterial({ color: 0xc4cad1, map: wallTexture(), metalness: 0.5, roughness: 0.55 });
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0xd0d5da, map: floorTexture(), metalness: 0.55, roughness: 0.55 });
-  const grate = new THREE.MeshStandardMaterial({ color: 0xffffff, map: grateTexture(), metalness: 0.6, roughness: 0.5 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x59616b, metalness: 0.7, roughness: 0.4 });
-  const darkSteel = new THREE.MeshStandardMaterial({ color: 0x343a42, metalness: 0.7, roughness: 0.45 });
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xd9a020, emissive: 0x2a1c00, metalness: 0.35, roughness: 0.45 });
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xe8b02a, emissive: 0x3a2800, metalness: 0.1, roughness: 0.6 });
-  const hazard = new THREE.MeshStandardMaterial({ color: 0xffffff, map: hazardTexture(), metalness: 0.2, roughness: 0.6 });
-  const lamp = new THREE.MeshBasicMaterial({ color: 0xf6f9ff });
-  const guide = new THREE.MeshBasicMaterial({ color: 0x8fd8ff });
-  const emitter = new THREE.MeshBasicMaterial({ color: 0x9fe2ff });
+  // Unbeleuchtet und beidseitig: von innen sind die Rückseiten der Kästen sonst unsichtbar
+  // (schwarzes Loch), Punktlichter haben die Halle je nach GPU weiß oder schwarz gemacht.
+  // Die Werte sind linear und bleiben unter der Bloom-Schwelle.
+  const basic = (r, g, b, map) => {
+    const m = new THREE.MeshBasicMaterial({ map: map || null, side: THREE.DoubleSide });
+    m.color.setRGB(r, g, b);
+    return m;
+  };
+  const wall = basic(1.35, 1.4, 1.48, wallTexture());
+  const floorMat = basic(1.05, 1.08, 1.14, floorTexture());
+  const grate = basic(0.9, 0.92, 0.96, grateTexture());
+  const steel = basic(0.34, 0.37, 0.4);
+  const darkSteel = basic(0.16, 0.17, 0.19);
+  const yellow = basic(0.78, 0.46, 0.08);
+  const lineMat = basic(0.82, 0.52, 0.09);
+  const hazard = basic(1.05, 1.05, 1.05, hazardTexture());
+  const lamp = basic(0.62, 0.68, 0.74);
+  const guide = basic(0.2, 0.62, 0.78);
+  const emitter = basic(0.28, 0.7, 0.9);
 
   const buckets = new Map();
   const put = (mat, geo) => {
@@ -302,7 +310,6 @@ export function buildHangar() {
   box(darkSteel, [-12, y1 - 5.4, zc - 1.6], [-8, y1 - 3.2, zc + 1.6]);
 
   for (const [mat, geos] of buckets) {
-    if (mat.isMeshStandardMaterial) noSun(mat);
     g.add(new THREE.Mesh(mergeGeometries(geos, false), mat));
   }
 
@@ -329,7 +336,18 @@ export function buildHangar() {
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0));
   const r = rng(19);
   for (const o of parts) {
-    if (o.material.isMeshStandardMaterial) noSun(o.material);
+    const src = o.material;
+    // Eigene Materialien des geparkten Musters: gleichmäßig sichtbar, ohne Sonnenlicht
+    // durch den Rumpf und ohne die grelle Raum-Umgebung als Spiegel.
+    if (src && src.isMeshStandardMaterial && !src.userData.hangarLit) {
+      src.userData.hangarLit = true;
+      noSun(src);
+      if (src.map && !src.emissiveMap) src.emissiveMap = src.map;
+      src.emissive.setRGB(0.55, 0.6, 0.66);
+      const glow = src.emissiveIntensity || 1;
+      src.emissiveIntensity = glow > 1.3 ? Math.min(glow, 1.15) : Math.max(glow, 0.85);
+      src.envMapIntensity = 0.2;
+    }
     const im = new THREE.InstancedMesh(o.geometry, o.material, parked.length);
     parked.forEach(([x, z], i) => {
       const qq = q.clone();
@@ -341,6 +359,24 @@ export function buildHangar() {
     im.computeBoundingSphere();
     g.add(im);
   }
+
+  // Geschlossene Innenhaut, von innen sichtbar. Die dünnen Kästen allein verschwinden
+  // hinter dem Rumpf bzw. werden vom Nahclip geschluckt; diese Flächen füllen den Blick.
+  const shellMat = basic(0.3, 0.33, 0.36);
+  const shell = (w, h, x, y, z, rx, ry, rz) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), shellMat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.renderOrder = -1;
+    g.add(m);
+  };
+  const midX = (xIn + xOut) / 2;
+  const len = xOut - xIn;
+  shell(len, z1 - z0, midX, y0 + 0.2, zc, -Math.PI / 2, 0, 0);
+  shell(len, z1 - z0, midX, y1 - 0.2, zc, Math.PI / 2, 0, 0);
+  shell(len, y1 - y0, midX, yc, z0 + 0.4, 0, 0, 0);
+  shell(len, y1 - y0, midX, yc, z1 - 0.4, 0, Math.PI, 0);
+  shell(y1 - y0, z1 - z0, x0 + 2, yc, zc, 0, 0, 0);
 
   // ----- Kraftfeld in der Startbucht (Y/Z-Ebene) -----
   const ffMat = forceFieldMaterial();
@@ -359,13 +395,6 @@ export function buildHangar() {
   ff.renderOrder = 5;
   g.add(ff);
   const emitterBase = emitter.color.clone();
-
-  const light = new THREE.PointLight(0xdfeaff, 2.2, 280, 0.7);
-  light.position.set((xIn + DOOR.x) / 2, y1 - 3, zc);
-  g.add(light);
-  const light2 = new THREE.PointLight(0xdfeaff, 1.4, 180, 0.8);
-  light2.position.set(DOOR.x - 12, yc, zc);
-  g.add(light2);
 
   g.userData = {
     parkedCount: parked.length,

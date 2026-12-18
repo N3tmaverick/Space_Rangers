@@ -1134,9 +1134,6 @@ export function buildCarrier() {
         bay.add(ship);
       }
       grp.add(bay);
-      const glowIn = new THREE.PointLight(0x7ec8ff, 0.6, rx * 4, 1.4);
-      glowIn.position.z = -4;
-      grp.add(glowIn);
     }
     bays.add(grp);
   }

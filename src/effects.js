@@ -502,9 +502,9 @@ export function buildSpace(scene) {
 
   scene.add(sky);
 
-  const hemi = new THREE.HemisphereLight(0x9ab8e8, 0x302028, 0.7);
+  const hemi = new THREE.HemisphereLight(0x9ab8e8, 0x302028, 0.45);
   scene.add(hemi);
-  const dir = new THREE.DirectionalLight(0xfff2dd, 2.3);
+  const dir = new THREE.DirectionalLight(0xfff2dd, 1.15);
   dir.position.copy(SUN_POS);
   scene.add(dir);
   // Vom Planeten unten zurückgeworfenes, bläuliches Licht

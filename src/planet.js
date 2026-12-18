@@ -53,7 +53,7 @@ const FRAG = /* glsl */ `
   // fbm mit Detailbegrenzung: Oktaven, die kleiner als ein Pixel wären, entfallen
   float fbm(vec3 p, int oct, float maxFreq) {
     float v = 0.0, a = 0.5, n = 0.0, fr = 1.0;
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < 6; i++) {
       if (i >= oct) break;
       float w = clamp(2.0 - fr / maxFreq, 0.0, 1.0);
       v += a * w * noise(p) + a * (1.0 - w) * 0.5;
@@ -67,7 +67,7 @@ const FRAG = /* glsl */ `
     float maxF = 1.0 / max(footprint, 1e-6);
     vec3 q = n * 2.2;
     vec3 warp = vec3(fbm(q + 3.0, 4, maxF), fbm(q + 7.0, 4, maxF), fbm(q + 11.0, 4, maxF));
-    float e = fbm(q + warp * 1.6, 11, maxF / 2.2);
+    float e = fbm(q + warp * 1.6, 6, maxF / 2.2);
     float moist = fbm(n * 5.0 + 20.0, 6, maxF / 5.0);
     float lat = abs(dot(n, uAxis));
     float sea = 0.53;
@@ -108,7 +108,7 @@ const FRAG = /* glsl */ `
     }
     // Wolken (ziehen langsam)
     vec3 cq = n * 6.0 + vec3(uTime * 0.0008, 0.0, uTime * 0.0005);
-    float c = fbm(cq + fbm(cq * 0.5, 3, maxF / 3.0) * 1.2, 9, maxF / 6.0);
+    float c = fbm(cq + fbm(cq * 0.5, 3, maxF / 3.0) * 1.2, 5, maxF / 6.0);
     float cloud = smoothstep(0.5, 0.72, c);
     vec3 cloudCol = vec3(0.9, 0.92, 0.95) * (max(ndl, 0.0) * 2.4 + 0.003);
     lit = mix(lit * (1.0 - cloud * 0.35), cloudCol, cloud * 0.92);
