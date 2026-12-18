@@ -10,8 +10,8 @@ import { rng } from '../models.js';
 import { buildPlayerShip, GEAR_HEIGHT } from './fighter.js';
 
 // Korridor: Länge entlang +X (Innenwand → durch die Flanke hinaus), Querschnitt in Y/Z.
-// Öffnung deckt sich mit der mittleren Steuerbord-Startbucht (Mitte z = −50, y = −4).
-export const HALL = { x0: -48, x1: 100, y0: -20, y1: 12, z0: -76, z1: -24 };
+// Öffnung deckt sich mit der mittleren Steuerbord-Startbucht (Mitte z = −50, y = −4, Breite 68 wie die Buchten der Vorlage).
+export const HALL = { x0: -48, x1: 100, y0: -20, y1: 12, z0: -84, z1: -16 };
 export const DOOR = { x: 74, y0: HALL.y0, y1: HALL.y1, z0: HALL.z0, z1: HALL.z1 };
 
 // ---------- Texturen ----------
@@ -160,7 +160,7 @@ export function forceFieldMaterial() {
         float wave = 0.5 + 0.5 * sin(r * 0.45 - time * 3.0);
         float scan = smoothstep(0.96, 1.0, sin(vUv.y * 40.0 - time * 6.0)) * 0.25;
         // Ränder leuchten stärker (Feldprojektoren in der Torlaibung)
-        float edge = pow(max(abs(vUv.x - 0.5) * 2.0, abs(vUv.y - 0.5) * 2.0), 6.0);
+        float edge = pow(clamp(max(abs(vUv.x - 0.5) * 2.0, abs(vUv.y - 0.5) * 2.0), 0.0, 1.0), 6.0);
         float a = 0.03 + cells * (0.09 + 0.14 * wave) + scan * 0.4 + edge * 0.3;
         float l = level * (1.0 - flicker * step(0.5, fract(sin(floor(time * 30.0)) * 43758.5)));
         vec3 col = mix(vec3(0.2, 0.5, 0.85), vec3(0.55, 0.8, 1.0), cells * wave + edge * 0.5);
@@ -210,11 +210,11 @@ export function buildHangar() {
     m.color.setRGB(r, g, b);
     return m;
   };
-  const wall = basic(1.35, 1.4, 1.48, wallTexture());
-  const floorMat = basic(1.05, 1.08, 1.14, floorTexture());
-  const grate = basic(0.9, 0.92, 0.96, grateTexture());
-  const steel = basic(0.34, 0.37, 0.4);
-  const darkSteel = basic(0.16, 0.17, 0.19);
+  const wall = basic(0.36, 0.39, 0.46, wallTexture());
+  const floorMat = basic(0.28, 0.3, 0.36, floorTexture());
+  const grate = basic(0.5, 0.52, 0.56, grateTexture());
+  const steel = basic(0.2, 0.22, 0.26);
+  const darkSteel = basic(0.09, 0.1, 0.12);
   const yellow = basic(0.78, 0.46, 0.08);
   const lineMat = basic(0.82, 0.52, 0.09);
   const hazard = basic(1.05, 1.05, 1.05, hazardTexture());
@@ -362,7 +362,7 @@ export function buildHangar() {
 
   // Geschlossene Innenhaut, von innen sichtbar. Die dünnen Kästen allein verschwinden
   // hinter dem Rumpf bzw. werden vom Nahclip geschluckt; diese Flächen füllen den Blick.
-  const shellMat = basic(0.3, 0.33, 0.36);
+  const shellMat = basic(0.12, 0.135, 0.16);
   const shell = (w, h, x, y, z, rx, ry, rz) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), shellMat);
     m.position.set(x, y, z);
@@ -391,6 +391,13 @@ export function buildHangar() {
   const ff = new THREE.Mesh(new THREE.ShapeGeometry(ffShape), ffMat);
   // Shape liegt in XY; X der Form ist die Schiff-Z-Achse, Y bleibt Y. Drehen, damit die Fläche nach +X zeigt.
   ff.geometry.rotateY(Math.PI / 2);
+  // ShapeGeometry-UVs sind Weltkoordinaten (±26 m), das Kraftfeld erwartet 0..1: sonst steigt der Randterm auf
+  // ~1e10, überläuft den HDR-Puffer (Inf) und Bloom macht daraus ein schwarzes bzw. weißes Bild.
+  {
+    const uv = ff.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (2 * hz) + 0.5, uv.getY(i) / (2 * hy) + 0.5);
+    uv.needsUpdate = true;
+  }
   ff.position.set(DOOR.x, yc, zc);
   ff.renderOrder = 5;
   g.add(ff);

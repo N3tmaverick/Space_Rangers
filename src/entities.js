@@ -831,7 +831,10 @@ export class EnemyFighter extends AIShip {
     if (this.mode === 'launch') {
       desired.copy(this.fwd);
       speed = E.speed;
-      if (this.timer <= 0) {
+      // erst ausscheren, wenn der Jäger den Hangartunnel weit genug verlassen hat (lange Halle im Rumpf, Tor in der Kielstirn)
+      const door = this.cruiser.group.userData.hangarDoor;
+      const outZ = door ? this.cruiser.hull.toLocal(this.pos, _v3).z < door.z - 45 : true;
+      if (this.timer <= 0 && (this.timer < -12 || outZ)) {
         this.mode = 'attack';
         if (game.onEnemyLaunched) game.onEnemyLaunched(this);
       }
@@ -2226,6 +2229,8 @@ export class Carrier {
 
   // Wrack: Lichter aus, Rumpf abgedunkelt
   darken() {
+    this.group.userData.baysDark = true;
+    for (const f of this.group.userData.bayFields || []) f.visible = false;
     this.group.traverse((o) => {
       if (o.isPointLight) o.visible = false;
       if (o.isMesh && o.material) {

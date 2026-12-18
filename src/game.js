@@ -1335,6 +1335,7 @@ export class Game {
       }
       this.enemyHangar = null;
       this.setInsideHangarView(this.playerInOwnHangar ? this.playerHangar : null);
+      this.updateReturnHint(dt);
 
       // Waffen
       p.laserCd -= dt;
@@ -1508,6 +1509,25 @@ export class Game {
     } else if (aa < PL.fallZone) {
       this.hud.message('Planetennähe – Atmosphäre ' + Math.round(aa) + ' m unter dir', 1.2, 'warn', 'atmo');
     }
+  }
+
+  // Rückflug-Hinweis: wenig Munition oder angeschlagen und ein eigener Träger in der Nähe → Weg zur offenen Bucht zeigen
+  updateReturnHint(dt) {
+    const p = this.player;
+    this._returnHintCd = (this._returnHintCd || 0) - dt;
+    if (this.playerInOwnHangar || this._returnHintCd > 0 || this.time < 20) return;
+    const weak = p.missiles <= 2 || p.hull < 45;
+    if (!weak) return;
+    let best = null;
+    for (const k of this.carriers) {
+      if (!k.alive || !k.arrived) continue;
+      const d = k.center.distanceTo(p.pos);
+      if (!best || d < best.d) best = { k, d };
+    }
+    if (!best || best.d > 2500) return;
+    this._returnHintCd = 30;
+    this.hud.message('Rückflug: Steuerbordflanke von ' + best.k.name + ', mittlere Bucht – das Kraftfeld öffnet sich beim Anflug (Aufmunitionieren & Reparatur).', 5, 'good');
+    this.radio.say(best.k.radioName + ' Control', ['Blue Leader, the middle starboard bay is open for you. Come on in to rearm.', 'Bay is clear. Bring her in for resupply, Blue Leader.'], { prio: 2, cls: 'control', mood: 'control', key: 'returnHint', cooldown: 60 });
   }
 
   serviceInHangar(dt, entered) {
@@ -1766,6 +1786,31 @@ export class Game {
 
   snapCamera() {
     this.chaseTarget(this.camera.position, this.camera.quaternion);
+    this.keepCameraInHall();
+  }
+
+  // Im Hangar die Verfolgerkamera innerhalb der Halle halten (am Heckschott läge sie sonst hinter der Wand)
+  keepCameraInHall() {
+    const k = this.playerInOwnHangar ? this.playerHangar : null;
+    if (!k || this.cameraMode === 'cockpit') return;
+    const box = k.group.userData.hangar;
+    if (!box) return;
+    const l = k.hull.toLocal(this.camera.position, _v3);
+    const m = 2.5;
+    const minX = box.min.x + m;
+    const y = Math.max(box.min.y + m, Math.min(box.max.y - m, l.y)), z = Math.max(box.min.z + m, Math.min(box.max.z - m, l.z));
+    if (l.x >= minX && y === l.y && z === l.z) return;
+    // Am Heckschott: Abstand zum Jäger verkürzen und die Kamera über ihn heben, sie bleibt im Hallenraum und sieht ihn ganz
+    const pl = k.hull.toLocal(this.player.pos, new THREE.Vector3());
+    const avail = Math.max(0, pl.x - minX);
+    const full = Math.max(0.001, pl.x - l.x);
+    const t = Math.min(1, avail / full);
+    const cam = pl.clone().lerp(l, t);
+    cam.y = Math.min(box.max.y - m, Math.max(l.y, pl.y) + 12 * (1 - t));
+    cam.z = Math.max(box.min.z + m, Math.min(box.max.z - m, cam.z));
+    cam.x = Math.max(minX, cam.x);
+    this.camera.position.copy(cam).applyMatrix4(k.group.matrixWorld);
+    if (t < 1) this.camera.lookAt(this.player.pos);
   }
 
   updateCamera(dt) {
@@ -1780,6 +1825,7 @@ export class Game {
       } else {
         this.camera.position.lerp(tp, 1 - Math.exp(-10 * dt));
         this.camera.quaternion.slerp(tq, 1 - Math.exp(-8 * dt));
+        this.keepCameraInHall();
       }
       // Cockpit: Innenraum (mit eigener Nase) statt Außenmodell; Rumpf, Haube und Flügel werden ausgeblendet
       const inCockpit = this.cameraMode === 'cockpit';

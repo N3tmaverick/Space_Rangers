@@ -9,17 +9,20 @@ import {
   rng, glowMaterial, glowSprite, SE_SEG, seColliders, subtractBox,
 } from '../models.js';
 import { CONFIG } from '../config.js';
-import { buildHangar, HALL as HANGAR } from './hangar.js';
+import { buildHangar, forceFieldMaterial, HALL as HANGAR } from './hangar.js';
 import { GEAR_HEIGHT } from './fighter.js';
 
 // Rumpfflächen, die durch die Hangarhalle laufen, werden dort im Shader ausgespart (die Schalen sind
 // geschlossene Röhren; ohne Aussparung ragten ihre Ober- und Unterseiten als Ebenen in die Halle).
-function clipHall(mat) {
+function clipHall(mat, extra = []) {
   const prev = mat.onBeforeCompile;
   const prevKey = mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey ? mat.customProgramCacheKey : null;
   const m = 0.3;
-  const lo = `vec3(${(HANGAR.x0 + m).toFixed(2)}, ${(HANGAR.y0 + m).toFixed(2)}, ${(HANGAR.z0 + m).toFixed(2)})`;
-  const hi = `vec3(${(HANGAR.x1 - m).toFixed(2)}, ${(HANGAR.y1 - m).toFixed(2)}, ${(HANGAR.z1 - m).toFixed(2)})`;
+  const f = (v) => v.toFixed(2);
+  const vec = (a) => `vec3(${f(a[0])}, ${f(a[1])}, ${f(a[2])})`;
+  // Ausgesparte Quader: Korridor plus der Innenraum jeder geschlossenen Flankenbucht (sonst bleibt die Außenhaut davor)
+  const boxes = [[[HANGAR.x0 + m, HANGAR.y0 + m, HANGAR.z0 + m], [HANGAR.x1 - m, HANGAR.y1 - m, HANGAR.z1 - m]], ...extra];
+  const test = boxes.map(([lo, hi]) => `(all(greaterThan(vHallPos, ${vec(lo)})) && all(lessThan(vHallPos, ${vec(hi)})))`).join(' || ');
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
     sh.vertexShader = sh.vertexShader
@@ -28,9 +31,9 @@ function clipHall(mat) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vHallPos;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-if (all(greaterThan(vHallPos, ${lo})) && all(lessThan(vHallPos, ${hi}))) discard;`);
+if (${test}) discard;`);
   };
-  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '_hallClip';
+  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '_hallClip' + boxes.length;
 }
 
 // ---------- Asymmetrische Superellipsen-Querschnitte ----------
@@ -1063,81 +1066,152 @@ export function buildCarrier() {
   const hangar = buildHangar();
   g.add(hangar);
 
-  // ----- Startbuchten an beiden Flanken (Vorlage Carrier.jpg: drei leuchtende Achtecke je Seite) -----
+  // ----- Startbuchten an beiden Flanken (Vorlage Carrier.jpg: drei leuchtende Buchten je Seite) -----
   // Eigene Meshes, nicht im Hallen-Clip: die offene Bucht sitzt genau im ausgesparten Volumen.
+  // Alles unbeleuchtet (MeshBasic): Innenräume bleiben auch im Schatten des Rumpfs lesbar, blaue Rahmen leuchten (Bloom).
+  const basicMat = (r, gg, bb) => {
+    const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    m.color.setRGB(r, gg, bb);
+    return m;
+  };
   const bayFrameMat = new THREE.MeshStandardMaterial({ color: 0xd5dbe2, metalness: 0.35, roughness: 0.4 });
-  const bayGlowMat = new THREE.MeshBasicMaterial({ color: 0x8fd8ff });
-  const bayGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x102028, metalness: 0.15, roughness: 0.08, transparent: true, opacity: 0.55,
-    emissive: 0x1a6ea8, emissiveIntensity: 0.85,
-  });
-  const bayInnerMat = new THREE.MeshStandardMaterial({ color: 0x1a222c, metalness: 0.5, roughness: 0.55, emissive: 0x0c3a58, emissiveIntensity: 0.4 });
-  const bayShipMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd4, metalness: 0.4, roughness: 0.45 });
-  const bayOct = (rx, ry, hole = 0) => {
-    const s = new THREE.Shape();
+  const bayGlowMat = basicMat(0.3, 1.0, 2.2);
+  const roomFloor = basicMat(0.3, 0.34, 0.42);
+  const roomCeil = basicMat(0.2, 0.24, 0.32);
+  const roomWall = basicMat(0.16, 0.2, 0.28);
+  const roomBack = basicMat(0.09, 0.12, 0.18);
+  const roomLamp = basicMat(1.8, 1.9, 2.1);
+  const roomLine = basicMat(0.8, 0.5, 0.08);
+  const roomShip = basicMat(0.62, 0.67, 0.74);
+  const roomShipDark = basicMat(0.2, 0.22, 0.27);
+  const roomEngine = basicMat(0.4, 1.0, 2.0);
+  // Abgeschrägtes Rechteck (wie der Hallenquerschnitt und die Buchten der Vorlage); Loch = kleinere Form
+  const bayShape = (hw, hh, hole = 0, cham = 0.38) => {
     const pts = (k) => {
-      const out = [];
-      for (let i = 0; i < 8; i++) {
-        const a = Math.PI / 8 + (i * Math.PI) / 4;
-        out.push([Math.cos(a) * rx * k, Math.sin(a) * ry * k]);
-      }
-      return out;
+      const w = hw * k, h = hh * k;
+      return [[-w * (1 - cham), h], [w * (1 - cham), h], [w, h * (1 - cham)], [w, -h * (1 - cham)], [w * (1 - cham), -h], [-w * (1 - cham), -h], [-w, -h * (1 - cham)], [-w, h * (1 - cham)]];
     };
-    pts(1).forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
-    s.closePath();
+    const sh = new THREE.Shape();
+    pts(1).forEach(([x, y], i) => (i ? sh.lineTo(x, y) : sh.moveTo(x, y)));
+    sh.closePath();
     if (hole > 0) {
-      const h = new THREE.Path();
-      pts(hole).forEach(([x, y], i) => (i ? h.lineTo(x, y) : h.moveTo(x, y)));
-      h.closePath();
-      s.holes.push(h);
+      const ph = new THREE.Path();
+      pts(hole).forEach(([x, y], i) => (i ? ph.lineTo(x, y) : ph.moveTo(x, y)));
+      ph.closePath();
+      sh.holes.push(ph);
     }
-    return s;
+    return sh;
+  };
+  // Ring um die Öffnung (hw × hh): außen +out, innen −in
+  const bayRing = (hw, hh, out, inn) => {
+    const sh = bayShape(hw + out, hh + out);
+    const ph = bayShape(hw - inn, hh - inn);
+    sh.holes.push(new THREE.Path(ph.getPoints()));
+    return sh;
+  };
+  // Kraftfeld in der geschlossenen Bucht: gleiches Sechseckfeld wie am Ausgang, UVs auf 0..1 normiert
+  const bayFieldMat = forceFieldMaterial();
+  const bayField = (hw, hh) => {
+    const geo = new THREE.ShapeGeometry(bayShape(hw, hh));
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (2 * hw) + 0.5, uv.getY(i) / (2 * hh) + 0.5);
+    return geo;
+  };
+  // Raum-Quader werden je Material gesammelt und am Ende zu einem Mesh je Material zusammengeführt
+  const roomBuckets = new Map();
+  const box3 = (mat, w, h, d, x, y, z, tf) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    geo.translate(x, y, z);
+    if (tf) geo.applyMatrix4(tf);
+    for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+    if (!roomBuckets.has(mat)) roomBuckets.set(mat, []);
+    roomBuckets.get(mat).push(geo);
+  };
+  // Beleuchteter Innenraum hinter der Bucht (Gruppen-Z zeigt nach außen, Raum liegt bei −Z): Boden, Decke, Wände,
+  // Deckenleuchten, Leitlinie und zwei geparkte Jäger mit der Nase zur Öffnung. gm = Matrix der Buchtgruppe.
+  const bayRoom = (hw, hh, gm) => {
+    const D = 20;
+    const w = hw * 1.04, h = hh * 1.04;
+    const add = (mat, bw, bh, bd, x, y, z, tf) => box3(mat, bw, bh, bd, x, y, z, tf ? gm.clone().multiply(tf) : gm);
+    add(roomFloor, w * 2, 0.5, D, 0, -h, -D / 2);
+    add(roomCeil, w * 2, 0.5, D, 0, h, -D / 2);
+    add(roomWall, 0.5, h * 2, D, -w, 0, -D / 2);
+    add(roomWall, 0.5, h * 2, D, w, 0, -D / 2);
+    add(roomBack, w * 2, h * 2, 0.5, 0, 0, -D);
+    add(roomWall, w * 1.2, h * 0.9, 0.3, 0, -h * 0.1, -D + 0.4);
+    for (const lx of [-w * 0.45, 0, w * 0.45]) add(roomLamp, 3.2, 0.2, D * 0.7, lx, h - 0.4, -D * 0.5);
+    add(roomLine, 0.9, 0.1, D, -w * 0.55, -h + 0.35, -D / 2);
+    add(roomLine, 0.9, 0.1, D, w * 0.55, -h + 0.35, -D / 2);
+    for (const sx of [-w * 0.4, w * 0.38]) {
+      const tf = new THREE.Matrix4().makeTranslation(sx, -h + 2.4, -D * 0.5).scale(new THREE.Vector3(1.45, 1.45, 1.45));
+      add(roomShip, 2.2, 1.6, 11, 0, 0, 0, tf);
+      add(roomShip, 9, 0.25, 3.4, 0, -0.1, 1.2, tf);
+      add(roomShipDark, 2.4, 0.8, 3.2, 0, 0.9, -1.6, tf);
+      add(roomShipDark, 0.3, 1.8, 1.6, -1.8, 0.6, 4.4, tf);
+      add(roomShipDark, 0.3, 1.8, 1.6, 1.8, 0.6, 4.4, tf);
+      add(roomEngine, 1.1, 1.1, 0.4, -0.7, 0, -5.6, tf);
+      add(roomEngine, 1.1, 1.1, 0.4, 0.7, 0, -5.6, tf);
+    }
   };
   const bays = new THREE.Group();
   bays.name = 'launch-bays';
-  // side, z, y, rx, ry, open
+  const bayClips = [];
+  const bayFields = [];
+  // side, z, y, halbe Breite, halbe Höhe, open
   const baySpecs = [
-    [1, -130, -2, 24, 15, false],
-    [1, -50, -4, 26, 16, true],
-    [1, 30, -6, 22, 14, false],
-    [-1, -130, -2, 24, 15, false],
-    [-1, -50, -4, 26, 16, false],
-    [-1, 30, -6, 22, 14, false],
+    [1, -130, -2, 34, 16, false],
+    [1, -50, -4, 34, 16, true],
+    [1, 30, -6, 30, 15, false],
+    [-1, -130, -2, 34, 16, false],
+    [-1, -50, -4, 34, 16, false],
+    [-1, 30, -6, 30, 15, false],
   ];
-  for (const [side, z, y, rx, ry, open] of baySpecs) {
+  for (const [side, z, y, hw, hh, open] of baySpecs) {
     const rm = ringAt(mid, z);
     const skin = seSideX(rm, y);
     const x = side * (skin - 0.4);
     const grp = new THREE.Group();
     grp.position.set(x, y, z);
-    // Form in XY, Extrusion +Z; für die Flanke so drehen, dass +Z nach außen (side * +X) zeigt
-    grp.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    const frame = new THREE.Mesh(new THREE.ExtrudeGeometry(bayOct(rx, ry, 0.78), { depth: 3.2, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.5, bevelSegments: 2 }), bayFrameMat);
+    // Form in XY, Extrusion +Z; für die Flanke so drehen, dass +Z nach außen (side * +X) zeigt.
+    // Die Flanke verjüngt sich nach hinten: Rahmen um den Neigungswinkel mitdrehen, sonst sinkt eine Seite im Rumpf ein.
+    const slope = (seSideX(ringAt(mid, z + hw), y) - seSideX(ringAt(mid, z - hw), y)) / (2 * hw);
+    grp.rotation.y = side > 0 ? Math.PI / 2 + Math.atan(slope) : -Math.PI / 2 - Math.atan(slope);
+    const frame = new THREE.Mesh(new THREE.ExtrudeGeometry(bayRing(hw, hh, 4, 0), { depth: 3.2, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.5, bevelSegments: 2 }), bayFrameMat);
     frame.position.z = -1.2;
     grp.add(frame);
-    const glow = new THREE.Mesh(new THREE.ExtrudeGeometry(bayOct(rx * 0.9, ry * 0.9, 0.82), { depth: 0.5, bevelEnabled: false }), bayGlowMat);
-    glow.position.z = 1.6;
+    // Leuchtender Innenrand wie in der Vorlage (blau, Bloom)
+    const glow = new THREE.Mesh(new THREE.ExtrudeGeometry(bayRing(hw, hh, 0.2, 1.7), { depth: 0.5, bevelEnabled: false }), bayGlowMat);
+    glow.position.z = 2.2;
     grp.add(glow);
     if (!open) {
-      const glass = new THREE.Mesh(new THREE.ShapeGeometry(bayOct(rx * 0.76, ry * 0.76)), bayGlassMat);
-      glass.position.z = 0.4;
-      grp.add(glass);
-      const bay = new THREE.Group();
-      bay.position.z = -6;
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(rx * 1.3, 0.6, ry * 0.5), bayInnerMat);
-      deck.position.y = -ry * 0.35;
-      bay.add(deck);
-      for (const ox of [-rx * 0.28, rx * 0.22]) {
-        const ship = new THREE.Mesh(new THREE.ConeGeometry(1.6, 9, 4), bayShipMat);
-        ship.rotation.x = Math.PI / 2;
-        ship.position.set(ox, -ry * 0.15, 0);
-        bay.add(ship);
-      }
-      grp.add(bay);
+      // Außenhaut und Schalen hinter der Bucht aussparen, damit man in den Raum sieht
+      const xa = side * (skin - 24), xb = side * (skin + 12);
+      bayClips.push([[Math.min(xa, xb), y - hh + 0.4, z - hw + 0.4], [Math.max(xa, xb), y + hh - 0.4, z + hw - 0.4]]);
+      const field = new THREE.Mesh(bayField(hw, hh), bayFieldMat);
+      field.position.z = 1.0;
+      field.renderOrder = 5;
+      grp.add(field);
+      bayFields.push(field);
+      grp.updateMatrix();
+      bayRoom(hw, hh, grp.matrix);
     }
     bays.add(grp);
   }
+  for (const [mat, geos] of roomBuckets) bays.add(new THREE.Mesh(mergeGeometries(geos, false), mat));
+  g.userData.bayFields = bayFields;
   g.add(bays);
+  // Die Kraftfelder der geschlossenen Buchten laufen mit dem Takt des Ausgangsfelds
+  {
+    const ffs = hangar.userData.forceField;
+    const base = ffs.set;
+    bayFieldMat.uniforms.size.value.set(80, 36);
+    ffs.set = (level, flicker, t) => {
+      base(level, flicker, t);
+      bayFieldMat.uniforms.time.value = t;
+      // Wrack: Felder der geschlossenen Buchten aus (Carrier.darken setzt baysDark)
+      for (const f of bayFields) f.visible = !g.userData.baysDark;
+    };
+  }
 
   // ----- Oberdeck: flache Glaskuppel und Antennen -----
   const dz = 140, dTop = ringAt(up, dz).top;
@@ -1377,7 +1451,7 @@ export function buildCarrier() {
 
   // Zusammenführen: ein Mesh je Material
   for (const [mat, geos] of buckets) {
-    clipHall(mat);
+    clipHall(mat, bayClips);
     const merged = mergeGeometries(geos, false);
     const m = new THREE.Mesh(merged, mat);
     g.add(m);

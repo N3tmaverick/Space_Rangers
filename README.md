@@ -34,14 +34,16 @@ npm start          # baut das Spiel und startet http://localhost:8080
   nacheinander (nach ca. 15, 60 und 105 s) weit draußen aus dem Subraum – mit Blitz, Schockring und Donnern – und
   rücken langsam vor, bis ihre **Hauptgeschütze** in Reichweite (5 km) des nächsten Trägers sind. Die schweren,
   orange leuchtenden Geschosse treffen die Träger (Anzeige *TRÄGER* oben). Sind alle Träger zerstört, feuern die
-  Zerstörer auf die Raumstation. Aus ihrem Hangar an der Unterseite (rot beleuchtete Öffnung) starten laufend Jäger,
+  Zerstörer auf die Raumstation. Aus ihrem Hangar im Rumpf (rot beleuchtetes Tor vorn im Kiel) starten laufend Jäger nach vorn hinaus,
   ihre **Geschütztürme** schießen mit Lasern auf Jäger in der Nähe. Türme kannst du abschießen.
 - **Träger:** *Bastion* ist von Anfang an da, *Zitadelle* springt nach ca. 85 s aus dem Subraum und startet
   Staffel **Red** (5 Jäger, danach Nachschub aus einer Reserve von 6). Red jagt selbstständig Feindjäger.
   Beide Träger lassen sich zum Aufmunitionieren anfliegen. Ein zerstörter Träger bleibt als dunkles Wrack stehen –
   sein Hangar ist verloren. Neue Jäger starten aus einem intakten Träger, gibt es keinen mehr, bei der Station.
 - **Waffen:** Laser (unbegrenzt, können überhitzen) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
-- **Aufmunitionieren:** Fliege zurück in den Hangar eines intakten Trägers. Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
+- **Aufmunitionieren:** Fliege zurück in den Hangar eines intakten Trägers – durch die mittlere Bucht an der Steuerbordflanke
+  (von außen sieht man den beleuchteten Korridor, das Kraftfeld öffnet sich beim Anflug; bei wenig Raketen oder Rumpf zeigt das HUD
+  den Weg). Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
 - **Zerstörer vernichten – zwei Wege:**
   1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab; danach ist die
      **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
@@ -161,8 +163,8 @@ Alles wird im Browser gespeichert (localStorage).
     eingelassenem Waben-Heck mit vier Düsen und vier Kanonen.
   - Zerstörer (`src/models/destroyer.js`): Keilrumpf mit Seitengraben, flachem, unregelmäßig gestaffeltem
     Terrassenaufbau (Pfeil-Keil über dem Hangar, versetzte Decks mit hellen Stufenkanten), tiefem Brückenkörper mit dunkler, hell gerahmter Deckplatte,
-    Sensorbalken und zwei Schild-Kuppeln, runden Zwillingstürmen mit Doppelrohren (fest und als bewegliche Geschütztürme), Rückenfinne zum Heck, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), kompakter Hangar weit vorn an
-    der Unterseite mit Reaktor und Leitstrahl-Anlage, Bauchkuppel mit Rippen, gegliedertes Heck mit drei großen und
+    Sensorbalken und zwei Schild-Kuppeln, runden Zwillingstürmen mit Doppelrohren (fest und als bewegliche Geschütztürme), Rückenfinne zum Heck, dichte Oberflächendetails (Fensterreihen, Plattenkanten, Aufbauten), Hangar im Kiel mit Tor vorn
+    (Frontansicht der Vorlage), Tunnel, Halle mit Reaktor und Schildprojektoren am Tor, Bauchkuppel mit Rippen, gegliedertes Heck mit drei großen und
     vier kleinen Triebwerken.
   - Träger *Bastion* (`src/models/carrier.js`): weißer Rumpf aus geschwungenen Schalen mit Stufenkanten und
     Fensterbändern, der sich zum schlanken Heck verjüngt; kantiger Bug, große glatte Unterschale, ein langes Gewächshaus-

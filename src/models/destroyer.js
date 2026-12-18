@@ -2,8 +2,9 @@
 // Keilrumpf mit Plattenmuster und umlaufendem Seitengraben, flache, unregelmäßig gestaffelte Terrassen-Aufbauten, Brückenturm auf
 // kurzem Hals mit tiefer T-förmiger Brücke (dunklere, hell gerahmte Deckplatte), zwei Schildgenerator-Kuppeln und Rückenfinne zum Heck,
 // 2 × 4 runde Turbolaser-Zwillingstürme neben den Aufbauten (buildDestroyerTurret für die beweglichen Türme), Heck mit 3 großen und 4 kleinen
-// Triebwerken. Haupthangar oben vorn: Tunnel mit Ausflug nach vorn (−Z), Kraftfeld am Tor, solange die
-// Schildgeneratoren arbeiten. Unten nur eine kleine Zierluke.
+// Triebwerken. Haupthangar IM Rumpf (Vorlage Frontansicht: rechteckige Öffnung unten mittig): Tunnel im Kielmodul, Tor in der
+// Stirnfläche des Kiels (z = ZF) nach vorn (−Z), dahinter die Halle mit Reaktor. Kraftfeld im Tor, solange die
+// Schildgeneratoren arbeiten. Nichts davon ragt über die Rumpfhaut hinaus.
 // Länge ≈ 600 Einheiten (Bug z = −340, Heckspitze z = +260); das Spiel skaliert ×4.
 
 import * as THREE from 'three';
@@ -25,12 +26,17 @@ const ZF = -185; // Stirnfläche des Kielmoduls (Vorlage Frontansicht: Bauchbloc
 const KINK = -150; // ab hier ist die Kielplatte waagrecht
 const STEP0 = -38, STEP1 = -34; // Stufe zum tieferen Bauch (Vorlage Seitenansicht)
 const FLAT1 = 100, KEEL_END = 140; // Ende der Kielplatte, danach Übergang in die V-Form
-// Kleine Zierluke an der Unterseite (Vorlage Unteransicht). Der Haupthangar sitzt oben vorn.
-const CAV2 = { min: [-12, -36, -178], max: [12, -21, -154] };
+// Haupthangar im Kielmodul: Tor in der Stirnfläche bei z = ZF, Tunnel bis ZT, dahinter breitere, höhere Halle bis HZ1
+const HX = 22; // halbe Torbreite / Tunnelbreite
+const HXH = 34; // halbe Hallenbreite
+const FL = -34.2; // Hallenboden (knapp über der Kielplatte)
+const CE = -19.2; // Tunneldecke (unter der Rumpfunterseite am Tor)
+const CEH = 2; // Hallendecke (unter der Rumpfhaut)
+const ZT = -150; // Übergang Tunnel → Halle
+const HZ1 = -84; // Rückwand der Halle
 const Z_DOME = 60; // Bauchkuppel etwa in Schiffsmitte, direkt hinter dem Hangar
 // Tiefe (positiv) und halbe Breite der Kielplatte an Position z
-const keelDepth = (z) => (z < KINK ? lerp(29, -KEEL_Y, clamp((z - ZF) / (KINK - ZF), 0, 1))
-  : z < STEP0 ? -KEEL_Y : z < STEP1 ? lerp(-KEEL_Y, -KEEL_Y2, (z - STEP0) / (STEP1 - STEP0)) : -KEEL_Y2);
+const keelDepth = (z) => (z < STEP0 ? -KEEL_Y : z < STEP1 ? lerp(-KEEL_Y, -KEEL_Y2, (z - STEP0) / (STEP1 - STEP0)) : -KEEL_Y2);
 const keelW = (z) => lerp(28, KEEL_W, clamp((z - ZF) / (KINK - ZF), 0, 1));
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -45,7 +51,7 @@ function notchAt(z, hi = true) {
 }
 
 // Querschnittsparameter an Position z
-function params(z, notch = notchAt(z)) {
+function params(z, notch = notchAt(z), tForce) {
   const s = clamp((z - NOSE) / (CORNER - NOSE), 0, 1);
   const hw = HW * s + notch * Math.min(1, s * 4);
   const E = 8 * (0.55 + 0.45 * s); // halbe Höhe der Seitenwand (Seitengraben)
@@ -57,7 +63,9 @@ function params(z, notch = notchAt(z)) {
   const lip = E * 0.22;
   // Kielmodul (flacher Bauch für den Hangar), läuft vorne und hinten in die V-Form aus
   let t = 0;
-  if (z > ZF - 4 && z < KEEL_END) t = z < ZF ? (z - ZF + 4) / 4 : z > FLAT1 ? (KEEL_END - z) / (KEEL_END - FLAT1) : 1;
+  // Kielmodul beginnt mit senkrechter Stirnfläche bei ZF (tForce = 0 für den Ring unmittelbar davor)
+  if (tForce !== undefined) t = tForce;
+  else if (z >= ZF && z < KEEL_END) t = z > FLAT1 ? (KEEL_END - z) / (KEEL_END - FLAT1) : 1;
   let kw = keelW(z) * t;
   let yk = Math.min(-K, lerp(-K, -keelDepth(z), t));
   const V = (x) => -K + ((K - E) * x) / Math.max(hw, 1e-6);
@@ -551,7 +559,7 @@ export function buildDestroyer() {
 
   // ---------- Keilrumpf als Loft über Querschnitte ----------
   const RINGS = [
-    [-340, 0], [-310, 0], [-280, 0], [-250, 0], [-235, 0], [-210, 0], [ZF - 4, 0], [ZF, 0], [-180, 0], [-180, 2.5], [-165, 2.5],
+    [-340, 0], [-310, 0], [-280, 0], [-250, 0], [-235, 0], [-210, 0], [ZF, 0, 0], [ZF, 0], [-180, 0], [-180, 2.5], [-165, 2.5],
     [KINK, 2.5], [-125, 2.5], [-100, 2.5], [-75, 2.5], [-56, 2.5], [STEP0, 2.5], [STEP1, 2.5], [-20, 2.5], [5, 2.5], [5, 5], [30, 5],
     [60, 5], [80, 5], [FLAT1, 5], [120, 5], [KEEL_END, 5], [170, 5], [200, 5],
   ];
@@ -568,13 +576,14 @@ export function buildDestroyer() {
     for (let i = r.length - 2; i >= 1; i--) out.push({ p: [-r[i][0], r[i][1], zf(-r[i][0])], seg: SEG[i - 1] });
     return out;
   };
-  const rings = RINGS.map(([z, n]) => ({ z, prm: params(z, n), pts: fullRing(params(z, n), () => z) }));
+  const rings = RINGS.map(([z, n, tf]) => ({ z, prm: params(z, n, tf), pts: fullRing(params(z, n, tf), () => z) }));
   const pEnd = params(CORNER, 5);
   rings.push({ z: STERN, prm: pEnd, chev: true, pts: fullRing(pEnd, (x) => chevZ(x)) });
   for (let i = 0; i < rings.length - 1; i++) {
     const A = rings[i], Bn = rings[i + 1];
     const n = A.pts.length;
     const flatZone = A.z >= ZF && Bn.z <= FLAT1;
+    if (A.z === ZF && Bn.z === ZF) continue; // Stirnfläche des Kiels (mit Torloch) unten gesondert
     for (let j = 0; j < n; j++) {
       const a = A.pts[j], a2 = A.pts[(j + 1) % n], b = Bn.pts[j], b2 = Bn.pts[(j + 1) % n];
       let key = a.seg;
@@ -643,11 +652,9 @@ export function buildDestroyer() {
     for (const x of [14, 60]) plate('trench', 'trench', x - 0.8, x + 0.8, (xx) => bot(xx) + 2.6, (xx) => top(xx) - 2.6, 1.6);
   }
 
-  // Flache Kielplatte und kleine Zierluke. Der Haupthangar ist nicht mehr hier, sondern oben vorn.
-  const octo = (x0, x1, z0, z1, c) => [[x0 + c, z0], [x1 - c, z0], [x1, z0 + c], [x1, z1 - c], [x1 - c, z1], [x0 + c, z1], [x0, z1 - c], [x0, z0 + c]];
-  const holeSmall = octo(CAV2.min[0], CAV2.max[0], CAV2.min[2], CAV2.max[2], 4);
+  // Flache Kielplatte (Boden des Haupthangars darüber)
   {
-    // Ebene Teilplatten: vorne geneigt (kleine Luke), Mitte waagrecht (Haupthangar), Stufe, hinten tiefer (Kuppel)
+    // Ebene Teilplatten: vorne/Mitte waagrecht (Haupthangar darüber), Stufe, hinten tiefer (Kuppel)
     const v2 = (a) => a.map(([x, z]) => new THREE.Vector2(x, z));
     const plate = (outer, hole) => {
       const tris = THREE.ShapeUtils.triangulateShape(v2(outer), hole ? [v2(hole)] : []);
@@ -658,21 +665,10 @@ export function buildDestroyer() {
       }
     };
     const rect = (z0, z1) => [[-keelW(z0), z0], [keelW(z0), z0], [keelW(z1), z1], [-keelW(z1), z1]];
-    plate(rect(ZF, KINK), holeSmall);
+    plate(rect(ZF, KINK), null);
     plate(rect(KINK, STEP0), null);
     plate(rect(STEP0, STEP1), null);
     plate(rect(STEP1, FLAT1), null);
-    // Leuchtender Rahmen um beide Öffnungen
-    const rim = (poly, w) => {
-      for (let i = 0; i < poly.length; i++) {
-        const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length];
-        const L = Math.hypot(bx - ax, bz - az);
-        const ox = ((bz - az) / L) * w, oz = (-(bx - ax) / L) * w; // nach außen (Uhrzeigersinn in x/z)
-        const ya = -keelDepth(az) - 0.35, yb = -keelDepth(bz) - 0.35;
-        B.quad('frame', [ax, ya, az], [bx, yb, bz], [bx + ox, yb, bz + oz], [ax + ox, ya, az + oz], [0, -1, 0]);
-      }
-    };
-    rim(holeSmall.slice().reverse(), -1.4);
   }
 
   // Bänder sternförmig von der Bauchkuppel (Vorlage Unteransicht): schräg nach vorn zur Kante,
@@ -706,10 +702,22 @@ export function buildDestroyer() {
     B.box('dark', [sx > 0 ? 40 : -44, KEEL_Y2 - 1, STEP1], [sx > 0 ? 44 : -40, KEEL_Y2 + 0.2, FLAT1 - 4]);
     B.box('dark', [sx > 0 ? 40 : -44, KEEL_Y - 1, KINK + 4], [sx > 0 ? 44 : -40, KEEL_Y + 0.2, STEP0]);
   }
-  // Stirnfläche des Kielmoduls: dunkler Schlitz mit hellem Rahmen (Vorlage Frontansicht)
-  B.box('wall', [-21, -27.6, ZF - 3.4], [21, -20.6, ZF - 0.6]);
-  B.box('void', [-18, -25.8, ZF - 3.9], [18, -22.2, ZF - 1.2]);
-  for (const sx of [1, -1]) B.box('dark', [sx * 25 - 1, -28.6, ZF - 2], [sx * 25 + 1, -18.5, ZF + 2]);
+  // Stirnfläche des Kielmoduls mit dem Hangartor (Vorlage Frontansicht: rechteckige Öffnung unten mittig im Rumpf)
+  {
+    const pf = params(ZF);
+    const outline = [[-pf.kw, pf.yk], [pf.kw, pf.yk], [pf.xj, pf.yj], [0, -pf.K], [-pf.xj, pf.yj]];
+    const hole = [[-HX, FL - 0.4], [HX, FL - 0.4], [HX, CE], [-HX, CE]];
+    const v2 = (a) => a.map(([x, y]) => new THREE.Vector2(x, y));
+    const all = [...outline, ...hole];
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(v2(outline), [v2(hole)])) {
+      B.tri('deckLo', [all[i][0], all[i][1], ZF], [all[j][0], all[j][1], ZF], [all[k][0], all[k][1], ZF], [0, 0, -1]);
+    }
+    // Torrahmen: dünn, bündig in der Haut
+    B.box('frame', [-HX - 1.6, FL - 2, ZF - 0.5], [-HX, CE + 1, ZF + 0.3]);
+    B.box('frame', [HX, FL - 2, ZF - 0.5], [HX + 1.6, CE + 1, ZF + 0.3]);
+    B.box('frame', [-HX, CE, ZF - 0.5], [HX, CE + 1, ZF + 0.3]);
+    B.box('frame', [-HX, FL - 2, ZF - 0.5], [HX, FL - 0.4, ZF + 0.3]);
+  }
 
   // Zierplatten auf der Oberseite (Vorlage: erhöhte Felder entlang des Grats und große Seitenfelder)
   outlinedPatch(B, 'deckHi', topY, { z0: -292, z1: -240, xr: (z) => [-6 - (z + 292) * 0.08, 6 + (z + 292) * 0.08] }, 0.9, 4, 4);
@@ -1095,72 +1103,63 @@ export function buildDestroyer() {
     col([-21, KEEL_Y2 - 7, Z_DOME - 21], [21, KEEL_Y2, Z_DOME + 21]);
   }
 
-  // ---------- Hangar (Hohlraum im Bauch, Öffnung nach unten) ----------
-  const inner = (cav, light) => {
-    const [x0, , z0] = cav.min, [x1, y1, z1] = cav.max;
-    // Innenflächen zeigen nach innen; die Unterseite bleibt offen (Unterkante folgt der Kielplatte)
-    const ya = -keelDepth(z0), yb = -keelDepth(z1);
-    B.quad('hangar', [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, -1, 0]);
-    B.quad('hangar', [x0, ya, z0], [x0, y1, z0], [x0, y1, z1], [x0, yb, z1], [1, 0, 0]);
-    B.quad('hangar', [x1, ya, z0], [x1, y1, z0], [x1, y1, z1], [x1, yb, z1], [-1, 0, 0]);
-    B.quad('hangar', [x0, ya, z0], [x1, ya, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, 1]);
-    B.quad('hangar', [x0, yb, z1], [x1, yb, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, -1]);
-    if (light) {
-      B.box('hangarLight', [x0 + 0.2, y1 - 6, z0 + 2], [x0 + 0.7, y1 - 5, z1 - 2]);
-      B.box('hangarLight', [x1 - 0.7, y1 - 6, z0 + 2], [x1 - 0.2, y1 - 5, z1 - 2]);
-    }
-  };
-  inner(CAV2, true);
-
-  // ---------- Haupthangar oben vorn: Tunnel, Ausflug nach vorn (−Z), Tor mit Kraftfeld ----------
-  // Bug ist −Z. Boden folgt der Rumpfkrone, Dach und Seiten sind zu, nur das vordere Tor ist offen.
-  const HX = 24;
-  const HZ0 = -198;
-  const HZ1 = -74;
-  const WALL = 18;
-  const floorAt = (z) => topY(0, z) + 0.25;
-  const baySteps = 8;
-  for (let i = 0; i < baySteps; i++) {
-    const z0 = HZ0 + ((HZ1 - HZ0) * i) / baySteps;
-    const z1 = HZ0 + ((HZ1 - HZ0) * (i + 1)) / baySteps;
-    const y = Math.min(floorAt(z0), floorAt(z1));
-    const yTop = Math.max(floorAt(z0), floorAt(z1)) + WALL;
-    B.box('hangar', [-HX, y - 1.4, z0], [HX, y + 0.15, z1]);
-    B.box('hangarDark', [-HX + 0.3, yTop - 1.15, z0], [HX - 0.3, yTop + 0.45, z1]);
-    col([-HX + 0.4, yTop - 1.15, z0], [HX - 0.4, yTop + 1.1, z1]);
-    for (const sx of [-1, 1]) {
-      const x0 = sx < 0 ? -HX - 2.4 : HX;
-      const x1 = sx < 0 ? -HX : HX + 2.4;
-      B.box('hangarDark', [x0, y, z0], [x1, yTop, z1]);
-      col([x0, y, z0], [x1, yTop, z1]);
-      B.box('hangarLight', [sx < 0 ? x1 - 0.45 : x0, y + 3, z0 + 0.8], [sx < 0 ? x1 - 0.05 : x0 + 0.4, y + WALL - 2.2, z1 - 0.8]);
-    }
-  }
+  // ---------- Haupthangar im Rumpf: Tunnel im Kielmodul, Tor vorn (−Z), dahinter die Halle ----------
+  // Der Rumpf ist innen hohl; Boden, Wände und Decke liegen vollständig unter der Rumpfhaut.
+  const T = 1.4; // Wandstärke der Innenverkleidung
   {
-    const yA = floorAt(HZ1);
-    B.box('hangarDark', [-HX, yA, HZ1], [HX, yA + WALL, HZ1 + 2.6]);
-    col([-HX, yA, HZ1], [HX, yA + WALL, HZ1 + 2.6]);
-    const yF = floorAt(HZ0);
-    // Torrahmen: Sturz, Schwelle, Gewände – die Öffnung selbst bleibt frei
-    B.box('frame', [-HX - 1.4, yF, HZ0 - 1.8], [-HX + 1.6, yF + WALL + 0.6, HZ0 + 1.4]);
-    B.box('frame', [HX - 1.6, yF, HZ0 - 1.8], [HX + 1.4, yF + WALL + 0.6, HZ0 + 1.4]);
-    B.box('frame', [-HX, yF + WALL - 1.5, HZ0 - 1.8], [HX, yF + WALL + 0.9, HZ0 + 1.4]);
-    B.box('frame', [-HX, yF - 0.5, HZ0 - 1.4], [HX, yF + 1.15, HZ0 + 0.9]);
+    // Tunnel (ZF … ZT): Boden, Decke, Wände
+    B.box('hangar', [-HX, FL - T, ZF], [HX, FL, ZT]);
+    B.box('hangarDark', [-HX, CE, ZF], [HX, CE + T, ZT]);
+    // Halle (ZT … HZ1): Boden, Decke, Wände, Rückwand
+    B.box('hangar', [-HXH, FL - T, ZT], [HXH, FL, HZ1]);
+    B.box('hangarDark', [-HXH, CEH, ZT], [HXH, CEH + T, HZ1]);
+    B.box('hangarDark', [-HXH, FL, HZ1], [HXH, CEH + T, HZ1 + 2.6]);
+    // Stirnwand der Halle neben und über dem Tunnel
+    for (const sx of [-1, 1]) B.box('hangarDark', [sx < 0 ? -HXH : HX, FL, ZT - T], [sx < 0 ? -HX : HXH, CEH + T, ZT]);
+    B.box('hangarDark', [-HX, CE + T, ZT - T], [HX, CEH + T, ZT]);
+    for (const sx of [-1, 1]) {
+      const xi = HX * sx, xo = (HX + T) * sx;
+      B.box('hangarDark', [Math.min(xi, xo), FL, ZF], [Math.max(xi, xo), CE + T, ZT]);
+      const hi = HXH * sx, ho = (HXH + T) * sx;
+      B.box('hangarDark', [Math.min(hi, ho), FL, ZT], [Math.max(hi, ho), CEH + T, HZ1]);
+      // Lichtbänder an den Wänden
+      const lx = sx * (HX - 0.05);
+      B.box('hangarLight', [Math.min(lx, lx - sx * 0.4), FL + 3, ZF + 2], [Math.max(lx, lx - sx * 0.4), FL + 4.4, ZT - 2]);
+      const hx = sx * (HXH - 0.05);
+      B.box('hangarLight', [Math.min(hx, hx - sx * 0.4), FL + 4, ZT + 2], [Math.max(hx, hx - sx * 0.4), FL + 5.6, HZ1 - 4]);
+      B.box('hangarLight', [Math.min(hx, hx - sx * 0.4), CEH - 6, ZT + 2], [Math.max(hx, hx - sx * 0.4), CEH - 4.6, HZ1 - 4]);
+    }
   }
-  for (let z = HZ0 + 14; z < HZ1 - 10; z += 24) {
-    const y = floorAt(z) + 0.2;
+  // Kollider der Innenverkleidung (der Rumpf ist innen hohl, daher nicht nur über die ausgesparten Rumpfquader)
+  col([-HX - 3, FL - 1.8, ZF], [HX + 3, FL, ZT]);
+  col([-HX - 3, CE, ZF], [HX + 3, CE + 3, ZT]);
+  col([HX, FL, ZF], [HX + 3, CE, ZT]);
+  col([-HX - 3, FL, ZF], [-HX, CE, ZT]);
+  col([-HXH - 3, FL - 1.8, ZT], [HXH + 3, FL, HZ1 + 3]);
+  col([-HXH - 3, CEH, ZT], [HXH + 3, CEH + 3, HZ1 + 3]);
+  col([HXH, FL, ZT], [HXH + 3, CEH, HZ1 + 3]);
+  col([-HXH - 3, FL, ZT], [-HXH, CEH, HZ1 + 3]);
+  col([-HXH, FL, HZ1], [HXH, CEH, HZ1 + 3]);
+  col([HX, FL, ZT - 3], [HXH, CEH, ZT]);
+  col([-HXH, FL, ZT - 3], [-HX, CEH, ZT]);
+  col([-HX, CE, ZT - 3], [HX, CEH, ZT]);
+  for (let z = ZF + 14; z < HZ1 - 10; z += 24) {
+    const y = FL + 0.2;
     B.box('hangarLight', [-7, y, z - 2.2], [7, y + 0.4, z + 2.2]);
-    for (const x of [-12, 12]) B.box('hangarDark', [x - 2.2, y, z - 3], [x + 2.2, y + 3.2, z + 3]);
+    const xs = z < ZT ? 14 : 24;
+    for (const x of [-xs, xs]) B.box('hangarDark', [x - 2.2, y, z - 3], [x + 2.2, y + 3.2, z + 3]);
   }
-  const bayMidZ = (HZ0 + HZ1) / 2;
   const hl = new THREE.PointLight(0xff6a30, 5, 220, 1.2);
-  hl.position.set(0, floorAt(bayMidZ) + 8, bayMidZ);
+  hl.position.set(0, FL + 14, (ZT + HZ1) / 2);
   g.add(hl);
+  const hl2 = new THREE.PointLight(0xff6a30, 3.5, 120, 1.2);
+  hl2.position.set(0, FL + 9, ZF + 20);
+  g.add(hl2);
 
   // Kraftfeld im Tor, wie am Ausgang der eigenen Träger (blaues Wabenfeld)
-  const mouthZ = HZ0 - 0.85;
-  const mouthY0 = floorAt(HZ0) + 1.15;
-  const mouthY1 = floorAt(HZ0) + WALL - 1.45;
+  const mouthZ = ZF - 0.2;
+  const mouthY0 = FL + 0.3;
+  const mouthY1 = CE - 0.2;
   const mouthX = HX - 1.7;
   const ffMat = forceFieldMaterial();
   ffMat.uniforms.size.value.set(mouthX * 1.3, (mouthY1 - mouthY0) * 1.1);
@@ -1178,9 +1177,9 @@ export function buildDestroyer() {
     },
   };
 
-  // Reaktor steht im hinteren Teil der oberen Bucht
+  // Reaktor steht im hinteren Teil der Halle
   const reactorGroup = new THREE.Group();
-  reactorGroup.position.set(0, floorAt(HZ1 - 18) + 9, HZ1 - 16);
+  reactorGroup.position.set(0, FL + 11, HZ1 - 16);
   const coreMat = new THREE.MeshStandardMaterial({ color: 0x331100, emissive: 0xff8a20, emissiveIntensity: 2.5 });
   const reactorCore = new THREE.Mesh(new THREE.IcosahedronGeometry(6.5, 1), coreMat);
   reactorGroup.add(reactorCore);
@@ -1289,27 +1288,31 @@ export function buildDestroyer() {
   hangarGroup.name = 'hangarSystem';
   {
     const HB = new Buckets(units);
-    const zc = HZ0 - 0.2;
-    const yb = floorAt(HZ0) + WALL - 1.2;
-    HB.box('dark', [-16, yb, zc - 2.2], [16, yb + 2.4, zc + 2.4]);
-    HB.box('wall', [-12, yb + 2.4, zc - 1.6], [12, yb + 4.2, zc + 1.8]);
-    HB.box('frame', [-14, yb + 4.0, zc - 2.4], [14, yb + 4.7, zc + 2.2]);
+    // Projektoren hängen unter der Tunneldecke direkt hinter dem Tor
+    const zc = ZF + 3.5;
+    HB.box('dark', [-18, CE - 1.6, zc - 2.4], [18, CE, zc + 2.4]);
+    HB.box('wall', [-13, CE - 2.8, zc - 1.8], [13, CE - 1.6, zc + 1.8]);
+    HB.box('frame', [-15, CE - 3.2, zc - 2.5], [15, CE - 2.8, zc - 2.0]);
     HB.build(hangarGroup, mats);
     const projGeo = [];
     for (const x of [-10, 0, 10]) {
-      const c = new THREE.CylinderGeometry(1.5, 2.1, 2.6, 12);
-      c.translate(x, yb - 1.5, zc);
+      const c = new THREE.CylinderGeometry(1.2, 1.7, 1.8, 12);
+      c.translate(x, CE - 3.7, zc);
       projGeo.push(c);
     }
     hangarGroup.add(new THREE.Mesh(mergeGeometries(fixAttrs(projGeo)), mats.nozzle));
     const sp = glowSprite(0x7ec8ff, 14);
-    sp.position.set(0, yb + 6, zc);
+    sp.position.set(0, CE - 5, zc - 1);
     hangarGroup.add(sp);
   }
   g.add(hangarGroup);
 
   // ---------- Kollisionsquader des Keilrumpfs ----------
-  const cavities = [CAV2].map((c) => [c.min, c.max]);
+  // Hangar (Tunnel + Halle) ist aus dem Rumpfkollider ausgespart; Boden bleibt als 1,8 dicke Platte
+  const cavities = [
+    [[-HX, FL, ZF], [HX, CE, ZT]],
+    [[-HXH, FL, ZT], [HXH, CEH, HZ1]],
+  ];
   const pushCut = (a, b) => {
     let list = [[a, b]];
     for (const cv of cavities) {
@@ -1405,15 +1408,12 @@ export function buildDestroyer() {
 
   // ---------- Vertrag ----------
   g.userData.colliders = colliders;
-  const bayFloor = Math.min(floorAt(HZ0), floorAt(HZ1)) + 0.3;
-  const bayCeil = Math.min(floorAt(HZ0), floorAt(HZ1)) + WALL - 2;
-  g.userData.hangar = { min: new THREE.Vector3(-HX + 2, bayFloor, HZ0), max: new THREE.Vector3(HX - 2, bayCeil, HZ1) };
+  g.userData.hangar = { min: new THREE.Vector3(-HXH + 2, FL + 0.3, ZF), max: new THREE.Vector3(HXH - 2, CEH - 2, HZ1) };
   g.userData.hangarDoor = { z: mouthZ, minX: -mouthX, maxX: mouthX, minY: mouthY0, maxY: mouthY1 };
   g.userData.forceField = hangarShield;
   g.userData.reactor = { group: reactorGroup, core: reactorCore, mat: coreMat, glow: rGlow, radius: 9 };
-  const spawnZ = HZ0 + 18;
   g.userData.launch = {
-    pos: new THREE.Vector3(0, floorAt(spawnZ) + 4.2, spawnZ),
+    pos: new THREE.Vector3(0, FL + 5, ZT + 10),
     dir: new THREE.Vector3(0, 0, -1),
     spread: new THREE.Vector3(10, 1.2, 8),
   };
@@ -1421,7 +1421,7 @@ export function buildDestroyer() {
   g.userData.subsystems = {
     bridge: { object: bridgeGroup, center: new THREE.Vector3(0, BY + 13, 170), radius: 32 },
     shieldGens,
-    hangarSystem: { object: hangarGroup, center: new THREE.Vector3(0, floorAt(HZ0) + WALL + 1.5, HZ0), radius: 14 },
+    hangarSystem: { object: hangarGroup, center: new THREE.Vector3(0, CE - 3, ZF + 3.5), radius: 14 },
   };
   g.userData.engines = engines;
   // Radius der Hüllkugel um den Ursprung
