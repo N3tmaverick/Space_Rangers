@@ -775,7 +775,12 @@ export class EnemyFighter extends AIShip {
     this.missileCd = 6 + Math.random() * 8;
 
     const L = cruiser.group.userData.launch;
-    const p = L.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 20, 0, (Math.random() - 0.5) * 40));
+    const spread = L.spread || new THREE.Vector3(20, 0, 40);
+    const p = L.pos.clone().add(new THREE.Vector3(
+      (Math.random() - 0.5) * spread.x,
+      (Math.random() - 0.5) * spread.y,
+      (Math.random() - 0.5) * spread.z
+    ));
     p.applyMatrix4(cruiser.group.matrixWorld);
     this.mesh.position.copy(p);
     this.fwd.copy(L.dir).transformDirection(cruiser.group.matrixWorld);
@@ -1293,15 +1298,25 @@ export class Subsystem {
     return out.copy(this.worldPos);
   }
 
-  // Die Brücke ist geschützt, solange ein Schildgenerator arbeitet
+  // Brücke und Hangar sind geschützt, solange ein Schildgenerator arbeitet
   get shielded() {
-    return this.kind === 'bridge' && this.cruiser.shieldGens.some((s) => s.alive);
+    if (!this.cruiser.shieldGens.some((s) => s.alive)) return false;
+    return this.kind === 'bridge' || this.kind === 'hangar';
   }
 
   damage(n, game, fromPlayer = true) {
     if (!this.alive || !this.cruiser.alive || this.cruiser.dying) return;
     if (this.shielded) {
-      if (fromPlayer) game.hud.message('Brücke ist abgeschirmt – zerstöre zuerst beide Schildgeneratoren (Kuppeln)!', 2, 'warn', 'bridgeShield');
+      if (fromPlayer) {
+        game.hud.message(
+          this.kind === 'hangar'
+            ? 'Hangar ist abgeschirmt – zerstöre zuerst beide Schildgeneratoren!'
+            : 'Brücke ist abgeschirmt – zerstöre zuerst beide Schildgeneratoren (Kuppeln)!',
+          2,
+          'warn',
+          this.kind === 'hangar' ? 'hangarShield' : 'bridgeShield'
+        );
+      }
       return;
     }
     this.hp -= n;
@@ -1343,6 +1358,8 @@ export class Cruiser {
     this.hangarSys = ss.hangarSystem ? new Subsystem(this, 'hangar', ss.hangarSystem) : null;
     this.subsystems = [...this.shieldGens, this.bridge, this.hangarSys].filter(Boolean);
     this.hangarDestroyed = false;
+    this.ffLevel = 1;
+    this._ffTime = 0;
     for (const t of this.turrets) t.refresh();
     this.reactor.refresh();
     // Feindliche Rotte dieses Zerstörers (Funk: „Charlie Squadron“ …)
@@ -1405,6 +1422,54 @@ export class Cruiser {
 
   getWorldPos(out) {
     return out.copy(this.center);
+  }
+
+  // Kraftfeld am vorderen Hangartor: steht, solange ein Schildgenerator arbeitet
+  updateHangarShield(dt, game) {
+    const ff = this.group.userData.forceField;
+    if (!ff) return;
+    this._ffTime += dt;
+    const up = this.alive && !this.dying && this.shieldGens.some((s) => s.alive);
+    const target = up ? 1 : 0;
+    const prev = this.ffLevel;
+    const rate = target < this.ffLevel ? 1.7 : 0.9;
+    this.ffLevel += Math.max(-rate * dt, Math.min(rate * dt, target - this.ffLevel));
+    if (prev > 0.55 && this.ffLevel <= 0.55 && game && game.audio) {
+      game.audio.forceField(true, this.center.distanceTo(game.camera.position));
+    }
+    ff.set(this.ffLevel, this.ffLevel > 0.02 && this.ffLevel < 0.98 ? 0.75 : 0, this._ffTime);
+  }
+
+  // Schiebt eine Position vor das Tor zurück. true, wenn das Schild hält.
+  blocksHangar(worldPos) {
+    if (this.ffLevel < 0.35 || !this.alive || this.dying) return false;
+    const door = this.group.userData.hangarDoor;
+    if (!door || !this.hull) return false;
+    const l = this.hull.toLocal(worldPos, _v1);
+    if (l.x < door.minX || l.x > door.maxX || l.y < door.minY || l.y > door.maxY) return false;
+    if (l.z < door.z - 2 || l.z > door.z + 8) return false;
+    l.z = door.z - 4;
+    worldPos.copy(l).applyMatrix4(this.group.matrixWorld);
+    return true;
+  }
+
+  // Schneidet die Schusslinie das Hangartor? Dann Weltpunkt, sonst null.
+  shieldStopsShot(a, b) {
+    if (this.ffLevel < 0.35 || !this.alive || this.dying) return null;
+    const door = this.group.userData.hangarDoor;
+    if (!door || !this.hull) return null;
+    const la = this.hull.toLocal(a, _v1);
+    const ax = la.x, ay = la.y, az = la.z;
+    const lb = this.hull.toLocal(b, _v2);
+    if ((az - door.z) * (lb.z - door.z) > 0) return null;
+    const denom = lb.z - az;
+    if (Math.abs(denom) < 1e-4) return null;
+    const t = (door.z - az) / denom;
+    if (t < 0 || t > 1) return null;
+    const x = ax + (lb.x - ax) * t;
+    const y = ay + (lb.y - ay) * t;
+    if (x < door.minX || x > door.maxX || y < door.minY || y > door.maxY) return null;
+    return _v3.set(x, y, door.z).applyMatrix4(this.group.matrixWorld).clone();
   }
 
   damage(n, game, fromPlayer = false) {
@@ -1487,6 +1552,7 @@ export class Cruiser {
     }
     if (!this.alive) return;
     this.reactor.update(dt, time);
+    this.updateHangarShield(dt, game);
     if (this.dying) {
       this.dieTimer -= dt;
       if (this.deathCause === 'bridge' || this.deathCause === 'reactor') {

@@ -133,7 +133,7 @@ function hazardTexture() {
 // ---------- Kraftfeld am Ausgang ----------
 // Blau schimmernde Wand aus feinen Sechseckzellen mit wandernden Wellen. level 1 = aktiv, 0 = abgeschaltet;
 // flicker bringt beim Ab- und Einschalten unruhiges Aufblitzen.
-function forceFieldMaterial() {
+export function forceFieldMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: { time: { value: 0 }, level: { value: 1 }, flicker: { value: 0 }, size: { value: new THREE.Vector2(88, 26) } },
     vertexShader: /* glsl */ `

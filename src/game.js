@@ -1004,8 +1004,8 @@ export class Game {
       if (s.object) s.object.visible = false;
       this.player.score += C.shieldGenScore;
       if (c.shieldGens.every((g) => !g.alive)) {
-        this.hud.message('Schild der Brücke von ' + c.name + ' ausgefallen – die Brücke ist jetzt angreifbar!', 3.5, 'good');
-        this.radio.say(w ? w.name : this.controlName(), ['Bridge shields are down! Hit it now!', 'Their bridge is exposed! Go for it, lead!'], { prio: 2, cls: w ? 'friend' : 'control', mood: 'tense' });
+        this.hud.message('Schilde von ' + c.name + ' sind unten – Brücke und Hangar sind jetzt angreifbar!', 3.5, 'good');
+        this.radio.say(w ? w.name : this.controlName(), ['Shields are down! Bridge and hangar are exposed!', 'Their shields just failed! Hit the bridge!'], { prio: 2, cls: w ? 'friend' : 'control', mood: 'tense' });
         if (c.bridge && c.bridge.alive) {
           const t = this.player.target;
           if (!t || !t.alive || t === c || (t.cruiser === c && (t.kind === 'shield' || t.type === 'reactor'))) this.player.target = c.bridge;
@@ -1315,14 +1315,23 @@ export class Game {
       this.playerHangar = this.carriers.find((k) => k.arrived && k.inHangar(p.pos)) || null;
       this.playerInOwnHangar = !!this.playerHangar;
       if (this.playerInOwnHangar) this.serviceInHangar(dt, !wasInOwn);
+      for (const c of this.cruisers) {
+        if (!c.alive || !c.blocksHangar(p.pos)) continue;
+        if (p.speed > 10) {
+          this.effects.sparks(p.pos.clone(), 0x60b0ff, 12);
+          this.hud.message('Hangarschild hält – erst beide Schildgeneratoren!', 1.8, 'warn', 'hangarShield');
+        }
+        p.speed *= 0.45;
+        p.vel.multiplyScalar(0.45);
+      }
       const prevBay = this._bayHint;
       this._bayHint = null;
       for (const c of this.cruisers) {
         if (c.alive && c.hull.inHangar(p.pos)) this._bayHint = c;
       }
-      // Die Bucht liegt offen auf dem Rücken: Laser bleiben nutzbar. Der Zerstörer fällt nicht hier.
+      // Tunnel mit Ausflug nach vorn. Hinein nur, wenn das Kraftfeld gefallen ist.
       if (this._bayHint && this._bayHint !== prevBay) {
-        this.hud.message('Hangar von ' + this._bayHint.name + ' – oben vorn. Zerstörer fallen nur über beide Schildgeneratoren und danach die Brücke!', 3.4, 'alert');
+        this.hud.message('Hangar von ' + this._bayHint.name + ' – die Jäger starten nach vorn hinaus. Die Brücke zerstört den Zerstörer!', 3.4, 'alert');
       }
       this.enemyHangar = null;
       this.setInsideHangarView(this.playerInOwnHangar ? this.playerHangar : null);
@@ -1534,6 +1543,12 @@ export class Game {
     }
     for (const c of this.cruisers) {
       if (!c.alive || !c.hull.near(b, 40)) continue;
+      const doorHit = c.shieldStopsShot(a, b);
+      if (doorHit) {
+        this.effects.sparks(doorHit, 0x60b0ff, 10);
+        if (fromPlayer) this.hud.message('Hangarschild hält – zerstöre zuerst beide Schildgeneratoren!', 2, 'warn', 'hangarShield');
+        return true;
+      }
       for (const t of c.turrets) {
         if (t.alive && segmentSphere(a, b, t.worldPos, t.radius)) {
           t.damage(l.damage, this);
@@ -1600,6 +1615,17 @@ export class Game {
           hit = true;
         }
         if (!hit) {
+          for (const c of this.cruisers) {
+            if (!c.alive) continue;
+            const sh = c.shieldStopsShot(l.prev, b);
+            if (sh) {
+              this.effects.sparks(sh, 0x60b0ff, 6);
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit) {
           for (const h of this.hulls) {
             if (h.pointInside(b)) {
               this.effects.sparks(b.clone(), 0xff6040, 3);
@@ -1617,6 +1643,19 @@ export class Game {
       if (!m.alive) continue;
       const a = m.prev;
       const b = m.mesh.position;
+      let door = false;
+      for (const c of this.cruisers) {
+        if (!c.alive) continue;
+        const hit = c.shieldStopsShot(a, b);
+        if (hit) {
+          this.hud.message('Hangarschild hält – zerstöre zuerst beide Schildgeneratoren!', 2, 'warn', 'hangarShield');
+          this.effects.sparks(hit, 0x60b0ff, 14);
+          this.explodeMissile(m, hit);
+          door = true;
+          break;
+        }
+      }
+      if (door || !m.alive) continue;
       // Reaktor: Treffer, aber kein Untergang. Der Zerstörer fällt nur über Schilde und Brücke.
       for (const c of this.cruisers) {
         if (!c.alive || !c.reactor.alive) continue;

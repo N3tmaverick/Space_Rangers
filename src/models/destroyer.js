@@ -2,7 +2,8 @@
 // Keilrumpf mit Plattenmuster und umlaufendem Seitengraben, flache, unregelmäßig gestaffelte Terrassen-Aufbauten, Brückenturm auf
 // kurzem Hals mit tiefer T-förmiger Brücke (dunklere, hell gerahmte Deckplatte), zwei Schildgenerator-Kuppeln und Rückenfinne zum Heck,
 // 2 × 4 runde Turbolaser-Zwillingstürme neben den Aufbauten (buildDestroyerTurret für die beweglichen Türme), Heck mit 3 großen und 4 kleinen
-// Triebwerken. Haupthangar oben vorn auf dem Rücken (PRIMARY HANGAR BAY der Vorlage), offen nach oben; unten nur eine kleine Zierluke.
+// Triebwerken. Haupthangar oben vorn: Tunnel mit Ausflug nach vorn (−Z), Kraftfeld am Tor, solange die
+// Schildgeneratoren arbeiten. Unten nur eine kleine Zierluke.
 // Länge ≈ 600 Einheiten (Bug z = −340, Heckspitze z = +260); das Spiel skaliert ×4.
 
 import * as THREE from 'three';
@@ -10,6 +11,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   makeCanvas, rng, hullMaterial, glowMaterial, glowSprite, planarUV, loftGeometry, windowGridTextures,
 } from '../models.js';
+import { forceFieldMaterial } from './hangar.js';
 
 // ---------- Rumpfmaße ----------
 const NOSE = -340; // Bugspitze
@@ -1110,8 +1112,8 @@ export function buildDestroyer() {
   };
   inner(CAV2, true);
 
-  // ---------- Haupthangar oben vorn (Vorlage: PRIMARY HANGAR BAY, offen nach oben) ----------
-  // Bug ist −Z. Die Bucht liegt auf dem Rücken vor den Terrassen, der Boden folgt der Rumpfkrone.
+  // ---------- Haupthangar oben vorn: Tunnel, Ausflug nach vorn (−Z), Tor mit Kraftfeld ----------
+  // Bug ist −Z. Boden folgt der Rumpfkrone, Dach und Seiten sind zu, nur das vordere Tor ist offen.
   const HX = 24;
   const HZ0 = -198;
   const HZ1 = -74;
@@ -1122,22 +1124,28 @@ export function buildDestroyer() {
     const z0 = HZ0 + ((HZ1 - HZ0) * i) / baySteps;
     const z1 = HZ0 + ((HZ1 - HZ0) * (i + 1)) / baySteps;
     const y = Math.min(floorAt(z0), floorAt(z1));
+    const yTop = Math.max(floorAt(z0), floorAt(z1)) + WALL;
     B.box('hangar', [-HX, y - 1.4, z0], [HX, y + 0.15, z1]);
+    B.box('hangarDark', [-HX + 0.3, yTop - 1.15, z0], [HX - 0.3, yTop + 0.45, z1]);
+    col([-HX + 0.4, yTop - 1.15, z0], [HX - 0.4, yTop + 1.1, z1]);
     for (const sx of [-1, 1]) {
       const x0 = sx < 0 ? -HX - 2.4 : HX;
       const x1 = sx < 0 ? -HX : HX + 2.4;
-      B.box('hangarDark', [x0, y, z0], [x1, y + WALL, z1]);
+      B.box('hangarDark', [x0, y, z0], [x1, yTop, z1]);
+      col([x0, y, z0], [x1, yTop, z1]);
       B.box('hangarLight', [sx < 0 ? x1 - 0.45 : x0, y + 3, z0 + 0.8], [sx < 0 ? x1 - 0.05 : x0 + 0.4, y + WALL - 2.2, z1 - 0.8]);
-      const rx0 = sx < 0 ? -HX - 3.2 : HX - 0.8;
-      const rx1 = sx < 0 ? -HX + 0.8 : HX + 3.2;
-      B.box('wall', [rx0, y + WALL - 0.5, z0], [rx1, y + WALL + 0.9, z1]);
     }
   }
   {
     const yA = floorAt(HZ1);
     B.box('hangarDark', [-HX, yA, HZ1], [HX, yA + WALL, HZ1 + 2.6]);
+    col([-HX, yA, HZ1], [HX, yA + WALL, HZ1 + 2.6]);
     const yF = floorAt(HZ0);
-    B.box('frame', [-HX - 1.5, yF + WALL - 1.4, HZ0 - 1.2], [HX + 1.5, yF + WALL + 0.6, HZ0 + 2.2]);
+    // Torrahmen: Sturz, Schwelle, Gewände – die Öffnung selbst bleibt frei
+    B.box('frame', [-HX - 1.4, yF, HZ0 - 1.8], [-HX + 1.6, yF + WALL + 0.6, HZ0 + 1.4]);
+    B.box('frame', [HX - 1.6, yF, HZ0 - 1.8], [HX + 1.4, yF + WALL + 0.6, HZ0 + 1.4]);
+    B.box('frame', [-HX, yF + WALL - 1.5, HZ0 - 1.8], [HX, yF + WALL + 0.9, HZ0 + 1.4]);
+    B.box('frame', [-HX, yF - 0.5, HZ0 - 1.4], [HX, yF + 1.15, HZ0 + 0.9]);
   }
   for (let z = HZ0 + 14; z < HZ1 - 10; z += 24) {
     const y = floorAt(z) + 0.2;
@@ -1145,9 +1153,30 @@ export function buildDestroyer() {
     for (const x of [-12, 12]) B.box('hangarDark', [x - 2.2, y, z - 3], [x + 2.2, y + 3.2, z + 3]);
   }
   const bayMidZ = (HZ0 + HZ1) / 2;
-  const hl = new THREE.PointLight(0xff6a30, 5, 260, 1.2);
-  hl.position.set(0, floorAt(bayMidZ) + 12, bayMidZ);
+  const hl = new THREE.PointLight(0xff6a30, 5, 220, 1.2);
+  hl.position.set(0, floorAt(bayMidZ) + 8, bayMidZ);
   g.add(hl);
+
+  // Kraftfeld im Tor, wie am Ausgang der eigenen Träger (blaues Wabenfeld)
+  const mouthZ = HZ0 - 0.85;
+  const mouthY0 = floorAt(HZ0) + 1.15;
+  const mouthY1 = floorAt(HZ0) + WALL - 1.45;
+  const mouthX = HX - 1.7;
+  const ffMat = forceFieldMaterial();
+  ffMat.uniforms.size.value.set(mouthX * 1.3, (mouthY1 - mouthY0) * 1.1);
+  const ff = new THREE.Mesh(new THREE.PlaneGeometry(mouthX * 2, mouthY1 - mouthY0), ffMat);
+  ff.position.set(0, (mouthY0 + mouthY1) / 2, mouthZ);
+  ff.renderOrder = 5;
+  g.add(ff);
+  const hangarShield = {
+    mesh: ff,
+    set(level, flicker, t) {
+      ffMat.uniforms.level.value = level;
+      ffMat.uniforms.flicker.value = flicker;
+      ffMat.uniforms.time.value = t;
+      ff.visible = level > 0.02;
+    },
+  };
 
   // Reaktor steht im hinteren Teil der oberen Bucht
   const reactorGroup = new THREE.Group();
@@ -1255,27 +1284,26 @@ export function buildDestroyer() {
     col([x - 5.8, BT + 1, z - 5.8], [x + 5.8, BT + 18, z + 5.8]);
   }
 
-  // Hangar-Steuerarray am vorderen Rand der oberen Bucht (von oben beschießbar)
+  // Schildprojektoren am Sturz des vorderen Tors (angreifbar, sobald das Kraftfeld fällt)
   const hangarGroup = new THREE.Group();
   hangarGroup.name = 'hangarSystem';
   {
     const HB = new Buckets(units);
-    const zc = HZ0 + 6;
-    const yb = floorAt(zc);
-    HB.box('dark', [-16, yb + WALL - 2, zc - 3], [16, yb + WALL + 2.2, zc + 4]);
-    HB.box('wall', [-12, yb + WALL + 2.2, zc - 2], [12, yb + WALL + 5, zc + 3]);
-    for (const x of [-14, 14]) HB.box('dark', [x - 1.8, yb + 4, zc - 2], [x + 1.8, yb + WALL, zc + 2]);
-    HB.box('frame', [-14, yb + WALL + 4.6, zc - 3.2], [14, yb + WALL + 5.2, zc + 3.4]);
+    const zc = HZ0 - 0.2;
+    const yb = floorAt(HZ0) + WALL - 1.2;
+    HB.box('dark', [-16, yb, zc - 2.2], [16, yb + 2.4, zc + 2.4]);
+    HB.box('wall', [-12, yb + 2.4, zc - 1.6], [12, yb + 4.2, zc + 1.8]);
+    HB.box('frame', [-14, yb + 4.0, zc - 2.4], [14, yb + 4.7, zc + 2.2]);
     HB.build(hangarGroup, mats);
     const projGeo = [];
-    for (const x of [-8, 0, 8]) {
-      const c = new THREE.CylinderGeometry(1.8, 2.4, 3.2, 14);
-      c.translate(x, yb + WALL + 6.4, zc);
+    for (const x of [-10, 0, 10]) {
+      const c = new THREE.CylinderGeometry(1.5, 2.1, 2.6, 12);
+      c.translate(x, yb - 1.5, zc);
       projGeo.push(c);
     }
     hangarGroup.add(new THREE.Mesh(mergeGeometries(fixAttrs(projGeo)), mats.nozzle));
-    const sp = glowSprite(0xff6a28, 16);
-    sp.position.set(0, yb + WALL + 9, zc);
+    const sp = glowSprite(0x7ec8ff, 14);
+    sp.position.set(0, yb + 6, zc);
     hangarGroup.add(sp);
   }
   g.add(hangarGroup);
@@ -1377,19 +1405,23 @@ export function buildDestroyer() {
 
   // ---------- Vertrag ----------
   g.userData.colliders = colliders;
-  const bayFloor = Math.min(floorAt(HZ0), floorAt(HZ1));
-  const bayCeil = Math.max(floorAt(HZ0), floorAt(HZ1)) + WALL + 10;
+  const bayFloor = Math.min(floorAt(HZ0), floorAt(HZ1)) + 0.3;
+  const bayCeil = Math.min(floorAt(HZ0), floorAt(HZ1)) + WALL - 2;
   g.userData.hangar = { min: new THREE.Vector3(-HX + 2, bayFloor, HZ0), max: new THREE.Vector3(HX - 2, bayCeil, HZ1) };
+  g.userData.hangarDoor = { z: mouthZ, minX: -mouthX, maxX: mouthX, minY: mouthY0, maxY: mouthY1 };
+  g.userData.forceField = hangarShield;
   g.userData.reactor = { group: reactorGroup, core: reactorCore, mat: coreMat, glow: rGlow, radius: 9 };
+  const spawnZ = HZ0 + 18;
   g.userData.launch = {
-    pos: new THREE.Vector3(0, floorAt(bayMidZ) + 7, bayMidZ),
-    dir: new THREE.Vector3(0, 0.82, -0.55).normalize(),
+    pos: new THREE.Vector3(0, floorAt(spawnZ) + 4.2, spawnZ),
+    dir: new THREE.Vector3(0, 0, -1),
+    spread: new THREE.Vector3(10, 1.2, 8),
   };
   g.userData.turretMounts = turretMounts;
   g.userData.subsystems = {
     bridge: { object: bridgeGroup, center: new THREE.Vector3(0, BY + 13, 170), radius: 32 },
     shieldGens,
-    hangarSystem: { object: hangarGroup, center: new THREE.Vector3(0, floorAt(HZ0) + WALL + 4, HZ0 + 6), radius: 18 },
+    hangarSystem: { object: hangarGroup, center: new THREE.Vector3(0, floorAt(HZ0) + WALL + 1.5, HZ0), radius: 14 },
   };
   g.userData.engines = engines;
   // Radius der Hüllkugel um den Ursprung
