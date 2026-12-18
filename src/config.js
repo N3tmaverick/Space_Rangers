@@ -109,6 +109,22 @@ export const CONFIG = {
     radius: 4.5,
     callsigns: ['Blue 2', 'Blue 3', 'Blue 4', 'Blue 5'],
   },
+  // Start aus dem Hangar wie in templates/Jet_Starting.mp4: Jäger stehen auf dem Fahrwerk, rollen mit Schub an
+  // und heben ab; das Kraftfeld am Ausgang schaltet ab, sobald ein eigener Jäger startet oder anfliegt.
+  taxi: {
+    liftoffSpeed: 30, // ab hier lässt sich die Nase hochziehen (m/s)
+    accel: 20, // Beschleunigung beim Rollen auf dem Fahrwerk (m/s²)
+    autoLiftSpeed: 55, // ab hier hebt der Jäger von selbst ab
+    steer: 0.55, // Lenkung am Boden (Anteil der Gierrate)
+    gearHeight: 6, // so hoch über dem Boden bleibt das Fahrwerk ausgefahren (m)
+    wingAccel: 26, // Beschleunigung der Flügelmänner beim Anrollen (m/s²)
+    wingStagger: 0.9, // Abstand zwischen den Starts der Flügelmänner (s)
+    rollTrigger: 6, // ab diesem Tempo des Anführers rollen die Flügelmänner los (m/s)
+    hangarPitch: 0.45, // Nicken in der Halle nach dem Abheben gedämpft (kein Steilflug in die Decke)
+    ceiling: 30, // Meter über Rollhöhe, ab denen in der Halle sanft abgefangen wird (Decke/Kräne bei ~40 m)
+    fieldTriggerSpeed: 3, // ab diesem Tempo eines Jägers in der Startbahn öffnet sich das Kraftfeld
+    fieldHold: 3, // so lange bleibt das Feld nach dem letzten Jäger noch offen (s)
+  },
   // Träger: werden von den Hauptgeschützen der Zerstörer beschossen und können zerstört werden.
   // Der zweite Träger springt erst später aus dem Subraum und startet Staffel Red.
   carriers: {

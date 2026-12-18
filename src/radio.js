@@ -6,6 +6,40 @@ import { CONFIG } from './config.js';
 
 const synth = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis : null;
 
+// Stimmungen: Die Sprachausgabe kennt nur Tempo, Tonhöhe und Lautstärke. Gefühl entsteht deshalb aus dem
+// Zusammenspiel: aufgeregte Sprüche werden in Satzstücke zerlegt, die schneller und mit steigender, zitternder
+// Tonhöhe gesprochen werden (sich überschlagende Stimme); dazu kommt ein passender Hintergrund im Funk
+// (Warnton im Cockpit, Laserfeuer, stärkeres Rauschen, hastiges Atmen). Ruhige Sprüche sind langsamer und tiefer.
+//   rate/pitch: Faktoren auf die Grundstimme des Sprechers · split: in Satzstücke zerlegen
+//   rise: Tonhöhenanstieg je Satzstück · shake: zufälliges Zittern der Tonhöhe je Stück
+//   bed: Hintergrund im Funk (audio.radioBed) · breath: hastiges Einatmen vor dem Spruch
+export const MOODS = {
+  calm: { rate: 0.94, pitch: 0.96, volume: 0.85, split: false, rise: 0, shake: 0, bed: null },
+  control: { rate: 0.98, pitch: 0.94, volume: 0.9, split: false, rise: 0, shake: 0, bed: null },
+  tense: { rate: 1.06, pitch: 1.04, volume: 0.95, split: false, rise: 0, shake: 0.03, bed: 'static' },
+  urgent: { rate: 1.14, pitch: 1.09, volume: 1, split: true, rise: 0.035, shake: 0.04, bed: 'alarm' },
+  panic: { rate: 1.24, pitch: 1.16, volume: 1, split: true, rise: 0.05, shake: 0.06, bed: 'fight', breath: true },
+  cheer: { rate: 1.1, pitch: 1.13, volume: 1, split: true, rise: -0.03, shake: 0.04, bed: null },
+  grim: { rate: 0.86, pitch: 0.86, volume: 0.85, split: false, rise: 0, shake: 0, bed: 'static' },
+  alarm: { rate: 1.08, pitch: 1.0, volume: 1, split: true, rise: 0.03, shake: 0.03, bed: 'klaxon' },
+};
+// Standardstimmung je Funkklasse, wenn ein Spruch keine eigene angibt
+const DEFAULT_MOOD = { friend: 'calm', control: 'control', alert: 'alarm' };
+
+// Text in Satzstücke zerlegen (an ! ? . , … und Gedankenstrichen), Satzzeichen bleiben am Stück
+export function splitPhrases(text) {
+  const parts = text.match(/[^!?.,;…—]+[!?.,;…—]*\s*/g) || [text];
+  const out = [];
+  for (const p of parts) {
+    const t = p.trim();
+    if (!t) continue;
+    // Sehr kurze Stücke (ein Wort ohne Gewicht) an das vorige hängen, damit es nicht abgehackt klingt
+    if (out.length && t.replace(/[^a-z]/gi, '').length < 3) out[out.length - 1] += ' ' + t;
+    else out.push(t);
+  }
+  return out.length ? out : [text];
+}
+
 // Einfacher Hash für eine feste Stimme je Sprecher
 function hash(str) {
   let h = 0;
@@ -52,11 +86,13 @@ export class Radio {
 
   stop() {
     if (synth) synth.cancel();
+    if (this.audio && this.audio.stopRadioBed) this.audio.stopRadioBed();
   }
 
   // Pause im Spiel: laufenden Spruch anhalten bzw. fortsetzen
   pause() {
     if (synth && synth.speaking) synth.pause();
+    if (this.audio && this.audio.stopRadioBed) this.audio.stopRadioBed();
   }
 
   resume() {
@@ -74,9 +110,10 @@ export class Radio {
 
   // speaker: Rufzeichen (z. B. 'Blue 3'), lines: Text oder Liste von Varianten.
   // opts: prio 1 (Geplauder) … 3 (wichtig), key/cooldown (Drosselung je Anlass), group/groupCooldown (Drosselung
-  // einer ganzen Gruppe von Anlässen), cls ('friend' | 'control' | 'alert')
+  // einer ganzen Gruppe von Anlässen), cls ('friend' | 'control' | 'alert'), mood (siehe MOODS)
   say(speaker, lines, opts = {}) {
     const { prio = 1, key = null, cooldown = 0, group = null, groupCooldown = 0, cls = 'friend' } = opts;
+    const mood = MOODS[opts.mood] ? opts.mood : DEFAULT_MOOD[cls] || 'calm';
     if (!speaker) return false;
     // Erst prüfen, ohne zu sperren, dann beide Sperren setzen
     const free = (k) => !k || !(this.cool.has(k) && this.t < this.cool.get(k));
@@ -84,10 +121,10 @@ export class Radio {
     this.ready(key, cooldown);
     this.ready(group, groupCooldown);
     const text = Array.isArray(lines) ? lines[Math.floor(Math.random() * lines.length)] : lines;
-    this.queue.push({ speaker, text, prio, cls, at: this.t });
+    this.queue.push({ speaker, text, prio, cls, mood, at: this.t });
     // Wichtiges unterbricht laufendes Geplauder
     if (prio >= 3 && this.current && this.current.prio <= 1 && this.t < this.busyUntil) {
-      if (synth) synth.cancel();
+      this.stop();
       this.busyUntil = this.t + 0.3;
       this.current = null;
     }
@@ -116,27 +153,54 @@ export class Radio {
     return Math.max(0, Math.min(1, (s.volumeVoice ?? 0.9) * s.volumeMaster));
   }
 
+  // Sprechweise eines Spruchs: Liste der Satzstücke mit Tempo, Tonhöhe und Lautstärke (auch für Tests)
+  delivery(m) {
+    const M = MOODS[m.mood] || MOODS.calm;
+    const h = hash(m.speaker);
+    const control = m.cls === 'control';
+    // Grundstimme: Leitstelle ruhig und tiefer, Piloten schneller und je Rufzeichen etwas anders
+    const basePitch = control ? 0.85 : 0.86 + (h % 9) * 0.035;
+    const baseRate = control ? 1.02 : 1.05 + (h % 5) * 0.03;
+    const pieces = M.split ? splitPhrases(m.text) : [m.text];
+    return pieces.map((text, i) => {
+      const shake = M.shake ? (Math.random() * 2 - 1) * M.shake : 0;
+      // Ausrufe werden etwas höher und schneller herausgestoßen
+      const excl = /!\s*$/.test(text) && M.split ? 0.04 : 0;
+      return {
+        text,
+        pitch: Math.max(0.5, Math.min(1.7, basePitch * M.pitch * (1 + M.rise * i + shake + excl))),
+        rate: Math.max(0.7, Math.min(1.6, baseRate * M.rate * (1 + excl * 0.5))),
+        volume: M.volume,
+      };
+    });
+  }
+
   play(m) {
     const R = CONFIG.radio;
+    const M = MOODS[m.mood] || MOODS.calm;
     this.current = m;
     this.hud.radioLine(m.speaker, m.text, m.cls);
-    this.log.push({ t: Math.round(this.t * 10) / 10, speaker: m.speaker, text: m.text });
+    const parts = this.delivery(m);
+    this.log.push({ t: Math.round(this.t * 10) / 10, speaker: m.speaker, text: m.text, mood: m.mood, parts: parts.map((p) => ({ text: p.text, pitch: +p.pitch.toFixed(3), rate: +p.rate.toFixed(3) })) });
     if (this.log.length > 80) this.log.shift();
-    // Geschätzte Sprechdauer (Sprechtempo ~1,15) – Mindestabstand auch ohne Sprachausgabe
-    this.busyUntil = this.t + 0.5 + m.text.length * 0.06 + R.minGap;
+    // Geschätzte Sprechdauer – Mindestabstand auch ohne Sprachausgabe; schnelleres Sprechen ist früher fertig
+    const speakTime = 0.5 + (m.text.length * 0.06) / M.rate + (parts.length - 1) * 0.12;
+    this.busyUntil = this.t + speakTime + R.minGap;
     const vol = this.voiceVolume();
     if (!synth || vol < 0.01 || typeof SpeechSynthesisUtterance === 'undefined') return;
     this.audio.radioClick(true);
-    const u = new SpeechSynthesisUtterance(m.text);
-    u.lang = 'en-US';
+    if (M.bed || M.breath) this.audio.radioBed(M.bed, speakTime, M.breath);
     const h = hash(m.speaker);
-    if (this.voices.length) u.voice = this.voices[h % this.voices.length];
-    const control = m.cls === 'control';
-    // Leitstelle ruhig und tiefer, Piloten schneller und je Rufzeichen etwas anders
-    u.pitch = control ? 0.85 : 0.8 + (h % 9) * 0.06;
-    u.rate = control ? 1.05 : 1.12 + (h % 5) * 0.04;
-    u.volume = vol;
-    u.onend = () => this.audio.radioClick(false);
-    synth.speak(u);
+    const voice = this.voices.length ? this.voices[h % this.voices.length] : null;
+    parts.forEach((p, i) => {
+      const u = new SpeechSynthesisUtterance(p.text);
+      u.lang = 'en-US';
+      if (voice) u.voice = voice;
+      u.pitch = p.pitch;
+      u.rate = p.rate;
+      u.volume = Math.min(1, vol * p.volume);
+      if (i === parts.length - 1) u.onend = () => this.audio.radioClick(false);
+      synth.speak(u);
+    });
   }
 }

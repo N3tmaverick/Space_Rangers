@@ -19,8 +19,12 @@ npm start          # baut das Spiel und startet http://localhost:8080
 
 ## Spielprinzip
 
-- Du startest im Hangar des eigenen Trägers, zusammen mit **vier Flügelmännern** (Blue 2–5, du bist Blue 1). Gib Schub und fliege
-  aus der Öffnung – die Staffel startet hinter dir und fliegt in V-Formation mit. Du bist der Staffelführer:
+- Du startest im großen Hangar des eigenen Trägers (nach `templates/Jet_Starting.mp4`), zusammen mit **vier Flügelmännern**
+  (Blue 2–5, du bist Blue 1); an den Seiten stehen weitere geparkte Jäger. Die Jäger stehen auf ihrem **Fahrwerk**:
+  Gib Schub (W) – du rollst an (A/D lenkt), das blau schimmernde **Kraftfeld** am Hangarausgang schaltet mit Brummen ab,
+  ab 30 m/s hebst du mit *Nase hoch* (↓) ab (spätestens bei 55 m/s von selbst), das Fahrwerk fährt ein. Die Staffel rollt
+  versetzt hinter dir an, wirbelt am Ausgang Staub auf und fliegt dann in V-Formation mit. Ist die Startbahn wieder
+  frei, schaltet sich das Kraftfeld nach 3 s wieder ein. Du bist der Staffelführer:
   - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
   - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
   - **R** – Station verteidigen: die Staffel jagt die Angreifer der Station
@@ -86,6 +90,12 @@ Piloten, Träger und Station funken auf Englisch, zum Beispiel *„Blue 3: Under
 heißen Charlie, Kilo, Sierra … nach ihrem Zerstörer), Flügelmann unter Beschuss oder ohne Schild, Abschüsse, Verluste,
 Raketenwarnung, Verfolger im Nacken, Bestätigung der Staffelbefehle, Zerstörer und Träger springen ein, Träger unter
 Beschuss (mit Rumpfstand), Station angegriffen, Brückenschild und Hangar zerstört, Sieg.
+
+**Emotionen:** Jeder Funkspruch hat eine Stimmung (`MOODS` in `src/radio.js`): *ruhig*, *Leitstelle*, *angespannt*,
+*dringend*, *Panik*, *Jubel*, *bedrückt* und *Alarm*. Je nach Stimmung sprechen die Piloten schneller und höher,
+Ausrufe werden in einzelne Satzstücke zerlegt, die sich steigern (z. B. *„Under attack! Under attack! Please, help me!“*),
+und im Hintergrund des Funks hört man Rauschen, Cockpit-Warntöne, Gefechtslärm samt hastigem Atmen oder die Alarmsirene.
+Bei Abschüssen jubeln sie, bei Verlusten klingen sie gedrückt und langsam.
 
 Die Stimmen kommen aus der Sprachausgabe des Browsers (unter Windows z. B. *Microsoft David/Zira*, in Chrome
 zusätzlich *Google US/UK English*) – es werden keine Audiodateien gebraucht. Funk-Klicken und Untertitel (links oben)
@@ -157,7 +167,7 @@ Alles wird im Browser gespeichert (localStorage).
     Fensterbändern, der sich zum schlanken Heck verjüngt; kantiger Bug, große glatte Unterschale, ein langes Gewächshaus-
     Fensterband mit erhabener weißer Einfassung und hellen Metallpfosten – spiegelndes Glas vor einer tiefen Halle mit
     Bäumen und Büschen –, Glaskuppel, Gitter-Andockrahmen und Andock-Aussparung
-    am Heck, Hangar im Bug mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass, Düsenring und großer, nach außen
+    am Heck, großer Hangar im Bug (`src/models/hangar.js`: Halle mit Galerie, Kränen, Deckenlampen, Gitterbahnen, 20 geparkten Jägern und Kraftfeld am Ausgang) mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass, Düsenring und großer, nach außen
     versetzter Heckkappe an gebogenen Auslegern mit Verbindungsstrebe.
   - Raumstation (`src/models/station.js`): breiter zentraler Turm mit Kuppel, Antennen und
     Fusionsreaktor; sechs getrennte Ringröhren mit Spalten und Streben dazwischen,
@@ -171,7 +181,9 @@ Alles wird im Browser gespeichert (localStorage).
 ## Sound & Musik
 
 Alle Soundeffekte (Triebwerk, Laser, Raketen, Explosionen, Treffer, Warnungen) werden live mit der
-Web-Audio-API erzeugt – es werden keine Audiodateien benötigt.
+Web-Audio-API erzeugt – es werden keine Audiodateien benötigt. Der **Laser** ist aus vier Schichten aufgebaut
+(tiefer Bass-Schlag, zwei verstimmte Sägezähne durch einen resonanten Tiefpass-Sweep, Knack-Transiente, Nachklang),
+läuft durch eine weiche Sättigung und ein kurzes Echo und klingt dadurch voll statt dünn; Feindlaser sind tiefer und rauer.
 
 **Hintergrundmusik:** Das Lied `music/Space Fight.mp3` läuft ab dem ersten Klick im Menü in Schleife.
 Im **Admin-Bereich** (Hauptmenü oder Pause) lassen sich *Hintergrundmusik* und *Spielsounds (Effekte)*
@@ -194,8 +206,8 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `src/game.js` | Spielwelt, Kollisionen, Waffen, Kamera, Spielzustand |
 | `src/entities.js` | Spieler, KI-Flug (Dogfight), Feindjäger, Flügelmänner (Staffeln Blue/Red), Zerstörer mit Vormarsch, Hauptgeschützen und Teilsystemen, Träger, Station, Türme, Reaktor, Raketen, Wracks |
 | `src/models.js` | Gemeinsame Modell-Helfer, Texturen, Cockpit, Raketen |
-| `src/models/*.js` | Prozedurale Modelle nach `templates/`: Jäger, Feindjäger, Zerstörer, Träger, Raumstation |
-| `src/effects.js` | Explosionen, Trümmerteile, Laser, Weltraumkulisse, Boost-Effekte |
+| `src/models/*.js` | Prozedurale Modelle nach `templates/`: Jäger (mit Fahrwerk), Feindjäger, Zerstörer, Träger, Träger-Hangar, Raumstation |
+| `src/effects.js` | Explosionen, Trümmerteile, Laser, Weltraumkulisse, Boost-Effekte, Staubwolken |
 | `src/planet.js` | Planet (Shader), Höhe über der Atmosphäre |
 | `src/hud.js` | HUD, Radar, Zielerfassung, Menüs |
 | `src/admin.js` | Admin-Bereich (Tastenbelegung, Einstellungen) |

@@ -989,6 +989,8 @@ function buildFighter(variant) {
   // die unteren Viertel nutzen die Geometrie der unteren Flügel (tieferer Grundriss)
   const pivots = [];
   const engines = [];
+  const plumes = [];
+  const plumeMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   const muzzleRefs = [];
   for (const side of [1, -1]) {
     for (const up of [1, -1]) {
@@ -1005,6 +1007,13 @@ function buildFighter(variant) {
       flame.position.set(side * (ENG.x - QOFF), up * ENG.y, 6.3);
       pivot.add(flame);
       engines.push(flame);
+      // Abgasstrahl: zwei ineinanderliegende, zum Ende verblassende Kegel (Länge folgt dem Schub)
+      const plume = new THREE.Group();
+      plume.position.set(side * (ENG.x - QOFF), up * ENG.y, 6.1);
+      plume.add(new THREE.Mesh(plumeGeometry(P.flame), plumeMat));
+      plume.visible = false;
+      pivot.add(plume);
+      plumes.push(plume);
       const muzzle = new THREE.Object3D();
       muzzle.position.set(side * (GUN.x - QOFF), up * GUN.y, MUZZLE_Z);
       pivot.add(muzzle);
@@ -1029,10 +1038,168 @@ function buildFighter(variant) {
   g.userData.foil = 1;
 
   g.userData.engines = engines;
+  // Schub 0 … ~1,5 → Länge und Dicke der Abgasstrahlen (0 = aus)
+  let thrust = -1;
+  g.userData.setThrust = (t) => {
+    if (Math.abs(t - thrust) < 0.01) return;
+    thrust = t;
+    for (const pl of plumes) {
+      pl.visible = t > 0.03;
+      const r = 0.75 + 0.35 * Math.min(1, t);
+      pl.scale.set(r, r, 0.4 + t * 6.5);
+    }
+  };
+  g.userData.setThrust(0);
   // Abwechselnd feuern: oben rechts, unten links, unten rechts, oben links
   g.userData.muzzles = [muzzles[0], muzzles[3], muzzles[1], muzzles[2]];
   g.userData.missileMuzzle = new THREE.Vector3(0, -0.68, -2.0);
+  addLandingGear(g);
+  const sun = { value: 1 };
+  maskSun(g, sun);
+  g.userData.setSun = (v) => {
+    sun.value = v;
+  };
+  g.userData.sun = sun;
   return g;
+}
+
+// ---------- Fahrwerk (Start und Rollen im Hangar wie in templates/Jet_Starting.mp4) ----------
+// Bugfahrwerk unter der Nase, zwei leicht gespreizte Hauptfahrwerke unter dem hinteren Rumpf. Die Räder stehen
+// GEAR_HEIGHT unter dem Ursprung des Jägers (Bodenfreiheit: Unterkante der zugeklappten Flügel ~1,45 m darüber).
+export const GEAR_HEIGHT = 2.85;
+let _gearGeo = null;
+function gearGeometries() {
+  if (_gearGeo) return _gearGeo;
+  const parts = (list) => mergeGeometries(list.map((x) => (x.index ? x.toNonIndexed() : x)), false);
+  const cyl = (r0, r1, len, seg, pos, rot = [0, 0, 0]) => {
+    const c = new THREE.CylinderGeometry(r0, r1, len, seg);
+    c.rotateX(rot[0]); c.rotateY(rot[1]); c.rotateZ(rot[2]);
+    c.translate(...pos);
+    return c;
+  };
+  const box = (w, h, d, pos) => new THREE.BoxGeometry(w, h, d).translate(...pos);
+  const R = GEAR_HEIGHT;
+  // Bugbein: Drehpunkt am Rumpfboden (y = −0,5), Beinlänge bis zur Radachse
+  const noseLen = R - 0.5 - 0.3;
+  const nose = parts([
+    cyl(0.1, 0.08, noseLen, 8, [0, -noseLen / 2, 0]),
+    cyl(0.14, 0.14, 0.5, 8, [0, -noseLen * 0.62, 0]), // Federbein-Hülse
+    box(0.36, 0.08, 0.16, [0, -noseLen, 0]), // Gabel
+    box(0.05, 0.4, 0.12, [-0.16, -noseLen - 0.06, 0]),
+    box(0.05, 0.4, 0.12, [0.16, -noseLen - 0.06, 0]),
+    cyl(0.04, 0.04, 0.9, 6, [0, -noseLen * 0.45, 0.32], [0.62, 0, 0]), // Strebe nach hinten
+  ]);
+  const noseWheel = parts([cyl(0.3, 0.3, 0.2, 16, [0, -noseLen, 0], [0, 0, Math.PI / 2])]);
+  // Hauptbein: Drehpunkt am hinteren Rumpfboden (y = −0,95), schräg nach außen gespreizt
+  const mainDrop = R - 0.95 - 0.452; // senkrechter Abstand Drehpunkt → Radachse (gespreiztes Doppelrad: äußeres Rad setzt auf)
+  const mainSplay = Math.atan2(0.45, mainDrop);
+  const mainLen = Math.hypot(0.45, mainDrop);
+  const main = parts([
+    cyl(0.13, 0.1, mainLen, 8, [0, -mainLen / 2, 0]),
+    cyl(0.18, 0.18, 0.55, 8, [0, -mainLen * 0.6, 0]),
+    box(0.22, 0.12, 0.5, [0, -mainLen, 0]), // Achsträger
+    cyl(0.05, 0.05, 1.2, 6, [-0.32, -mainLen * 0.5, 0], [0, 0, -0.5]), // Knickstrebe zur Rumpfmitte
+    box(0.04, 0.9, 0.7, [0.17, -0.45, 0]), // Fahrwerksklappe
+  ]);
+  const mainWheel = parts([
+    cyl(0.4, 0.4, 0.24, 18, [0.16, -mainLen, 0], [0, 0, Math.PI / 2]),
+    cyl(0.4, 0.4, 0.24, 18, [-0.14, -mainLen, 0], [0, 0, Math.PI / 2]),
+  ]);
+  _gearGeo = { nose, noseWheel, main, mainWheel, mainLen, noseLen, mainSplay };
+  return _gearGeo;
+}
+
+// Sonnenlicht je Jäger dämpfbar (im Hangar fällt keine Sonne auf den Jäger): uniform sunMul skaliert den
+// direkten Anteil der Richtungslichter. Alle Jäger teilen sich das Shaderprogramm, jeder hat eigene Werte.
+// Alle Standard-Materialien unter root an den Sonnen-Regler uni hängen (je Material nur einmal)
+export function maskSun(root, uni) {
+  root.traverse((o) => {
+    if (o.isMesh && o.material.isMeshStandardMaterial && !o.material.userData.sunMasked) {
+      o.material.userData.sunMasked = true;
+      sunMask(o.material, uni);
+    }
+  });
+}
+
+function sunMask(mat, uni) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.sunMul = uni;
+    sh.fragmentShader = 'uniform float sunMul;\n' + sh.fragmentShader.replace(
+      '#include <lights_fragment_begin>',
+      THREE.ShaderChunk.lights_fragment_begin.replace(
+        'getDirectionalLightInfo( directionalLight, directLight );',
+        'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= sunMul;',
+      ),
+    );
+  };
+  mat.customProgramCacheKey = () => 'fighterSun';
+}
+
+// Abgaskegel: Spitze nach hinten (+Z), Grundfläche an der Düse; Vertexfarbe verblasst zur Spitze (additiv).
+// Ein Mesh je Düse: äußerer Kegel in der Flammenfarbe, innerer, kürzerer Kern fast weiß.
+const _plumeGeo = new Map();
+function plumeGeometry(flame) {
+  if (_plumeGeo.has(flame)) return _plumeGeo.get(flame);
+  const fc = new THREE.Color(flame);
+  const core = new THREE.Color(0xdff4ff);
+  const cone = (r, len, c) => {
+    const cg = new THREE.ConeGeometry(r, len, 14, 6, true);
+    cg.rotateX(Math.PI / 2); // Spitze von +Y nach +Z
+    cg.translate(0, 0, len / 2);
+    const pos = cg.attributes.position;
+    const col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const k = Math.pow(Math.max(0, 1 - pos.getZ(i) / len), 1.6);
+      col[i * 3] = c.r * k;
+      col[i * 3 + 1] = c.g * k;
+      col[i * 3 + 2] = c.b * k;
+    }
+    cg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return cg.toNonIndexed();
+  };
+  const geo = mergeGeometries([cone(0.55, 1, fc), cone(0.28, 0.7, core)], false);
+  _plumeGeo.set(flame, geo);
+  return geo;
+}
+
+function addLandingGear(g) {
+  const G = gearGeometries();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x9aa1a9, metalness: 0.7, roughness: 0.35 });
+  const tire = new THREE.MeshStandardMaterial({ color: 0x202326, metalness: 0.1, roughness: 0.85 });
+  const legs = [];
+  const make = (geo, wheel, pos, splay, fold) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(...pos);
+    pivot.add(new THREE.Mesh(geo, metal), new THREE.Mesh(wheel, tire));
+    pivot.userData.splay = splay;
+    pivot.userData.fold = fold;
+    g.add(pivot);
+    legs.push(pivot);
+  };
+  make(G.nose, G.noseWheel, [0, -0.5, -3.55], 0, 1); // klappt nach vorn in den Rumpf
+  // Hauptfahrwerke: leicht gespreizt (Radachse bei x ≈ ±1,4), Rad genau auf Bodenhöhe
+  const spl = G.mainSplay;
+  for (const s of [-1, 1]) {
+    make(G.main, G.mainWheel, [s * 0.95, -0.95, 2.6], s * spl, -1);
+    legs[legs.length - 1].scale.x = s; // Klappe und Strebe gespiegelt
+  }
+  let cur = -1;
+  // t: 0 = eingefahren (unsichtbar), 1 = ausgefahren
+  g.userData.setGear = (t) => {
+    t = Math.max(0, Math.min(1, t));
+    if (Math.abs(t - cur) < 1e-4) return;
+    cur = t;
+    const k = 1 - t;
+    for (const p of legs) {
+      p.visible = t > 0.02;
+      // ausgefahren: Spreizung; beim Einfahren um die Querachse in den Rumpf klappen und kleiner werden
+      p.rotation.set(p.userData.fold * k * 1.45, 0, p.userData.splay * t);
+      const sc = 0.35 + 0.65 * t;
+      p.scale.set(Math.sign(p.scale.x || 1) * sc, sc, sc);
+    }
+  };
+  g.userData.gear = 0;
+  g.userData.setGear(0);
 }
 
 // ---------- Spielerjäger „Falke“ ----------

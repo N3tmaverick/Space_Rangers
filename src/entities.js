@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { buildMissile, glowSprite } from './models.js';
 import { buildDestroyerTurret } from './models/destroyer.js';
-import { buildPlayerShip } from './models/fighter.js';
+import { buildPlayerShip, GEAR_HEIGHT } from './models/fighter.js';
 import { buildEnemyFighter } from './models/enemyFighter.js';
 import { atmoAltitude, downDir } from './planet.js';
 
@@ -218,6 +218,10 @@ export class Player {
     this.lockWarn = 0; // 0..1: Fortschritt der stärksten feindlichen Zielerfassung
     this.jamUntil = 0; // bis zu dieser Spielzeit stört der letzte Täuschkörper die Zielerfassung
     this.inHangar = false;
+    // Rollen im Hangar: onGround = steht/rollt auf dem Fahrwerk; groundY = Höhe des Jägers über dem Hallenboden
+    // (Weltkoordinate, vom Spiel je Bild gesetzt, null außerhalb des eigenen Hangars)
+    this.onGround = false;
+    this.groundY = null;
     this.lastDamage = -99;
     this.target = null;
     this.vel.set(0, 0, 0);
@@ -370,9 +374,22 @@ export class Player {
     }
     // Wendigkeit hängt vom Tempo ab: im Kurvenbereich (mittlerer Schub) am engsten
     const man = this.drifting ? D.turnMul : this.maneuver();
-    const tPitch = input.axis('pitchUp', 'pitchDown') * P.pitchRate * sens * inv * man;
-    const tYaw = input.axis('yawLeft', 'yawRight') * P.yawRate * sens * man;
-    const tRoll = input.axis('rollLeft', 'rollRight') * P.rollRate * sens;
+    let tPitch = input.axis('pitchUp', 'pitchDown') * P.pitchRate * sens * inv * man;
+    let tYaw = input.axis('yawLeft', 'yawRight') * P.yawRate * sens * man;
+    let tRoll = input.axis('rollLeft', 'rollRight') * P.rollRate * sens;
+    const G = CONFIG.taxi;
+    if (this.onGround) {
+      // Auf dem Fahrwerk: nur lenken (Bugrad), kein Rollen; Nase hoch erst ab Abhebegeschwindigkeit
+      tYaw *= G.steer;
+      tRoll = 0;
+      if (tPitch < 0 || this.speed < G.liftoffSpeed) tPitch = 0;
+    } else if (this.groundY !== null) {
+      // In der Halle in der Luft: Nase nur gedämpft heben, unter der Hallendecke sanft abfangen
+      tPitch *= G.hangarPitch;
+      const room = this.groundY + G.ceiling - this.mesh.position.y;
+      const up = _v1.copy(FWD).applyQuaternion(this.mesh.quaternion).y;
+      if (room < 12 && up > 0) tPitch = Math.min(tPitch, -P.pitchRate * 0.7 * (1 - Math.max(0, room) / 12));
+    }
     this.input = { pitch: tPitch / P.pitchRate, yaw: tYaw / P.yawRate, roll: tRoll / P.rollRate };
     const k = 1 - Math.exp(-8 * dt);
     this.angVel.x += (tPitch - this.angVel.x) * k;
@@ -401,7 +418,9 @@ export class Player {
         this.boost = Math.min(P.boostMax, this.boost + P.boostRegen * this.powerFactor(0) * dt);
       }
       if (braking) target = 0;
-      const acc = (this.boosting ? P.accel * 1.8 : P.accel) * (braking ? 1.5 : 1);
+      let acc = (this.boosting ? P.accel * 1.8 : P.accel) * (braking ? 1.5 : 1);
+      // Auf dem Fahrwerk zieht der Jäger langsamer an (Anrollen wie in der Startvorlage)
+      if (this.onGround && this.speed < target) acc = Math.min(acc, CONFIG.taxi.accel * (this.boosting ? 1.6 : 1));
       if (this.speed < target) this.speed = Math.min(target, this.speed + acc * dt);
       else this.speed = Math.max(target, this.speed - acc * dt);
     }
@@ -417,12 +436,54 @@ export class Player {
         else this.moveDir.normalize();
       } else this.moveDir.copy(fwd);
     }
+    // Am Boden: waagerecht rollen (Nase nur um die Hochachse gedreht)
+    if (this.onGround) {
+      if (tPitch > 0.05 || this.speed >= G.autoLiftSpeed) {
+        // Abheben: Fahrwerk verlässt den Boden, beim selbsttätigen Abheben hebt sich die Nase leicht
+        this.onGround = false;
+        if (tPitch <= 0.05) this.mesh.quaternion.multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), 0.03));
+      } else {
+        fwd.y = 0;
+        if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+        fwd.normalize();
+        this.mesh.quaternion.setFromUnitVectors(FWD, fwd);
+        this.moveDir.copy(fwd);
+        this.angVel.x = 0;
+        this.angVel.z = 0;
+      }
+    }
     this.vel.copy(this.moveDir).multiplyScalar(this.speed);
+    const yPrev = this.mesh.position.y;
     this.mesh.position.addScaledVector(this.vel, dt);
+    if (this.groundY !== null && this.mesh.position.y < this.groundY) {
+      // Hallenboden: nicht tiefer als das Fahrwerk; langsam aufgesetzt → wieder rollen
+      this.mesh.position.y = this.groundY;
+      if (this.vel.y < 0) this.vel.y = 0;
+      if (!this.onGround && this.speed < G.liftoffSpeed) this.onGround = true;
+    }
+    // Hallendecke: von unten fest begrenzt (kein Steigflug ins Tor-Oberteil); wer hoch durchs Tor
+    // hereinkommt, wird sanft abgesenkt statt zu springen
+    const ceilY = this.groundY !== null ? this.groundY + G.ceiling + 3 : Infinity;
+    if (this.mesh.position.y > ceilY) {
+      this.mesh.position.y = yPrev <= ceilY + 0.01 ? ceilY : Math.max(ceilY, Math.min(yPrev, this.mesh.position.y) - 14 * dt);
+    }
+    if (this.groundY === null) this.onGround = false;
 
-    // Triebwerksflammen
-    const f = 0.5 + (this.speed / P.boostSpeed) * 1.6 + (this.boosting ? 0.9 : 0);
-    for (const e of this.mesh.userData.engines) e.scale.setScalar(f * (0.9 + Math.random() * 0.2));
+    // Triebwerksflammen: im Hangar folgt die Zündung dem Schubhebel (im Stand nur Leerlaufglühen)
+    const ud0 = this.mesh.userData;
+    const thrust = this.inHangar ? Math.max(this.throttle, this.speed / P.maxSpeed) * 1.1 + (this.boosting ? 0.4 : 0) : 0.25 + (this.speed / P.boostSpeed) * 0.5 + (this.boosting ? 0.6 : 0);
+    const f = this.inHangar && this.throttle < 0.02 && this.speed < 1 ? 0.25 : 0.5 + (this.speed / P.boostSpeed) * 1.6 + (this.boosting ? 0.9 : 0) + (this.inHangar ? this.throttle * 0.8 : 0);
+    for (const e of ud0.engines) e.scale.setScalar(f * (0.9 + Math.random() * 0.2));
+    if (ud0.setThrust) ud0.setThrust(this.inHangar && this.throttle < 0.02 && this.speed < 1 ? 0 : thrust * (0.94 + Math.random() * 0.12));
+    // Kein Sonnenlicht in der Halle (weich überblendet beim Hinausfliegen)
+    if (ud0.setSun) ud0.setSun(ud0.sun.value + ((this.inHangar ? 0.15 : 1) - ud0.sun.value) * Math.min(1, 4 * dt));
+    // Fahrwerk: im eigenen Hangar knapp über dem Boden ausgefahren, sonst eingefahren
+    if (ud0.setGear) {
+      const want = this.groundY !== null && (this.onGround || this.mesh.position.y - this.groundY < G.gearHeight) ? 1 : 0;
+      const step = 1.4 * dt;
+      ud0.gear += Math.max(-step, Math.min(step, want - ud0.gear));
+      ud0.setGear(ud0.gear);
+    }
 
     // Flügel: im Boost (Reiseflug) und im eigenen Hangar zusammengeklappt, sonst Kampfstellung
     const foilTarget = this.boosting || this.inHangar ? 0 : 1;
@@ -668,8 +729,16 @@ export class AIShip {
   }
 
   updateEngines() {
-    const f = 0.5 + (this.speed / this.maxSpeed) * 1.4;
-    for (const e of this.mesh.userData.engines || []) e.scale.setScalar(f * 1.6 * (0.9 + Math.random() * 0.2));
+    const ud = this.mesh.userData;
+    // Eigene Jäger im Hangar: kein Sonnenlicht (gestartet: wieder voll)
+    if (ud.setSun) ud.setSun(this.mode === 'docked' || this.mode === 'launchWait' || (this.mode === 'launch' && ud.gear > 0.5) ? 0.15 : 1);
+    const idle = this.mode === 'docked' || this.mode === 'launchWait';
+    const f = idle ? 0.3 : 0.5 + (this.speed / this.maxSpeed) * 1.4;
+    for (const e of ud.engines || []) e.scale.setScalar(f * 1.6 * (0.9 + Math.random() * 0.2));
+    if (ud.setThrust) {
+      const t = idle ? 0 : this.mode === 'launch' ? 1.2 : 0.25 + (this.speed / this.maxSpeed) * 0.4;
+      ud.setThrust(t * (0.94 + Math.random() * 0.12));
+    }
   }
 }
 
@@ -860,6 +929,10 @@ export class Wingman extends AIShip {
       this.mesh.userData.foil = 0;
       this.mesh.userData.setFoil(0);
     }
+    if (this.mesh.userData.setGear) {
+      this.mesh.userData.gear = 1;
+      this.mesh.userData.setGear(1);
+    }
     this.mesh.updateMatrixWorld();
   }
 
@@ -955,10 +1028,15 @@ export class Wingman extends AIShip {
       return;
     }
     if (this.mode === 'launch') {
-      // Geradeaus aus dem Hangar
+      // Geradeaus aus dem Hangar: auf dem Fahrwerk anrollen, dann knapp über dem Boden hinaus
       desired.copy(this.launchDir);
       speed = W.speed;
-      this.speed = Math.min(this.speed + 35 * dt, W.speed);
+      this.speed = Math.min(this.speed + CONFIG.taxi.wingAccel * dt, W.speed);
+      const ud = this.mesh.userData;
+      if (ud.setGear && ud.gear > 0 && !(this.home || game.carrier).hull.inHangar(this.pos)) {
+        ud.gear = Math.max(0, ud.gear - 1.4 * dt);
+        ud.setGear(ud.gear);
+      }
       if (this.timer <= 0 && !(this.home || game.carrier).hull.inHangar(this.pos)) this.mode = 'fly';
       this.fwd.copy(this.launchDir);
       this.vel.copy(this.fwd).multiplyScalar(this.speed);
@@ -1719,6 +1797,7 @@ export class Wreck {
     this.falling = false;
     this.heat = 0;
     for (const e of mesh.userData.engines || []) e.visible = false;
+    if (mesh.userData.setThrust) mesh.userData.setThrust(0);
     this.mats = new Set();
     mesh.traverse((o) => {
       if (o.isMesh && o.material && o.material.isMeshStandardMaterial) this.mats.add(o.material);
@@ -1852,6 +1931,12 @@ export class Carrier {
     this.lastWarn = -99;
     this.warnLevel = 0; // erreichte Schadensstufe (1 = 75 %, 2 = 50 %, 3 = 25 %)
     this.dying = 0;
+    // Kraftfeld am Ausgang: 1 = aktiv; schaltet ab, sobald ein eigener Jäger startet oder anfliegt
+    this.ff = group.userData.forceField || null;
+    this.ffLevel = 1;
+    this.ffOpen = false;
+    this.ffHold = 0;
+    this.ffTime = 0;
   }
 
   get pos() {
@@ -1864,6 +1949,72 @@ export class Carrier {
 
   inHangar(p) {
     return this.alive && this.hull.inHangar(p);
+  }
+
+  // Höhe des Jägers auf dem Fahrwerk über dem Hallenboden (Weltkoordinate; Träger stehen aufrecht)
+  groundY() {
+    const g = this.group;
+    return g.position.y + g.userData.hangarFloor * g.scale.y + GEAR_HEIGHT;
+  }
+
+  // Liegt p im Bereich vor oder hinter dem Ausgang (Startbahn im Hangar bzw. Anflugschneise davor)?
+  nearDoor(p) {
+    const d = this.group.userData.door;
+    if (!d || !this.hull.near(p, 350)) return false;
+    const l = this.hull.toLocal(p, _v1);
+    return Math.abs(l.x) < d.x + 14 && l.y > d.y0 - 12 && l.y < d.y1 + 24 && l.z > d.z - 190 && l.z < d.zHall + 110;
+  }
+
+  // Dunst am Ausgang: schnelle eigene Jäger knapp über dem Boden wirbeln Wolken auf (Schwelle und kurz davor)
+  exitDust(dt, game) {
+    const d = this.group.userData.door;
+    if (!d) return;
+    const sc = this.group.scale.y;
+    for (let i = -1; i < game.wingmen.length; i++) {
+      const s = i < 0 ? game.player : game.wingmen[i];
+      if (!s.alive || s.speed < 25 || !this.hull.near(s.pos, 350)) continue;
+      const l = this.hull.toLocal(s.pos, _v1);
+      if (Math.abs(l.x) > d.x || l.y > d.y0 + 9 || l.z > d.zHall + 30 || l.z < d.z - 60) continue;
+      if (Math.random() > dt * 9) continue;
+      const floor = this.group.position.y + d.y0 * sc;
+      const p = _v2.set(s.pos.x + (Math.random() - 0.5) * 14, floor + 1 + Math.random() * 3, s.pos.z + (Math.random() - 0.5) * 10);
+      // Wolken treiben mit dem Jäger hinaus und seitlich auseinander
+      const v = _v3.copy(s.vel).multiplyScalar(0.12);
+      v.x += (Math.random() - 0.5) * 18;
+      v.y += 2 + Math.random() * 4;
+      game.dust.puff(p, v, 7, 2.4);
+    }
+  }
+
+  updateForceField(dt, game) {
+    if (!this.ff) return;
+    const F = CONFIG.taxi;
+    this.ffTime += dt;
+    let want = false;
+    if (this.alive && this.arrived) {
+      for (let i = -1; i < game.wingmen.length; i++) {
+        const s = i < 0 ? game.player : game.wingmen[i];
+        if (!s.alive || s.mode === 'docked' || s.mode === 'launchWait') continue;
+        if (s.speed > F.fieldTriggerSpeed && this.nearDoor(s.pos)) {
+          want = true;
+          break;
+        }
+      }
+    }
+    if (this.alive && this.arrived && game.dust) this.exitDust(dt, game);
+    if (want) this.ffHold = F.fieldHold;
+    else this.ffHold -= dt;
+    const open = this.alive && this.ffHold > 0;
+    if (open !== this.ffOpen) {
+      this.ffOpen = open;
+      if (this.alive && game.onForceField) game.onForceField(this, open);
+    }
+    // Ab- und Einschalten mit Flackern; ein zerstörter Träger hat kein Feld mehr
+    const target = !this.alive ? 0 : open ? 0 : 1;
+    const rate = open ? 1.8 : 0.9;
+    this.ffLevel += Math.max(-rate * dt, Math.min(rate * dt, target - this.ffLevel));
+    const flicker = this.ffLevel > 0.02 && this.ffLevel < 0.98 ? 0.85 : 0;
+    this.ff.set(this.ffLevel, flicker, this.ffTime);
   }
 
   damage(n, game, at) {
@@ -1894,6 +2045,7 @@ export class Carrier {
 
   update(dt, game) {
     for (const f of this.fires) f.material.opacity = 0.5 + Math.random() * 0.5;
+    this.updateForceField(dt, game);
     if (this.dying > 0) {
       // Folgeexplosionen über den ganzen Rumpf
       this.dying -= dt;

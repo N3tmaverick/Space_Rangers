@@ -181,6 +181,60 @@ export class Particles {
   }
 }
 
+// ---------- Dunst (Pool) ----------
+// Weiche, graublaue Wolken (normale Mischung, nicht leuchtend): wirbeln am Hangarausgang auf, wenn ein Jäger
+// tief über den Boden hinausschießt (wie der Dunst in templates/Jet_Starting.mp4).
+export class Dust {
+  constructor(scene, max = 100) {
+    this.scene = scene;
+    this.items = [];
+    const tex = glowTexture();
+    for (let i = 0; i < max; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xa4b2c2, transparent: true, opacity: 0, depthWrite: false }));
+      s.visible = false;
+      scene.add(s);
+      this.items.push({ s, vel: new THREE.Vector3(), life: 0, max: 1, size: 1, grow: 1 });
+    }
+    this.next = 0;
+  }
+
+  puff(pos, vel, size = 8, life = 2.2) {
+    const it = this.items[this.next];
+    this.next = (this.next + 1) % this.items.length;
+    it.s.position.copy(pos);
+    it.vel.copy(vel);
+    it.life = it.max = life * (0.8 + Math.random() * 0.4);
+    it.size = size * (0.7 + Math.random() * 0.6);
+    it.grow = 1.6 + Math.random() * 1.2;
+    it.s.material.rotation = Math.random() * Math.PI * 2;
+    it.s.visible = true;
+  }
+
+  update(dt) {
+    for (const it of this.items) {
+      if (it.life <= 0) continue;
+      it.life -= dt;
+      if (it.life <= 0) {
+        it.s.visible = false;
+        continue;
+      }
+      const a = 1 - it.life / it.max; // 0 → 1
+      it.vel.multiplyScalar(1 - 1.5 * dt);
+      it.s.position.addScaledVector(it.vel, dt);
+      it.s.scale.setScalar(it.size * (1 + a * it.grow));
+      // schnell einblenden, langsam verwehen
+      it.s.material.opacity = 0.32 * Math.min(1, a * 6) * (1 - a);
+    }
+  }
+
+  clear() {
+    for (const it of this.items) {
+      it.life = 0;
+      it.s.visible = false;
+    }
+  }
+}
+
 const _tmpC = new THREE.Color();
 const _tmpV = new THREE.Vector3();
 const _dV = new THREE.Vector3();

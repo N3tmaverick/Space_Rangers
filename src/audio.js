@@ -129,26 +129,105 @@ export class AudioSystem {
     return g;
   }
 
+  // Gemeinsamer Laser-Bus: weiche Sättigung (mehr Obertöne, „satter") und ein kurzes, dumpfes Echo
+  laserBus() {
+    if (this._laserBus) return this._laserBus;
+    const ctx = this.ctx;
+    const input = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    const N = 1024, curve = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const x = (i / (N - 1)) * 2 - 1;
+      curve[i] = Math.tanh(2.2 * x) / Math.tanh(2.2);
+    }
+    shaper.curve = curve;
+    shaper.oversample = '2x';
+    const out = ctx.createGain();
+    out.gain.value = 0.6;
+    input.connect(shaper).connect(out).connect(this.sfx);
+    // Echo: 75 ms, Rückkopplung tiefpassgefiltert – gibt dem Schuss Raum und Nachklang
+    const delay = ctx.createDelay(0.5);
+    delay.delayTime.value = 0.075;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.28;
+    const damp = ctx.createBiquadFilter();
+    damp.type = 'lowpass';
+    damp.frequency.value = 1400;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.32;
+    out.connect(delay);
+    delay.connect(damp).connect(fb).connect(delay);
+    damp.connect(wet).connect(this.sfx);
+    this._laserBus = input;
+    return input;
+  }
+
+  // Laserschuss aus vier Schichten: tiefer Schlag (Körper), zwei verstimmte Sägezähne mit resonantem
+  // Filter-Sweep (der eigentliche „Pew"), kurzer Rauschknall (Anschlag) und ein leiser Nachklingel-Ton.
   laser(enemy = false, dist) {
     if (!this.ready) return;
-    const vol = this.distGain(dist) * (enemy ? 0.22 : 0.28);
+    const vol = this.distGain(dist) * (enemy ? 0.1 : 0.16);
     if (vol < 0.01) return;
     if (enemy && !this.throttle('elaser', 0.05)) return;
+    // Laser der Flügelmänner (mit Entfernung) ebenfalls drosseln; der eigene Schuss klingt immer
+    if (!enemy && dist !== undefined && !this.throttle('flaser', 0.04)) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const o = ctx.createOscillator();
-    o.type = enemy ? 'sawtooth' : 'square';
-    const f0 = enemy ? 620 : 1300;
-    const f1 = enemy ? 140 : 260;
-    o.frequency.setValueAtTime(f0, t);
-    o.frequency.exponentialRampToValueAtTime(f1, t + 0.16);
+    const bus = this.laserBus();
+    const env = (peak, attack, decay) => {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+      g.connect(bus);
+      return g;
+    };
+    const jitter = 1 + (Math.random() - 0.5) * 0.06; // jeder Schuss klingt minimal anders
+    // 1) Körper: Sinus-Schlag von oben nach tief
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime((enemy ? 130 : 170) * jitter, t);
+    sub.frequency.exponentialRampToValueAtTime(enemy ? 38 : 48, t + 0.14);
+    sub.connect(env(vol * (enemy ? 1.3 : 1.2), 0.004, 0.17));
+    sub.start(t);
+    sub.stop(t + 0.22);
+    // 2) Hauptton: zwei verstimmte Sägezähne durch einen resonanten Tiefpass, der mit der Tonhöhe fällt
+    const f0 = (enemy ? 560 : 1150) * jitter, f1 = enemy ? 95 : 170;
     const filt = ctx.createBiquadFilter();
     filt.type = 'lowpass';
-    filt.frequency.value = enemy ? 1800 : 3200;
-    const g = this.envGain(vol, 0.005, 0.17);
-    o.connect(filt).connect(g);
-    o.start(t);
-    o.stop(t + 0.2);
+    filt.Q.value = enemy ? 7 : 5;
+    filt.frequency.setValueAtTime(enemy ? 3200 : 5200, t);
+    filt.frequency.exponentialRampToValueAtTime(enemy ? 380 : 650, t + 0.2);
+    filt.connect(env(vol * 0.75, 0.003, 0.2));
+    for (const det of [-9, 11]) {
+      const o = ctx.createOscillator();
+      o.type = enemy && det > 0 ? 'square' : 'sawtooth';
+      o.detune.value = det;
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + 0.18);
+      o.connect(filt);
+      o.start(t);
+      o.stop(t + 0.24);
+    }
+    // 3) Anschlag: sehr kurzer, gefilterter Rauschknall
+    const n = ctx.createBufferSource();
+    n.buffer = this.noise;
+    n.playbackRate.value = 0.8 + Math.random() * 0.4;
+    const nf = ctx.createBiquadFilter();
+    nf.type = 'bandpass';
+    nf.frequency.value = enemy ? 1800 : 3200;
+    nf.Q.value = 0.9;
+    n.connect(nf).connect(env(vol * 0.55, 0.001, 0.035));
+    n.start(t, Math.random() * 1.5);
+    n.stop(t + 0.05);
+    // 4) Nachklingeln: leiser Dreieckston, der die Energie des Schusses ausklingen lässt
+    const ring = ctx.createOscillator();
+    ring.type = 'triangle';
+    ring.frequency.setValueAtTime((enemy ? 300 : 620) * jitter, t + 0.02);
+    ring.frequency.exponentialRampToValueAtTime(enemy ? 150 : 260, t + 0.3);
+    ring.connect(env(vol * 0.18, 0.02, 0.28));
+    ring.start(t);
+    ring.stop(t + 0.34);
   }
 
   missile() {
@@ -340,6 +419,175 @@ export class AudioSystem {
     n.start(t);
     n.stop(t + 0.25);
     this.beep(open ? 1250 : 950, 0.04, vol * 0.5, 'square');
+  }
+
+  // Hintergrund im Funk passend zur Stimmung des Spruchs (läuft so lange, wie gesprochen wird).
+  // kind: 'static' (unruhiges Rauschen), 'alarm' (Warnton im Cockpit), 'fight' (Laserfeuer und Einschläge im
+  // Hintergrund, Warnton), 'klaxon' (Schiffsalarm der Leitstelle). breath: hastiges Einatmen vor dem Spruch.
+  // Laufenden Funk-Hintergrund schnell ausblenden (Pause, Unterbrechung, neues Spiel)
+  stopRadioBed() {
+    const out = this.bedOut;
+    this.bedOut = null;
+    if (!out || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    out.gain.cancelScheduledValues(t);
+    out.gain.setValueAtTime(Math.max(0.0001, out.gain.value), t);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+  }
+
+  radioBed(kind, dur = 2, breath = false) {
+    if (!this.ready) return;
+    const vol = (this.settings.volumeVoice ?? 0.9) * 0.5;
+    if (vol < 0.01) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    dur = Math.min(8, Math.max(0.8, dur));
+    // Funkband: alles läuft durch einen Bandpass (klingt nach Kopfhörer im Helm, nicht nach Raum)
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 1500;
+    band.Q.value = 0.6;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t0);
+    out.gain.exponentialRampToValueAtTime(vol, t0 + 0.05);
+    out.gain.setValueAtTime(vol, t0 + dur);
+    out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur + 0.25);
+    band.connect(out).connect(this.sfx);
+    this.stopRadioBed();
+    this.bedOut = out;
+    const stopAt = t0 + dur + 0.3;
+    const tone = (f, at, len, peak, type = 'square') => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(peak, at + 0.01);
+      g.gain.setValueAtTime(peak, at + len - 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+      o.connect(g).connect(band);
+      o.start(at);
+      o.stop(at + len + 0.02);
+    };
+    if (kind) {
+      // Rauschen mit unruhiger Lautstärke (je aufgeregter, desto kräftiger)
+      const n = ctx.createBufferSource();
+      n.buffer = this.noise;
+      n.loop = true;
+      const ng = ctx.createGain();
+      const base = kind === 'fight' ? 0.22 : kind === 'static' ? 0.12 : 0.14;
+      ng.gain.value = base;
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sawtooth';
+      lfo.frequency.value = 5 + Math.random() * 6;
+      const lg = ctx.createGain();
+      lg.gain.value = base * 0.7;
+      lfo.connect(lg).connect(ng.gain);
+      n.connect(ng).connect(band);
+      n.start(t0, Math.random());
+      n.stop(stopAt);
+      lfo.start(t0);
+      lfo.stop(stopAt);
+    }
+    if (kind === 'alarm' || kind === 'fight') {
+      // Zweiton-Warnung im Cockpit des Sprechers
+      for (let at = t0 + 0.1; at < t0 + dur; at += 0.42) {
+        tone(1320, at, 0.12, 0.07);
+        tone(990, at + 0.15, 0.12, 0.07);
+      }
+    }
+    if (kind === 'klaxon') {
+      for (let at = t0 + 0.05; at < t0 + dur; at += 0.9) tone(420, at, 0.55, 0.06, 'sawtooth');
+    }
+    if (kind === 'fight') {
+      // Eigenes Feuer und Einschläge im Hintergrund
+      let at = t0 + 0.15;
+      while (at < t0 + dur) {
+        const burst = 2 + Math.floor(Math.random() * 3);
+        for (let k = 0; k < burst; k++, at += 0.11) {
+          const o = ctx.createOscillator();
+          o.type = 'sawtooth';
+          o.frequency.setValueAtTime(1300, at);
+          o.frequency.exponentialRampToValueAtTime(220, at + 0.09);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, at);
+          g.gain.exponentialRampToValueAtTime(0.12, at + 0.004);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + 0.1);
+          o.connect(g).connect(band);
+          o.start(at);
+          o.stop(at + 0.12);
+        }
+        // dumpfer Einschlag
+        const n = ctx.createBufferSource();
+        n.buffer = this.noise;
+        n.playbackRate.value = 0.5;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.5, at + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.35);
+        n.connect(g).connect(band);
+        n.start(at, Math.random());
+        n.stop(at + 0.4);
+        at += 0.35 + Math.random() * 0.5;
+      }
+    }
+    if (breath) {
+      // Hastiges Einatmen: gefiltertes Rauschen, das an- und abschwillt
+      const n = ctx.createBufferSource();
+      n.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(700, t0);
+      f.frequency.linearRampToValueAtTime(1400, t0 + 0.28);
+      f.Q.value = 1.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.5, t0 + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
+      n.connect(f).connect(g).connect(band);
+      n.start(t0, Math.random());
+      n.stop(t0 + 0.35);
+    }
+  }
+
+  // Kraftfeld am Hangarausgang: beim Abschalten fallendes Brummen mit Knistern, beim Einschalten steigendes Summen
+  forceField(open, dist) {
+    if (!this.ready) return;
+    const vol = this.distGain(dist * 0.5) * 0.35;
+    if (vol < 0.01) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const dur = open ? 1.1 : 1.4;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(open ? 220 : 55, t);
+    o.frequency.exponentialRampToValueAtTime(open ? 40 : 180, t + dur);
+    const o2 = ctx.createOscillator();
+    o2.type = 'square';
+    o2.frequency.setValueAtTime(open ? 223 : 56, t);
+    o2.frequency.exponentialRampToValueAtTime(open ? 41 : 183, t + dur);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 900;
+    f.Q.value = 4;
+    const g = this.envGain(vol, open ? 0.02 : 0.5, dur);
+    o.connect(f);
+    o2.connect(f);
+    f.connect(g);
+    o.start(t);
+    o2.start(t);
+    o.stop(t + dur + 0.6);
+    o2.stop(t + dur + 0.6);
+    // Knistern (Entladung)
+    const n = ctx.createBufferSource();
+    n.buffer = this.noise;
+    const nf = ctx.createBiquadFilter();
+    nf.type = 'highpass';
+    nf.frequency.value = 2500;
+    const ng = this.envGain(vol * 0.6, 0.01, open ? 0.6 : 0.3);
+    n.connect(nf).connect(ng);
+    n.start(t, Math.random());
+    n.stop(t + 0.8);
   }
 
   denied() {
