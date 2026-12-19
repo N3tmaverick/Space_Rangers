@@ -205,7 +205,41 @@ const PUFF_FRAG = /* glsl */ `
     vec3 nl = normalize(vec3(-dh, 1.0));
     vec3 nv = vec3(nl.x * vRot.x - nl.y * vRot.y, nl.x * vRot.y + nl.y * vRot.x, nl.z);
     lit = clamp(dot(nv, vL), 0.0, 1.0) * (0.8 + 0.4 * n);
-    return smoothstep(0.0, edge * (1.0 + 1.3 * sf), d) * (0.7 + 0.3 * clamp(d * 2.0, 0.0, 1.0));
+    float dens = smoothstep(0.0, edge * (1.0 + 1.3 * sf), d) * (0.7 + 0.3 * clamp(d * 2.0, 0.0, 1.0));
+#ifdef SMOKE
+    // Improvements 6d: Nahrauch mit eigener Binnenstruktur und Sonnenlicht von der Seite. Nah (sf → 1) war der Puff
+    // bisher flach (Wölbung und Beulen abgeschwächt, damit keine Schuppen entstehen) und daher ohne Licht und Form.
+    // Jetzt: (1) Dichte über zwei verschobene, feine Rauschebenen moduliert → Schwaden, dichtere Kerne und dünne Stellen;
+    // (2) Licht aus der Sonnenrichtung in der Puff-Ebene: Sonnenseite des Puffs heller, Gegenseite dunkler;
+    // (3) Selbstschatten: Dichte ein Stück zur Sonne hin abtasten – liegt dort mehr Rauch, ist die Stelle beschattet.
+    // Fern (sf = 0) bleibt alles wie bisher. Ohne Verzweigung: Texturzugriffe mit Mip-Ableitungen in einer
+    // pixelabhängigen Verzweigung meidet ANGLE/D3D besser ganz.
+    {
+      // Sonnenrichtung in die gedrehte Puff-Ebene (Umkehr der Billboard-Drehung vRot)
+      vec2 Lp = vec2(vL.x * vRot.x + vL.y * vRot.y, -vL.x * vRot.y + vL.y * vRot.x);
+      float lpl = length(Lp);
+      vec2 Ld = lpl > 1e-4 ? Lp / lpl : vec2(0.0, 1.0);
+      vec2 q = uv * 1.3 + vTex * 2.0 + vec2(age * 0.03, -age * 0.02);
+      float f1 = texture2D(uNoise, q).r;
+      float f2 = texture2D(uNoise, q * 2.1 + vec2(0.37, 0.11) + vec2(-age * 0.04, age * 0.025)).g;
+      float inner = f1 * 0.65 + f2 * 0.35;
+      float s1 = texture2D(uNoise, q + Ld * 0.09).r;
+      float s2 = texture2D(uNoise, (q + Ld * 0.09) * 2.1 + vec2(0.37, 0.11) + vec2(-age * 0.04, age * 0.025)).g;
+      float shadow = clamp((s1 * 0.65 + s2 * 0.35 - inner) * 9.0, -1.0, 1.0);
+      // Dichte: Kerne dichter, Zwischenräume dünn (aber nie ganz leer – Rauch bleibt eine Säule)
+      // Rand ausfransen: sonst zeichnet sich nah jeder Puff als runde Scheibe ab
+      float ic = smoothstep(0.36, 0.64, inner); // fBm streut nur schwach um 0,5 – Kontrast spreizen
+      float rim = smoothstep(0.05, 0.6, (1.0 - r2) * (0.3 + 1.4 * ic));
+      dens *= mix(1.0, (0.3 + 1.0 * ic) * rim, sf);
+      // Seitenlicht: Halbkugel-Gefälle über den Puff + Selbstschatten; vL.z (Sonne hinter/vor dem Puff) schwächt das
+      // Gefälle, wenn die Sonne in Blickrichtung steht
+      float side = dot(uv, Ld) * lpl;
+      float litN = clamp(0.42 + 0.75 * side - 0.55 * shadow + 0.25 * max(vL.z, 0.0), 0.0, 1.0) * (0.7 + 0.6 * ic);
+      lit = mix(lit, litN, sf);
+      n = mix(n, inner, sf * 0.5);
+    }
+#endif
+    return dens;
   }
 
   void main() {
@@ -220,6 +254,8 @@ const PUFF_FRAG = /* glsl */ `
     if (alpha < 0.002) discard;
     float lum = dot(vCol.rgb, vec3(0.3, 0.59, 0.11));
     vec3 col = vCol.rgb * (0.5 + 0.95 * lit) + vec3(0.11, 0.105, 0.1) * lit * clamp(1.0 - lum * 3.0, 0.0, 1.0);
+    // Improvements 6d: nah zusätzlich ein sonnenbeschienener Saum (Vorlage: Rauchsäulen auf der Sonnenseite grau-hell)
+    col += vec3(0.10, 0.095, 0.088) * lit * lit * vSoft * clamp(1.0 - lum * 3.0, 0.0, 1.0);
     // Glutschein von unten (Brände, frische Explosion): warmes Licht auf der lichtabgewandten Seite
     float warm = vPar.w * (1.0 - lit) * pow(max(1.0 - a, 0.0), 4.0) * clamp(1.0 - r2 * 0.8, 0.0, 1.0);
     col += vec3(0.20, 0.05, 0.008) * warm * (0.4 + 1.2 * n);

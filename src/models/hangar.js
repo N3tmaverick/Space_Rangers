@@ -290,7 +290,9 @@ export function forceFieldMaterial() {
         float d3 = (q.x * (1.0 - cham.y) + q.y * (1.0 - cham.x)) / (cham.x * (1.0 - cham.y) + (1.0 - cham.x));
         float m = clamp(max(max(q.x, q.y), d3), 0.0, 1.0);
         float edge = pow(m, 4.0);
-        float rim = smoothstep(0.9, 0.995, m) * (1.0 - smoothstep(0.995, 1.0, m) * 0.5);
+        // Improvements 6d: weiche Kante wie in der Vorlage – breiter, langsam ansteigender Schein statt eines harten
+        // hellen Saums; ganz außen leicht zurückgenommen, damit Feld und Rahmen ineinander übergehen
+        float rim = smoothstep(0.78, 0.985, m) * smoothstep(0.78, 0.985, m) * (1.0 - 0.35 * smoothstep(0.97, 1.0, m));
         float cloud = fbm(p * 0.8 + vec2(t * 0.2, -t * 0.15));
         // Reif: helle, wolkige Eisfläche, zum Rand hin dichter (wie das Feld der Vorlage)
         float frost = fbm(p * 1.7 + vec2(-t * 0.1, t * 0.12));
@@ -344,7 +346,7 @@ const HALL_GLSL = (() => {
   const rows = [-37, -29, -21, -14, -7, 7, 14, 21, 29, 37].map((d) => f(zc + d)).join(', ');
   return /* glsl */ `
     uniform vec3 uCam;
-    uniform float uGloss, uAO, uHaze, uField;
+    uniform float uGloss, uAO, uHaze, uField, uTop;
     // Echte Bodenspiegelung (Improvements 6b): Bild der gespiegelten Kamera, Projektionsmatrix, an/aus, Texelgröße
     uniform sampler2D uRefl;
     uniform mat4 uReflMat;
@@ -358,6 +360,8 @@ const HALL_GLSL = (() => {
     const float H_YC = ${f((CORRIDOR.y0 + CORRIDOR.y1) / 2)}, H_CHZ = ${f((CORRIDOR.z1 - CORRIDOR.z0) / 2)};
     const float H_XF0 = ${f(HALL.x0 + 8)}, H_ZB = ${f(HALL.z0 + 12)};
     const float H_ROWS[10] = float[10](${rows});
+    // Quadrat ohne pow(): pow() mit negativer Basis ist auf Direct3D NaN (Improvements 6d)
+    float hSq(float v) { return v * v; }
     // weiche Rechteck-Kante: 1 innerhalb von halbe Breite h, Übergang ±b
     float hBand(float d, float h, float b) { return 1.0 - smoothstep(h - b, h + b, d); }
     float hRows(float z, float b) {
@@ -371,13 +375,30 @@ const HALL_GLSL = (() => {
         float df = abs(fract((P.x - H_XF0) / 11.0 + 0.5) - 0.5) * 11.0;
         float dz = abs(P.z - H_ZC);
         float wz = smoothstep(28.0, 39.0, dz);
-        float a = exp(-df * df / 14.0) * exp(-pow(P.y - H_Y0 - 8.0, 2.0) / 50.0) * wz;
-        float b = exp(-pow(P.y - H_Y0 - 23.0, 2.0) / 18.0) * smoothstep(34.0, 40.0, dz);
-        float c = exp(-pow(P.y - H_Y1 + 3.0, 2.0) / 6.0) * exp(-df * df / 6.0);
+        float a = exp(-df * df / 14.0) * exp(-hSq(P.y - H_Y0 - 8.0) / 50.0) * wz;
+        float b = exp(-hSq(P.y - H_Y0 - 23.0) / 18.0) * smoothstep(34.0, 40.0, dz);
+        float c = exp(-hSq(P.y - H_Y1 + 3.0) / 6.0) * exp(-df * df / 6.0);
         return clamp(a + 0.7 * b + 0.5 * c, 0.0, 1.0);
       }
       float dr = abs(fract((P.x - H_XH - 8.0) / 6.0 + 0.5) - 0.5) * 6.0;
       return 0.32 + 0.5 * exp(-dr * dr / 3.0);
+    }
+    // Lichtpfützen auf dem Hallenboden (Improvements 6d): helle Bahnen unter den Reihen der Hängeleuchten
+    // (dz ±4, ±17, alle 5,5 Einheiten eine Leuchte) und unter den Querträgerlampen über den äußeren Stellplätzen,
+    // dazwischen fällt das Licht ab – wie die hellen und dunkleren Zonen des Bodens in der Vorlage.
+    float hFloorPool(vec3 P) {
+      if (P.x > H_XH) {
+        // Korridor: Pfützen unter den Deckenlampen (dz ±6, alle 4,25)
+        float fr = abs(fract((P.x - H_XH - 3.0) / 4.25 + 0.5) - 0.5) * 4.25;
+        return exp(-hSq(abs(P.z - H_ZC) - 6.0) / 30.0) * (0.55 + 0.45 * exp(-fr * fr / 3.0)) * step(P.x, H_DX);
+      }
+      float dz = abs(P.z - H_ZC);
+      float fx = abs(fract((P.x - H_XIN - 6.0) / 5.5 + 0.5) - 0.5) * 5.5;
+      float bx = 0.6 + 0.4 * exp(-fx * fx / 3.5);
+      float a = (exp(-hSq(dz - 4.0) / 16.0) + 0.85 * exp(-hSq(dz - 17.0) / 12.0)) * bx;
+      float df = abs(fract((P.x - H_XF0) / 11.0 + 0.5) - 0.5) * 11.0;
+      float c = exp(-df * df / 9.0) * smoothstep(21.0, 25.0, dz) * (1.0 - smoothstep(32.0, 37.0, dz));
+      return clamp(a + 0.55 * c, 0.0, 1.4);
     }
     // Spiegelung für eine waagrechte Fläche: Strahl gegen Decke, Spanten, Längswände und Stirnseite
     vec3 hFloorRefl(vec3 P, vec3 vd) {
@@ -390,8 +411,8 @@ const HALL_GLSL = (() => {
       vec3 H = P + R * t;
       float bl = 0.12 + t * 0.04;
       if (!corr) {
-        float fx = abs(fract((H.x - H_XIN - 3.0) / 3.2 + 0.5) - 0.5) * 3.2;
-        L += hBand(fx, 1.0, bl * 2.6) * hRows(H.z, bl) * step(H_XIN + 1.0, H.x) * step(H.x, H_XH - 1.0) / (1.0 + bl * 2.2);
+        float fx = abs(fract((H.x - H_XIN - 3.0) / 6.4 + 0.5) - 0.5) * 6.4;
+        L += hBand(fx, 1.2, bl * 2.6) * hRows(H.z, bl) * step(H_XIN + 1.0, H.x) * step(H.x, H_XH - 1.0) / (1.0 + bl * 2.2);
         // Spanten: Lichtleisten an den Stützen und Lampen am Querträger (streifige Spiegelbilder in der Tiefe)
         if (R.x > 0.02) {
           for (int k = 0; k < 6; k++) {
@@ -451,8 +472,8 @@ const HALL_GLSL = (() => {
 })();
 
 // Hängt die gebackene Beleuchtung an ein MeshBasicMaterial. U: gemeinsame Uniforms (Kamera in Hallenkoordinaten).
-function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
-  const own = { uGloss: { value: gloss }, uAO: { value: ao }, uHaze: { value: haze } };
+function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1, top = 0.15 } = {}) {
+  const own = { uGloss: { value: gloss }, uAO: { value: ao }, uHaze: { value: haze }, uTop: { value: top } };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, own, { uCam: U.uCam, uToHall: U.uToHall, uField: U.uField, uRefl: U.uRefl, uReflMat: U.uReflMat, uReflOn: U.uReflOn, uReflTexel: U.uReflTexel });
     sh.vertexShader = sh.vertexShader
@@ -491,7 +512,12 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
           float edge = mix(0.8, 1.0, 1.0 - smoothstep(26.0, 41.0, abs(vHP.z - H_ZC)));
           float shade = clamp(0.72 + 0.28 * hn.y + 0.16 * max(-hn.x, 0.0) - 0.06 * max(hn.x, 0.0), 0.38, 1.0);
           float pool = 0.52 + 0.8 * hLightField(vHP);
-          outgoingLight *= mix(1.0, occ * shade * (hb < 0.25 ? edge : pool), uAO);
+          // Improvements 6d: dunkle Hallendecke wie in der Vorlage (dort Decke ~50 von 255 bei hellen Einzellampen):
+          // alles oberhalb der Galerien läuft zur Decke hin auf uTop ab (Fachwerk mit höherem uTop bleibt als helles
+          // Gerüst vor der dunklen Decke lesbar); Lampen (uAO = 0) bleiben voll hell → starker Hell-Dunkel-Kontrast
+          float top = smoothstep(H_Y0 + 11.0, H_Y1 - 4.0, vHP.y) * step(vHP.x, H_XH + 0.5);
+          float isFloor = step(0.9, hn.y) * step(hb, 0.25);
+          outgoingLight *= mix(1.0, occ * shade * (hb < 0.25 ? edge : pool) * mix(1.0, uTop, top), uAO);
           if (uGloss > 0.0) {
             float c = clamp(-vd.y, 0.0, 1.0);
             float F = (0.12 + 0.88 * pow(1.0 - c, 5.0)) * uGloss;
@@ -516,9 +542,13 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
             outgoingLight = outgoingLight * (1.0 - 0.45 * min(F, 1.0)) + refl * F;
             outgoingLight = min(outgoingLight, vec3(0.9));
           }
+          // Lichtpfützen auf dem Boden (Improvements 6d): diffuses Lampenlicht kommt zum Spiegelbild hinzu, damit
+          // der Boden unter den Leuchtenreihen hell wird und dazwischen sichtbar abfällt (die dunkle Decke im
+          // Spiegelbild allein machte den Boden sonst dunkler)
+          outgoingLight += vec3(0.12, 0.128, 0.143) * (1.45 * hFloorPool(vHP)) * isFloor * uAO;
           // Dunst in der Tiefe: kühles, helles Graublau
           float hz = (1.0 - exp(-max(dist - 18.0, 0.0) * 0.01)) * 0.34 * uHaze;
-          outgoingLight = mix(outgoingLight, vec3(0.29, 0.31, 0.35), hz);
+          outgoingLight = mix(outgoingLight, vec3(0.29, 0.31, 0.35) * mix(1.0, 0.4, top), hz * mix(1.0, 0.6, top));
         }
         #include <opaque_fragment>`,
       );
@@ -598,7 +628,7 @@ export function buildHangar() {
   const LAMP = { ao: 0, haze: 0.45 };
   const wall = basic(0.46, 0.485, 0.53, wallTexture());
   const ceil = basic(0.26, 0.28, 0.32, wallTexture());
-  const floorMat = basic(0.68, 0.69, 0.72, floorTexture(), { gloss: 0.85 });
+  const floorMat = basic(0.6, 0.61, 0.64, floorTexture(), { gloss: 0.85 });
   const grate = basic(0.36, 0.38, 0.42, grateTexture(), { gloss: 0.9 });
   const steel = basic(0.3, 0.32, 0.36);
   const darkSteel = basic(0.08, 0.09, 0.115);
@@ -611,9 +641,13 @@ export function buildHangar() {
   const lamp = basic(1.15, 1.2, 1.3, null, LAMP);
   const lampBlue = basic(0.7, 0.9, 1.25, null, LAMP);
   const guide = basic(0.2, 0.55, 0.85, null, LAMP);
-  const emitter = basic(0.28, 0.7, 0.9, null, LAMP);
+  const emitter = basic(0.2, 0.5, 0.72, null, LAMP);
   const white = basic(0.5, 0.55, 0.6, null, { gloss: 1.0 });
   const pipeMat = basic(0.34, 0.36, 0.4);
+  // Fachwerk unter der Decke (Improvements 6d): heller Stahl, der von der Deckenverdunkelung nur wenig abbekommt,
+  // damit das Gerüst vor der dunklen Decke hell hervortritt wie in der Vorlage
+  const truss = basic(0.46, 0.48, 0.53, beamTexture(), { top: 0.6 });
+  const trussDark = basic(0.2, 0.215, 0.24, null, { top: 0.7 });
 
   const buckets = new Map();
   const put = (mat, geo) => {
@@ -790,22 +824,23 @@ export function buildHangar() {
   const yTop = y1 - 2.7, yBot = y1 - 6.2;
   const zA = z0 + hc * 1.3 + 1, zB = z1 - hc * 1.3 - 1;
   for (const x of frames) {
-    box(darkSteel, [x - 0.35, yBot - 0.35, zA], [x + 0.35, yBot + 0.35, zB]);
+    box(truss, [x - 0.45, yBot - 0.45, zA], [x + 0.45, yBot + 0.45, zB], 5);
+    box(truss, [x - 0.4, yTop - 0.4, zA], [x + 0.4, yTop + 0.4, zB], 5);
     const n = 10, dzs = (zB - zA) / n;
     for (let i = 0; i < n; i++) {
       const za = zA + i * dzs, zb = za + dzs;
-      beam3(midSteel, [x, i % 2 ? yTop : yBot, za], [x, i % 2 ? yBot : yTop, zb], 0.32);
-      beam3(darkSteel, [x, yBot, za], [x, yTop, za], 0.26);
+      beam3(truss, [x, i % 2 ? yTop : yBot, za], [x, i % 2 ? yBot : yTop, zb], 0.42);
+      beam3(trussDark, [x, yBot, za], [x, yTop, za], 0.3);
     }
   }
   for (const dz of [-24, -10.5, 10.5, 24]) {
     const z = zc + dz;
-    box(darkSteel, [xIn + 2, yTop - 0.3, z - 0.3], [xH - 2, yTop + 0.3, z + 0.3]);
-    box(darkSteel, [xIn + 2, yBot - 0.3, z - 0.3], [xH - 2, yBot + 0.3, z + 0.3]);
+    box(trussDark, [xIn + 2, yTop - 0.35, z - 0.35], [xH - 2, yTop + 0.35, z + 0.35]);
+    box(truss, [xIn + 2, yBot - 0.4, z - 0.4], [xH - 2, yBot + 0.4, z + 0.4], 5);
     for (let k = 0; k < frames.length - 1; k++) {
       const xa = frames[k], xb = frames[k + 1], xm = (xa + xb) / 2;
-      beam3(midSteel, [xa, yBot, z], [xm, yTop, z], 0.28);
-      beam3(midSteel, [xm, yTop, z], [xb, yBot, z], 0.28);
+      beam3(truss, [xa, yBot, z], [xm, yTop, z], 0.36);
+      beam3(truss, [xm, yTop, z], [xb, yBot, z], 0.36);
     }
   }
   // Hängeleuchten: Leuchtbalken unter dem Fachwerk (aus der tiefen Startposition sichtbar)
@@ -836,7 +871,8 @@ export function buildHangar() {
     const z = zc + dz;
     const yl = y1 - (Math.abs(dz) > 32 ? 3.2 : 0);
     box(darkSteel, [xIn + 2, yl - 0.25, z - 1.3], [xH - 1, yl, z + 1.3]);
-    for (let x = xIn + 3; x < xH - 2; x += 3.2) box(lamp, [x - 1.0, yl - 0.5, z - 0.5], [x + 1.0, yl - 0.2, z + 0.5]);
+    // Improvements 6d: halb so dicht wie zuvor (6,4 statt 3,2) – die Vorlage hat einzelne helle Lampen vor dunkler Decke
+    for (let x = xIn + 3; x < xH - 2; x += 6.4) box(lamp, [x - 1.2, yl - 0.5, z - 0.5], [x + 1.2, yl - 0.2, z + 0.5]);
   }
 
   // Galerien an beiden Längswänden: Gitterboden, gelbes Geländer, Stützen an den Spanten, Schotts mit Warnstreifen
@@ -947,6 +983,64 @@ export function buildHangar() {
         if (kind > 0.75) box(lamp, [x + 0.3, y0 + ht, z - 0.3], [x + 0.9, y0 + ht + 0.4, z + 0.3]);
         x += len + 2.5 + r() * 9;
       }
+    }
+  }
+
+  // Wartungsgerät an den Stellplätzen (Improvements 6d): wie in der Vorlage steht neben jedem Jäger Gerät –
+  // Bremsklötze an den Rädern, abwechselnd ein Bodenstromwagen mit Kabel zum Rumpf oder ein Werkzeugwagen, dazu
+  // einzelne Schlepper und Tankwagen in den Lücken. Alles statische Kästen in den vorhandenen Material-Gruppen
+  // (keine zusätzlichen Draw-Calls); flach genug, dass die startende Staffel darüber hinweg steigt.
+  const service = [];
+  {
+    const scP = 1 / CONFIG.scale.carrier;
+    const r = rng(61);
+    parked.forEach(([x, z], i) => {
+      const so = z > zc ? 1 : -1; // Seite zur Außenwand
+      // Bremsklötze vor/hinter Bug- und Haupträdern
+      for (const [wx, wz] of [[3.55, 0], [-2.6, -1.4], [-2.6, 1.4]]) {
+        const cx = x + wx * scP, cz = z + wz * scP;
+        for (const d of [-0.42, 0.42]) box(yellow, [cx + d - 0.14, y0, cz - 0.22], [cx + d + 0.14, y0 + 0.2, cz + 0.22]);
+      }
+      // Gerät in der Lücke hinter dem Jäger (Richtung −X), zur Außenseite versetzt
+      const gx = x - 4.9, gz = z + so * (1.2 + r() * 1.2);
+      const kind = i % 3;
+      if (kind === 0) {
+        // Bodenstromwagen: Gehäuse mit Lüftergitter, gelbem Band, Rädern und Kabel zum Rumpf
+        box(steel, [gx - 0.7, y0 + 0.25, gz - 0.55], [gx + 0.7, y0 + 1.25, gz + 0.55]);
+        box(grate, [gx - 0.55, y0 + 0.45, gz - 0.58], [gx + 0.55, y0 + 1.05, gz - 0.55], 0.8);
+        box(yellow, [gx - 0.72, y0 + 1.25, gz - 0.57], [gx + 0.72, y0 + 1.37, gz + 0.57]);
+        box(darkSteel, [gx - 0.75, y0, gz - 0.6], [gx + 0.75, y0 + 0.25, gz + 0.6]);
+        box(guide, [gx + 0.45, y0 + 1.37, gz - 0.12], [gx + 0.6, y0 + 1.45, gz + 0.12]);
+        beam3(darkSteel, [gx + 0.7, y0 + 0.6, gz], [gx + 1.6, y0 + 0.05, z + so * 0.6], 0.09);
+        beam3(darkSteel, [gx + 1.6, y0 + 0.05, z + so * 0.6], [x - 1.2, y0 + 0.05, z + so * 0.6], 0.09);
+        beam3(darkSteel, [x - 1.2, y0 + 0.05, z + so * 0.6], [x - 0.9, y0 + GEAR_HEIGHT * scP - 0.3, z + so * 0.4], 0.09);
+      } else if (kind === 1) {
+        // Werkzeugwagen: Schubladenschrank mit Griffleisten und aufgesetzter Kiste
+        box(midSteel, [gx - 0.45, y0 + 0.15, gz - 0.35], [gx + 0.45, y0 + 1.1, gz + 0.35]);
+        for (let k = 0; k < 4; k++) box(darkSteel, [gx - 0.47, y0 + 0.3 + k * 0.2, gz - 0.3], [gx - 0.44, y0 + 0.33 + k * 0.2, gz + 0.3]);
+        box(yellow, [gx - 0.3, y0 + 1.1, gz - 0.25], [gx + 0.3, y0 + 1.35, gz + 0.25]);
+        box(darkSteel, [gx - 0.45, y0, gz - 0.35], [gx + 0.45, y0 + 0.15, gz + 0.35]);
+      } else {
+        // Leiter-/Arbeitspodest: niedriges Gestell mit Trittstufen und gelbem Geländer
+        box(frameMat, [gx - 0.6, y0, gz - 0.45], [gx + 0.6, y0 + 0.9, gz + 0.45], 2);
+        for (let k = 0; k < 3; k++) box(grate, [gx - 0.6 - (k + 1) * 0.3, y0, gz - 0.4], [gx - 0.6 - k * 0.3, y0 + 0.9 - (k + 1) * 0.28, gz + 0.4], 0.8);
+        for (const d of [-0.42, 0.42]) box(yellow, [gx - 0.05, y0 + 0.9, gz + d - 0.04], [gx + 0.05, y0 + 1.7, gz + d + 0.04]);
+        box(yellow, [gx - 0.58, y0 + 1.65, gz - 0.46], [gx + 0.58, y0 + 1.72, gz + 0.46]);
+      }
+      service.push([gx - 1.6, gz - 0.7, gx + 1.6, gz + 0.7, 1.8]);
+    });
+    // Schlepper und Tankwagen zwischen den inneren Reihen und der Mittelbahn (vor den Stellplätzen)
+    for (const [x, z] of parked) {
+      // erst hinter den Startplätzen der Staffel (x ≥ −42 … −20 belegt), damit beim Abheben nichts im Weg steht
+      if (Math.abs(z - zc) > 22 || x < -14 || r() > 0.5) continue;
+      const tx = x + 1, tz = zc + Math.sign(z - zc) * 12.4;
+      box(yellow, [tx - 1.3, y0 + 0.3, tz - 0.7], [tx + 1.3, y0 + 0.95, tz + 0.7]);
+      box(darkSteel, [tx - 1.35, y0, tz - 0.75], [tx + 1.35, y0 + 0.3, tz + 0.75]);
+      box(midSteel, [tx - 1.1, y0 + 0.95, tz - 0.6], [tx - 0.2, y0 + 1.6, tz + 0.6]);
+      box(hazard, [tx + 1.3, y0 + 0.35, tz - 0.7], [tx + 1.35, y0 + 0.75, tz + 0.7], 0.8);
+      box(lamp, [tx + 1.32, y0 + 0.75, tz - 0.55], [tx + 1.37, y0 + 0.85, tz - 0.35]);
+      box(lamp, [tx + 1.32, y0 + 0.75, tz + 0.35], [tx + 1.37, y0 + 0.85, tz + 0.55]);
+      service.push([tx - 1.4, tz - 0.8, tx + 1.4, tz + 0.8, 1.7]);
     }
   }
 
@@ -1120,7 +1214,8 @@ export function buildHangar() {
     put(frameMat, geo);
   }
   poly(darkSteel, DOOR.x - 2.4, DOOR.x - 0.6, ffPts, 1.6, -0.5, 0, true);
-  poly(emitter, DOOR.x - 1.0, DOOR.x - 0.3, ffPts, 0.7, 0.2, 0, true);
+  // Emitterleiste schmal und gedämpft (Improvements 6d): der breite, flächig helle Streifen war die harte Feldkante
+  poly(emitter, DOOR.x - 1.0, DOOR.x - 0.3, ffPts, 0.32, 0.05, 0, true);
   poly(steel, DOOR.x - 1.8, DOOR.x + 1.2, corrOct, 1.8, 0.9, 0, true);
   // Schott in der offenen Außenbucht (Improvements 6c/5b): füllt den großen Buchtrahmen der Außenhaut bis auf die
   // Korridoröffnung mit dem Kraftfeld, leicht zurückgesetzt, mit dunkler Laibung und Warnstreifen um das Feld
@@ -1183,7 +1278,7 @@ export function buildHangar() {
   {
     const pos = [], col = [];
     const bb = new THREE.Box3(), cen = new THREE.Vector3();
-    for (const [mat, tint] of [[lamp, [0.75, 0.8, 0.9]], [lampBlue, [0.3, 0.5, 0.85]], [guide, [0.12, 0.32, 0.55]]]) {
+    for (const [mat, tint] of [[lamp, [0.5, 0.54, 0.62]], [lampBlue, [0.3, 0.5, 0.85]], [guide, [0.12, 0.32, 0.55]]]) {
       for (const geo of buckets.get(mat) || []) {
         bb.setFromBufferAttribute(geo.attributes.position).getCenter(cen);
         // kleine Signallichter der Wanddetails ohne großen Lichthof
@@ -1195,7 +1290,8 @@ export function buildHangar() {
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     pg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const pm = new THREE.PointsMaterial({ size: 7.5, map: glowTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+    // Improvements 6d: kleiner und schwächer, damit die Lampen als helle Einzelpunkte vor dunkler Decke stehen
+    const pm = new THREE.PointsMaterial({ size: 5.5, map: glowTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
     const halos = new THREE.Points(pg, pm);
     halos.renderOrder = 3;
     g.add(halos);
@@ -1223,9 +1319,14 @@ export function buildHangar() {
     const coneMat = new THREE.ShaderMaterial({
       vertexShader: /* glsl */ `
         attribute float aStr;
-        varying float vStr, vT, vFace, vDist;
+        varying float vStr, vT, vFace, vDist, vSide;
         void main() {
           vStr = aStr;
+          // Improvements 6d: Kegel nur von der Seite als Lichtschacht zeigen; von unten in die Kegel geblickt
+          // (Blick zur Decke) überlagerten sich Dutzende Kegel zu grauem Schleier und hellten die dunkle Decke auf
+          vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
+          vec3 ax = normalize(mat3(modelMatrix) * vec3(0.0, 1.0, 0.0));
+          vSide = 1.0 - smoothstep(0.35, 0.8, abs(dot(normalize(wp - cameraPosition), ax)));
           vT = 1.0 - uv.y;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           // Mantel senkrecht zum Blick (Kegelmitte) hell, Silhouette weich auslaufend
@@ -1234,14 +1335,14 @@ export function buildHangar() {
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
-        varying float vStr, vT, vFace, vDist;
+        varying float vStr, vT, vFace, vDist, vSide;
         void main() {
           // max(): vT wird durch die Interpolation minimal > 1 – pow() einer negativen Zahl ist auf Direct3D NaN,
           // und der Bloom verschmierte das NaN über das ganze Bild (schwarzer Bildschirm beim Start, Improvements 6c)
-          float fall = pow(max(1.0 - vT, 0.0), 1.6) * smoothstep(0.0, 0.12, vT);
+          float fall = pow(max(1.0 - vT, 0.0), 1.6) * smoothstep(0.0, 0.25, vT);
           float nearF = smoothstep(6.0, 26.0, vDist);
           float farF = 1.0 - smoothstep(160.0, 260.0, vDist);
-          float a = 0.06 * vStr * fall * vFace * vFace * nearF * farF;
+          float a = 0.034 * vStr * fall * vFace * vFace * nearF * farF * vSide;
           gl_FragColor = vec4(vec3(0.75, 0.83, 1.0) * a, 1.0);
         }`,
       transparent: true,
@@ -1371,6 +1472,8 @@ export function buildHangar() {
       noSun(src);
       if (src.map && !src.emissiveMap) src.emissiveMap = src.map;
       src.emissive.setRGB(0.55, 0.6, 0.66);
+      // Improvements 6d: dunkle Teile ohne Textur (Reifen, dunkle Bleche) bleiben dunkel statt hellgrau zu leuchten
+      if (!src.map && src.color.getHSL({ h: 0, s: 0, l: 0 }).l < 0.2) src.emissive.copy(src.color).multiplyScalar(1.6);
       const glow = src.emissiveIntensity || 1;
       src.emissiveIntensity = glow > 1.3 ? Math.min(glow, 1.15) : Math.max(glow, 0.85);
       src.envMapIntensity = 0.2;
@@ -1382,35 +1485,71 @@ export function buildHangar() {
     g.add(im);
   }
 
-  // ----- Weiche Kontaktschatten unter den geparkten Jägern (eine Instanz je Jäger, ein Draw-Call) -----
+  // ----- Schatten der geparkten Jäger (Improvements 6d): statische Schattenkarte in der Silhouette des Jägers -----
+  // Einmal beim Aufbau werden alle Dreiecke des Musters (wie auf dem Stellplatz gedreht und skaliert) von oben
+  // in ein Canvas gezeichnet – eine Draufsicht wie eine Schattenkarte der Deckenlampen senkrecht darüber. Mehrfach
+  // leicht versetzt und weichgezeichnet entsteht der Halbschatten vieler Lampen; hoch liegende Teile (Flügel)
+  // werfen weichere Schatten als Rumpf und Fahrwerk, die Räder dunkle Kontaktpunkte. Eine Instanz je Jäger,
+  // ein Draw-Call, keine Echtzeit-Schatten pro Bild.
   {
-    const shTex = canvasTex(256, 256, (c, w, h) => {
+    const SW = 12.5, N = 256; // Kantenlänge des Schattenfelds in Hallen-Einheiten, Auflösung
+    const rot = new THREE.Matrix4().compose(new THREE.Vector3(), q, new THREE.Vector3(sc, sc, sc));
+    const tris = []; // [x1,z1,x2,z2,x3,z3,yMin] in Hallen-Einheiten relativ zur Jägermitte, y über dem Boden
+    const mw = new THREE.Matrix4(), pa = new THREE.Vector3(), pb = new THREE.Vector3(), pc = new THREE.Vector3();
+    for (const o of parts) {
+      const mt = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!mt || mt.transparent || mt.blending === THREE.AdditiveBlending) continue;
+      mw.multiplyMatrices(rot, o.matrixWorld);
+      const pos = o.geometry.attributes.position, idx = o.geometry.index;
+      const nT = (idx ? idx.count : pos.count) / 3;
+      for (let t = 0; t < nT; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        pa.fromBufferAttribute(pos, i0).applyMatrix4(mw);
+        pb.fromBufferAttribute(pos, i1).applyMatrix4(mw);
+        pc.fromBufferAttribute(pos, i2).applyMatrix4(mw);
+        // einheitlicher Umlaufsinn in der Draufsicht: sonst heben sich Ober- und Unterseite eines geschlossenen
+        // Körpers in der Nonzero-Füllregel auf und nur offene Teile werfen Schatten
+        const cr = (pb.x - pa.x) * (pc.z - pa.z) - (pb.z - pa.z) * (pc.x - pa.x);
+        if (Math.abs(cr) < 1e-7) continue;
+        const ymin = Math.min(pa.y, pb.y, pc.y) + GEAR_HEIGHT * sc + 0.15;
+        tris.push(cr > 0 ? [pa.x, pa.z, pb.x, pb.z, pc.x, pc.z, ymin] : [pa.x, pa.z, pc.x, pc.z, pb.x, pb.z, ymin]);
+      }
+    }
+    const px = (v) => (v / SW + 0.5) * N;
+    const layer = (c, sel, dx, dz) => {
+      c.beginPath();
+      for (const t of tris) {
+        if (!sel(t[6])) continue;
+        c.moveTo(px(t[0] + dx), px(t[1] + dz));
+        c.lineTo(px(t[2] + dx), px(t[3] + dz));
+        c.lineTo(px(t[4] + dx), px(t[5] + dz));
+        c.closePath();
+      }
+      c.fill();
+    };
+    const shTex = canvasTex(N, N, (c, w, h) => {
       c.clearRect(0, 0, w, h);
-      const blob = (cx, cy, rx, ry, a) => {
-        c.save();
-        c.translate(cx, cy);
-        c.scale(rx, ry);
-        const gr = c.createRadialGradient(0, 0, 0, 0, 0, 1);
-        gr.addColorStop(0, `rgba(0,0,0,${a})`);
-        gr.addColorStop(0.55, `rgba(0,0,0,${a * 0.55})`);
-        gr.addColorStop(1, 'rgba(0,0,0,0)');
-        c.fillStyle = gr;
-        c.beginPath(); c.arc(0, 0, 1, 0, Math.PI * 2); c.fill();
-        c.restore();
-      };
-      // Textur-x = Längsachse (Bug +x), Textur-y = Spannweite
-      blob(128, 128, 120, 120, 0.5); // Gesamtfläche
-      blob(128, 128, 112, 34, 0.6); // Rumpf
-      blob(96, 128, 46, 116, 0.38); // Flügel
-      blob(70, 128, 34, 56, 0.4); // Triebwerke
+      // Umgebungsverdunkelung: großer, sehr weicher Fleck unter dem ganzen Jäger
+      c.filter = 'blur(14px)';
+      c.fillStyle = 'rgba(0,0,0,0.42)';
+      layer(c, () => true, 0, 0);
+      // Halbschatten der Lampenreihen: Silhouette mehrfach versetzt, hohe Teile weicher als tiefe
+      c.filter = 'blur(5px)';
+      c.fillStyle = 'rgba(0,0,0,0.24)';
+      for (const [dx, dz] of [[0, 0], [0.35, 0], [-0.35, 0], [0, 0.45], [0, -0.45]]) layer(c, (y) => y > 1.2, dx, dz);
+      c.filter = 'blur(2px)';
+      c.fillStyle = 'rgba(0,0,0,0.7)';
+      layer(c, (y) => y <= 1.2, 0, 0);
+      c.filter = 'none';
     }, false);
     shTex.wrapS = shTex.wrapT = THREE.ClampToEdgeWrapping;
+    // Canvas oben = Hallen-z negativ: passt zur Ebene (flipY: v = 1 oben, nach rotateX(−90°) bei −z)
     const shMat = new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, color: 0x000000, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    const shGeo = new THREE.PlaneGeometry(11.5, 11);
+    const shGeo = new THREE.PlaneGeometry(SW, SW);
     shGeo.rotateX(-Math.PI / 2);
     const shadows = new THREE.InstancedMesh(shGeo, shMat, parked.length);
     parked.forEach(([x, z], i) => {
-      slot.compose(new THREE.Vector3(x - 0.4, y0 + 0.12, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), jitter[i]), new THREE.Vector3(1, 1, 1));
+      slot.compose(new THREE.Vector3(x, y0 + 0.12, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), jitter[i]), new THREE.Vector3(1, 1, 1));
       shadows.setMatrixAt(i, slot);
     });
     shadows.instanceMatrix.needsUpdate = true;
@@ -1536,6 +1675,8 @@ export function buildHangar() {
     // geparkte Jäger (Nase +X): 12,5 m lang und breit, mit Fahrwerk ~5,3 m hoch
     const L = 12.5 * sc, Hh = 5.3 * sc;
     for (const [x, z] of parked) cb([x - L * 0.55, y0, z - L * 0.5], [x + L * 0.45, y0 + Hh, z + L * 0.5]);
+    // Wartungsgerät neben den Stellplätzen (Improvements 6d)
+    for (const [xa, za, xb, zb, h] of service) cb([xa, y0, za], [xb, y0 + h, zb]);
   }
 
   g.userData = {

@@ -1754,6 +1754,45 @@ export class Cruiser {
     return out.copy(best);
   }
 
+  // Improvements 6d: Brandherde der Kettenreaktion über den ganzen Rumpf verteilen (Vorlage Destroyer_Destroyed.mp4:
+  // Feuer auf Bug, Flanken und Aufbauten). Vorher lagen sie an Explosionen nahe dem Ursprung, und randomHullPoint
+  // bevorzugt die vielen kleinen Kollider der Aufbauten – die Brände sammelten sich um Reaktor bzw. Brücke.
+  // Jetzt: Rumpflänge in n Abschnitte teilen; der k-te Brand bekommt den k-nächsten Abschnitt zum Ursprung (die Kette
+  // wandert weiter nach außen), darin ein zufälliger Punkt quer über die Breite, auf der obersten Fläche an dieser Stelle.
+  spreadHullPoint(k, n, origin, out) {
+    const cols = this.hull.colliders;
+    if (!this._spread) {
+      let z0 = Infinity, z1 = -Infinity;
+      for (const c of cols) { z0 = Math.min(z0, c.min.z); z1 = Math.max(z1, c.max.z); }
+      // Abschnittsfolge nach Abstand zum Ursprung (lokal), leicht verwürfelt; Seiten abwechselnd
+      const lo = this.group.worldToLocal(origin.clone()).z;
+      const bins = [];
+      for (let i = 0; i < n; i++) {
+        const zc = z0 + ((i + 0.5) / n) * (z1 - z0);
+        bins.push({ zc, d: Math.abs(zc - lo) + Math.random() * (z1 - z0) * 0.12 });
+      }
+      bins.sort((a, b) => a.d - b.d);
+      this._spread = { bins, dz: (z1 - z0) / n, side: Math.random() < 0.5 ? 1 : -1 };
+    }
+    const S = this._spread;
+    const bin = S.bins[k % S.bins.length];
+    const z = bin.zc + (Math.random() - 0.5) * S.dz * 0.9;
+    // Breite des Rumpfs an dieser Stelle aus den Kollidern
+    let xMax = 0;
+    for (const c of cols) if (c.min.z <= z && c.max.z >= z) xMax = Math.max(xMax, c.max.x, -c.min.x);
+    S.side = -S.side;
+    // Querlage geschichtet (goldener Schnitt), damit auch die Breite bis an die Kanten abgedeckt wird
+    const f = (k * 0.618034 + 0.3 + Math.random() * 0.15) % 1;
+    const x = S.side * xMax * (0.06 + 0.88 * f);
+    // oberste Fläche über (x, z): höchster Kollider, der den Punkt überdeckt
+    let y = -Infinity;
+    for (const c of cols) if (c.min.x <= x && c.max.x >= x && c.min.z <= z && c.max.z >= z) y = Math.max(y, c.max.y);
+    if (!isFinite(y)) return this.randomHullPoint(out);
+    out.set(x, y, z);
+    if (this.bow && z < CONFIG.cruiser.reactorDeath.cutZ) return out.applyMatrix4(this.bow.matrixWorld);
+    return out.applyMatrix4(this.group.matrixWorld);
+  }
+
   randomHullPoint(out) {
     const c = this.hull.colliders[Math.floor(Math.random() * this.hull.colliders.length)];
     out.set(
@@ -1785,15 +1824,22 @@ export class Cruiser {
           this.chainT = R.chainInterval[0] + Math.random() * (R.chainInterval[1] - R.chainInterval[0]);
           const prog = 1 - this.dieTimer / this.dieTime;
           const origin = this.deathCause === 'bridge' && this.bridge ? this.bridge.worldPos : this.reactor.worldPos;
-          const p = this.hullPointNear(origin, 150 + prog * R.chainReach, new THREE.Vector3());
+          if (!this.fires) this.fires = [];
+          const fireSlot = ((this.chainFires || 0) + 1) % 3 === 1 && this.fires.length < R.chainFireMax;
+          // Improvements 6d: Explosionen mit Brandherd liegen in über den Rumpf verteilten Abschnitten (spreadHullPoint)
+          const p = fireSlot
+            ? this.spreadHullPoint(this.fires.length, R.chainFireMax, origin, new THREE.Vector3())
+            : this.hullPointNear(origin, 150 + prog * R.chainReach, new THREE.Vector3());
           // Improvements 6c (nach templates/Destroyer_Destroyed.mp4): Der Rumpf bleibt ganz – nur wenige, kleine
           // Trümmer, dafür bleibt an jeder dritten Explosionsstelle ein Brandherd mit Glut und Rauchsäule
           // (vorher 3–6 große, glühende Trümmer je Explosion: ein Feuerwerk aus ~250 Teilen).
           game.wreckBlast(this, p, 3 + Math.random() * 4, Math.random() < 0.35 ? 1 : 0, true);
           this.chainFires = (this.chainFires || 0) + 1;
-          if (!this.fires) this.fires = [];
-          if (this.chainFires % 3 === 1 && this.fires.length < R.chainFireMax) {
-            const sp = fireProxy(36 + Math.random() * 40);
+          if (fireSlot) {
+            // Improvements 6d: Größe in Weltmetern (vorher 36–76 Sprite-Einheiten × Rumpfmaßstab 4 – jeder Brand lief
+            // an die Obergrenze 70 m). Über den ganzen Rumpf verteilt deckten die Riesenbrände das Schiff zu; in der
+            // Vorlage sind es viele schlanke Säulen, zwischen denen der Rumpf sichtbar bleibt.
+            const sp = fireProxy((60 + Math.random() * 70) / this.group.scale.x);
             sp.position.copy(this.group.worldToLocal(p.clone()));
             this.group.add(sp);
             this.fires.push(sp);
@@ -1900,9 +1946,12 @@ Cruiser.prototype.becomeWreck = function (game) {
   // Brandherde auf dem Rumpf (die aus der Kettenreaktion bleiben erhalten)
   this.fires = this.fires || [];
   const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
+  // Improvements 6d: ebenfalls über den Rumpf verteilt (gestreute Abschnitte der Kettenreaktion) und in Weltmetern
+  // bemessen wie die Brände der Kettenreaktion – vorher randomHullPoint (Häufung an den Aufbauten) und stets 70 m groß
+  const nSpread = CONFIG.cruiser.reactorDeath.chainFireMax;
   for (let i = 0; i < 9; i++) {
-    const sp = fireProxy(55 + Math.random() * 70);
-    sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
+    const sp = fireProxy((60 + Math.random() * 70) / this.group.scale.x);
+    sp.position.copy(this.spreadHullPoint((i * 7 + 3) % nSpread, nSpread, this.reactor.worldPos, new THREE.Vector3()).applyMatrix4(inv));
     this.group.add(sp);
     this.fires.push(sp);
   }

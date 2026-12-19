@@ -798,6 +798,12 @@ export function buildDestroyer() {
     const lo = offsetPoly(plan, 1.0), hi = offsetPoly(plan, -ch * 1.3);
     chamfer('wall', lo, y1 - ch, hi, y1);
     B.prism(hi, y1 - 0.05, y1, null, 'deck');
+    // Improvements 6d: umlaufende Simsstufen in der Wand (Vorlage: jede Terrasse fein in mehrere Decks gestuft,
+    // die Pyramide wirkt dadurch vielstufig statt aus wenigen glatten Wänden)
+    for (const f of yl - y0 > 12 ? [0.3, 0.62] : yl - y0 > 6 ? [0.45] : []) {
+      const ym = yl - (yl - y0) * f;
+      B.prism(offsetPoly(plan, 1.3), ym, ym + 0.8, 'edge', 'wall');
+    }
     // Kollision: Vollbreite ab dem Frontpunkt, davor Streifen entlang der Bugspitze, hinten schmaler bis zur Heckkante
     const zf = front[front.length - 1][1];
     col([-hw, y0, zf], [hw, y1 - 0.2, backZ(hw, zMax, m)]);
@@ -921,6 +927,30 @@ export function buildDestroyer() {
   }
   // Deck 1 außen (neben den Geschützbatterien)
   for (const sx of [1, -1]) B.box('wall', [sx > 0 ? 84 : -92, TY[0] + 0.3, 170], [sx > 0 ? 92 : -84, TY[0] + 2.5, 184]);
+  // Improvements 6d: Antennenmasten mit Querträgern und kleine Schüsseln auf den oberen Decks (Vorlage: feine Spitzen
+  // an der Pyramide), Kastenreihen und Leitungen an den Deckkanten
+  for (const [x, y, z, h] of [[20, TY[3], 212, 11], [58, TY[2], 126, 8], [46, TY[1], 226, 9], [84, TY[0], 206, 7], [8, TY[4] + 3.4, 150, 9]]) {
+    for (const sx of [1, -1]) {
+      const xx = sx * x;
+      B.box('dark', [xx - 0.6, y, z - 0.6], [xx + 0.6, y + 1.2, z + 0.6]);
+      B.box('dark', [xx - 0.25, y + 1.2, z - 0.25], [xx + 0.25, y + h, z + 0.25]);
+      for (const t of [0.55, 0.8]) B.box('dark', [xx - 2.2 * (1 - t * 0.5), y + h * t, z - 0.2], [xx + 2.2 * (1 - t * 0.5), y + h * t + 0.35, z + 0.2]);
+    }
+  }
+  for (const [x, y, z, r] of [[58, TY[2], 170, 2.6], [34, TY[3], 216, 2.0], [86, TY[0], 218, 2.2]]) {
+    const dish = new THREE.CylinderGeometry(r, r * 0.25, r * 0.55, 10, 1, false);
+    for (const sx of [1, -1]) {
+      B.box('dark', [sx * x - 0.4, y, z - 0.4], [sx * x + 0.4, y + 1.8, z + 0.4]);
+      B.geo('wall', dish, new THREE.Matrix4().makeTranslation(sx * x, y + 2.2, z).multiply(new THREE.Matrix4().makeRotationZ(sx * 0.5)));
+    }
+  }
+  // Kastenreihen entlang der Vorderkanten der Decks (über den Simsen, zwischen den Fensterbändern)
+  for (const [hw, y, zf, zb] of [[62, TY[2], 22, 200], [52, TY[3], 31, 212], [44, TY[4], 70, 200]]) {
+    for (let z = zf + 6; z < zb; z += 9) {
+      if (Math.abs(z + 2.5 - 126) < 7 || Math.abs(z + 2.5 - 170) < 7) continue; // Mast und Schüssel auf Deck 3
+      for (const sx of [1, -1]) B.box(z % 2 ? 'wall' : 'dark', [sx > 0 ? hw - 6.5 : -hw + 3, y, z], [sx > 0 ? hw - 3 : -hw + 6.5, y + 0.9 + ((z * 7) % 5) * 0.25, z + 5]);
+    }
+  }
 
   // ---------- Oberflächendetails des Keilrumpfs ----------
   // Kasten auf der Oberseite, folgt der Schräge (Unterkante knapp unter der tiefsten Ecke)
@@ -983,6 +1013,73 @@ export function buildDestroyer() {
       bBox(bk, x, x + w, z, z + d, h);
       bBox(bk, -x - w, -x, z, z + d, h);
       placed++;
+    }
+
+    // Improvements 6d (Vorlage templates/Destroyer_Destroyed.mp4): Die Vorlage zeigt auf der ganzen Rumpfoberseite
+    // dichte, kleinteilige Aufbauten – gestufte Kastengruppen, Rohrleitungen, eingelassene Gräben und Kanten. Bisher lagen
+    // dort nur ~46 einzelne flache Kästen; die Fläche wirkte aus der Übersicht glatt. Alles läuft in die vorhandenen
+    // Werkstoff-Eimer (keine zusätzlichen Zeichenaufrufe), ohne eigene Kollider (alles < 4 Einheiten hoch).
+    const rg = rng(6401);
+    const freeAt = (x, z, w, d, m = 10) =>
+      !(inSuper(x, z) || inSuper(x + w, z + d) || inSuper(x, z + d) || inSuper(x + w, z)) &&
+      !mounts.some(([mx, mz]) => Math.abs(mx - x - w / 2) < m && Math.abs(mz - z - d / 2) < m);
+    const mBox = (key, x0, x1, z0, z1, h) => {
+      topBox(key, x0, x1, z0, z1, h);
+      topBox(key, -x1, -x0, z0, z1, h);
+    };
+    // 1) Kastengruppen: Grundkasten mit 1–3 höheren Aufsätzen und Lüfterrippen (wirken wie kleine Stufenbauten)
+    let groups = 0;
+    for (let i = 0; i < 3000 && groups < 100; i++) {
+      const z = -318 + rg() * 505;
+      const p = params(z);
+      const w = 3 + rg() * 9, d = 3 + rg() * 12;
+      const x = 2 + rg() * Math.max(1, p.xi - 4 - w);
+      if (x + w > p.xi - 1 || !freeAt(x, z, w, d)) continue;
+      const h = 1.1 + rg() * 0.8;
+      // überwiegend hell (Vorlage: helle, plastisch schattierte Aufbauten, dunkel nur einzelne Kästen)
+      const key = rg() < 0.75 ? 'wall' : 'dark';
+      mBox(key, x, x + w, z, z + d, h);
+      const k = 1 + Math.floor(rg() * 3);
+      for (let j = 0; j < k; j++) {
+        const w2 = w * (0.2 + rg() * 0.45), d2 = d * (0.2 + rg() * 0.45);
+        const x2 = x + rg() * (w - w2), z2 = z + rg() * (d - d2);
+        mBox(rg() < 0.6 ? 'deckHi' : 'dark', x2, x2 + w2, z2, z2 + d2, h + 0.6 + rg() * 1.8);
+      }
+      if (rg() < 0.35) for (let zz = z + 1; zz < z + d - 1; zz += 1.6) mBox('edge', x + 0.5, x + w - 0.5, zz, zz + 0.6, h + 0.25);
+      groups++;
+    }
+    // 2) Rohrleitungen längs der Oberseite mit Schellen (Vorlage: dunkle Leitungen zwischen den Kastengruppen)
+    const pipe = (x, za, zb, r) => {
+      for (let z = za; z < zb; z += 16) {
+        const z1 = Math.min(zb, z + 16);
+        if (!freeAt(x - r, z, 2 * r, z1 - z, 6)) continue;
+        const y0 = topY(x, z) + r + 0.2, y1 = topY(x, z1) + r + 0.2;
+        const L = Math.hypot(z1 - z, y1 - y0);
+        const c = new THREE.CylinderGeometry(r, r, L, 6, 1, true);
+        c.rotateX(Math.PI / 2 - Math.atan2(y1 - y0, z1 - z));
+        for (const sx of [1, -1]) {
+          B.geo('dark', c, new THREE.Matrix4().makeTranslation(sx * x, (y0 + y1) / 2, (z + z1) / 2));
+          B.box('wall', [sx * x - r - 0.4, Math.min(y0, y1) - r - 0.3, z + 7.4], [sx * x + r + 0.4, Math.max(y0, y1) + r * 0.5, z + 8.6]);
+        }
+      }
+    };
+    for (const [x, za, zb, r] of [[11, -300, -140, 0.8], [13.2, -300, -140, 0.55], [40, -200, -110, 0.7], [70, -60, 20, 0.7], [72, -60, 20, 0.5], [118, 40, 186, 0.8], [121, 40, 186, 0.55]]) pipe(x, za, zb, r);
+    // 3) Gräben und Kanten: dunkle Fugenlinien parallel zu den Vorderkanten und quer über die Decks
+    for (const f of [0.42, 0.6, 0.8]) {
+      const pts = [];
+      for (let z = -320; z <= 190; z += 34) pts.push([params(z).hw * f, z]);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [xa, za] = pts[i], [xb, zb] = pts[i + 1];
+        if (!freeAt(Math.min(xa, xb), za, Math.abs(xb - xa) + 0.1, zb - za, 0)) continue;
+        for (const sx of [1, -1]) surfaceRibbon(B, 'edge', topY, [sx * xa, za], [sx * xb, zb], 1.3, 0.18, 4);
+      }
+    }
+    for (let z = -296; z < 190; z += 38) {
+      const p = params(z);
+      let x1 = 4;
+      while (x1 < p.xi - 4 && !inSuper(x1 + 4, z)) x1 += 4;
+      if (x1 - 4 < 12) continue;
+      for (const sx of [1, -1]) surfaceRibbon(B, 'edge', topY, [sx * 4, z], [sx * (x1 - 2), z], 1.1, 0.18, Math.max(2, Math.round(x1 / 12)));
     }
   }
   // Erhöhte Abschnitte im Seitengraben (Vorlage Seitenansicht: hellere Blöcke im Fensterband)

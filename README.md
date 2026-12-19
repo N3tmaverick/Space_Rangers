@@ -21,7 +21,7 @@ npm start          # baut das Spiel und startet http://localhost:8080
 ## Spielprinzip
 
 - Du startest in der **Hangarhalle** des eigenen Trägers (wie in `templates/Jet_Starting_2.mp4`), zusammen mit **vier Flügelmännern**
-  (Blue 2–5, du bist Blue 1), zwischen Reihen geparkter Jäger. Alle Jäger **stehen auf ihrem Fahrwerk am Hallenboden**.
+  (Blue 2–5, du bist Blue 1), zwischen Reihen geparkter Jäger mit Bodenstromwagen, Werkzeugwagen, Arbeitspodesten und Schleppern. Alle Jäger **stehen auf ihrem Fahrwerk am Hallenboden** und werfen einen weichen Schatten in ihrer Silhouette (einmal beim Aufbau von oben gerechnet). Wie in der Vorlage ist die Decke dunkel mit hellen Einzellampen und sichtbarem Fachwerk, der helle Boden zeigt Lichtbahnen unter den Lampenreihen.
   Gib Schub (W): Dein Jäger hebt senkrecht ab, das **Fahrwerk fährt automatisch ein**, dann nimmt er Fahrt auf. Nimmst du in der
   Halle das Gas ganz weg (S), während du knapp über dem Boden (unter 6 m) schwebst, **fährt das Fahrwerk wieder aus** und der Jäger
   setzt sanft auf. Du fliegst durch die Halle, dann durch den langen, schmalen, achteckigen
@@ -69,7 +69,7 @@ npm start          # baut das Spiel und startet http://localhost:8080
      zerstören ihn – verlasse den Hangar rechtzeitig! Schon der erste Treffer löst Explosionen im Hangar aus.
      Danach reißen nach und nach immer mehr Explosionen über den noch intakten Rumpf (Triebwerke leuchten weiter blau). Wie in
      `templates/Destroyer_Destroyed.mp4` bleibt der Rumpf dabei ganz: Es fliegen nur wenige kleine Trümmer, an den Explosionsstellen
-     bleiben Brandherde mit Glut, aus denen dunkle Rauchsäulen aufsteigen. Erst danach sinkt der Zerstörer langsam, bleibt im All weitgehend gerade, taucht
+     bleiben Brandherde mit Glut, aus denen dunkle Rauchsäulen aufsteigen – verteilt über den ganzen Rumpf und die Aufbauten, nicht nur um den Reaktor. Naher Rauch hat eine quellende Binnenstruktur und wird von der Sonnenseite beleuchtet. Der Rumpf trägt modellierte Aufbauten (Kastengruppen, Rohrleitungen, Antennen, Stufen an der Pyramide). Erst danach sinkt der Zerstörer langsam, bleibt im All weitgehend gerade, taucht
      in die Atmosphäre ein, glüht dort rot auf und bricht **erst dort** in Bug und Heck auseinander. Beide Teile verglühen.
   - Zusätzlich lässt sich das **Hangarsystem** (Leitstrahl-Anlage an der Hangaröffnung) zerstören – dann starten
     dort keine Jäger mehr. Alle Teilsysteme lassen sich mit T als Ziel erfassen.
