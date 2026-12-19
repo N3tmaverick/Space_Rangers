@@ -113,7 +113,7 @@ const PUFF_VERT = /* glsl */ `
   varying vec2 vUv, vTex, vRot;
   varying vec4 vCol, vPar;
   varying vec3 vL;
-  varying float vNear;
+  varying float vNear, vSoft;
   void main() {
     float age = uTime - aT.x;
     if (aT.y <= 0.0 || age < 0.0 || age >= aT.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -123,6 +123,7 @@ const PUFF_VERT = /* glsl */ `
     float size;
     vRot = vec2(1.0, 0.0);
     vNear = 1.0;
+    vSoft = 0.0;
     if (kind > 2.5) {
       // Schockring in der Ebene senkrecht zu aA.xyz
       size = mix(aT.z, aT.w, 1.0 - pow(1.0 - a, 3.0));
@@ -145,6 +146,10 @@ const PUFF_VERT = /* glsl */ `
         mv.xyz *= f;
         size *= f;
       }
+      // Improvements 6b: Bildschirmradius des Puffs (Pixel bei 720 Zeilen). Große, nahe Puffs werden weicher und
+      // feiner gezeichnet, sonst zeigen sich die groben Rauschzellen als „Schuppen“.
+      float px = size / max(-mv.z, 0.5) * projectionMatrix[1][1] * 360.0;
+      vSoft = smoothstep(110.0, 420.0, px);
       float ang = aX.w + aA.w * age;
       vRot = vec2(cos(ang), sin(ang));
       vec2 c = position.xy;
@@ -165,7 +170,7 @@ const PUFF_FRAG = /* glsl */ `
   varying vec2 vUv, vTex, vRot;
   varying vec4 vCol, vPar;
   varying vec3 vL;
-  varying float vNear;
+  varying float vNear, vSoft;
 
   vec3 fireRamp(float t) {
     vec3 c = mix(vec3(0.10, 0.018, 0.004), vec3(0.95, 0.13, 0.02), smoothstep(0.08, 0.3, t));
@@ -183,19 +188,24 @@ const PUFF_FRAG = /* glsl */ `
 
   // Wolkenstruktur und Lichtrichtung (Sonne) eines Puffs; liefert Dichte und Beleuchtung
   float cloud(vec2 uv, float r2, float age, float edge, out float lit, out float n) {
+    float sf = vSoft;
     vec2 tc = uv * 0.27 + vTex + vec2(age * 0.008, -age * 0.012);
     float b = texture2D(uNoise, tc).b;
     n = texture2D(uNoise, uv * 0.85 + vTex.yx - vec2(age * 0.035, age * 0.02)).r;
-    float d = (1.0 - r2) * (0.32 + 1.3 * b + 0.7 * (n - 0.5)) - 0.16;
+    // nah: grobe Zellen flacher, dafür eine feine, wandernde Ebene (weiche Schwaden statt Beulen)
+    float fine = texture2D(uNoise, uv * 2.4 + vTex * 3.0 + vec2(age * 0.05, age * 0.03)).g;
+    float bb = mix(b, 0.42 + 0.5 * b, sf * 0.6);
+    float d = (1.0 - r2) * (0.32 + 1.3 * bb + 0.7 * (n - 0.5) * (1.0 - 0.45 * sf)) - 0.16 + (fine - 0.5) * 0.14 * sf;
     float eps = 2.0 / 256.0;
     float bx = texture2D(uNoise, tc + vec2(eps, 0.0)).b;
     float by = texture2D(uNoise, tc + vec2(0.0, eps)).b;
     vec2 gb = vec2(bx - b, by - b) * (0.27 / eps);
-    vec2 dh = -uv * 0.75 / sqrt(max(1.0 - r2, 0.06)) + gb * 0.22;
+    // Kugelwölbung je Puff nah stark abgeflacht: sonst zeichnet jeder überlappende Puff eine eigene Lichtsichel
+    vec2 dh = -uv * 0.75 * (1.0 - 0.7 * sf) / sqrt(max(1.0 - r2, 0.06)) + gb * 0.22 * (1.0 - 0.75 * sf);
     vec3 nl = normalize(vec3(-dh, 1.0));
     vec3 nv = vec3(nl.x * vRot.x - nl.y * vRot.y, nl.x * vRot.y + nl.y * vRot.x, nl.z);
     lit = clamp(dot(nv, vL), 0.0, 1.0) * (0.8 + 0.4 * n);
-    return smoothstep(0.0, edge, d) * (0.7 + 0.3 * clamp(d * 2.0, 0.0, 1.0));
+    return smoothstep(0.0, edge * (1.0 + 1.3 * sf), d) * (0.7 + 0.3 * clamp(d * 2.0, 0.0, 1.0));
   }
 
   void main() {
@@ -206,7 +216,7 @@ const PUFF_FRAG = /* glsl */ `
 #ifdef SMOKE
     float lit, n;
     float dens = cloud(uv, r2, age, 0.5, lit, n);
-    float alpha = dens * vCol.w * min(1.0, a * 6.0) * (1.0 - smoothstep(0.35, 1.0, a)) * vNear;
+    float alpha = dens * vCol.w * min(1.0, a * 6.0) * (1.0 - smoothstep(0.35, 1.0, a)) * vNear * (1.0 - 0.22 * vSoft);
     if (alpha < 0.002) discard;
     float lum = dot(vCol.rgb, vec3(0.3, 0.59, 0.11));
     vec3 col = vCol.rgb * (0.5 + 0.95 * lit) + vec3(0.11, 0.105, 0.1) * lit * clamp(1.0 - lum * 3.0, 0.0, 1.0);

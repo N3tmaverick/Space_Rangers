@@ -142,7 +142,7 @@ Lautstärke im Admin-Bereich unter *Funksprüche* (0 = aus, die Untertitel bleib
 Alle Tasten und Gamepad-Tasten/-Achsen sind im **Admin-Bereich** (Hauptmenü oder Pause) frei belegbar:
 auf eine Belegung klicken und die neue Taste drücken bzw. Gamepad-Taste/Stick bewegen. Rechtsklick löscht eine Belegung.
 Dort gibt es außerdem Empfindlichkeit, Invertierung, Totzone, Lautstärken und Grafikeinstellungen
-(Bloom, Kantenglättung, automatische Auflösung).
+(Bloom, Kantenglättung, echte Hangar-Spiegelungen, automatische Auflösung).
 Alles wird im Browser gespeichert (localStorage).
 
 ## Grafik
@@ -188,6 +188,18 @@ Alles wird im Browser gespeichert (localStorage).
     Fensterbändern und Gewächshausfenstern, kräftigen dunklen Fugen und Konturen; Andockkapseln mit Schiffen an
     Gitterarmen an den Ringen 3 und 5. Diese beiden Andockringe stehen still (Ausleger, Kapseln und Schiffe haben
     Kollisionsquader), die übrigen vier Ringe rotieren gegenläufig (`DOCK_STATIC` in `station.js`).
+- **Hangar** (`src/models/hangar.js`, Improvements 6b): Der polierte Stahlboden zeigt ein **echtes Spiegelbild** der Halle –
+  Wände, Lampen, Fachwerk, geparkte Jäger, dein Jäger und die Flügelmänner. Dafür wird die Szene, solange du in einer Halle
+  bist, ein zweites Mal aus einer am Boden gespiegelten Kamera in halber Auflösung gezeichnet und im Bodenshader leicht
+  wellig und senkrecht verwischt nachgeschlagen (abschaltbar im Admin-Bereich, sonst flache Ersatzspiegelung).
+  Weiche **Lichtkegel** unter den Hängeleuchten und Deckenlampen (Volumenlicht, ein Draw-Call), **modellierte Wanddetails**
+  (Kästen, Schaltschränke, Lüftergitter, Leitungsbündel, Signallichter) in Halle und Korridor ohne zusätzliche Draw-Calls und
+  ein zurückgenommenes, in der Mitte durchscheinendes Kraftfeld, dessen Leuchten sich am Rand sammelt.
+- **Rumpfdetails:** Zerstörer, Träger und Station bekommen beim Laden aus ihrem Plattenrelief echte **Normal-Maps**
+  (weichgezeichnete Höhen = Fase an jeder Fuge, Sobel-Gradient, mit Mipmaps) statt Bump-Maps – Plattenkanten werfen Licht
+  und Schatten und flimmern in der Ferne weniger (`upgradeHullDetail` in `src/models.js`).
+- **Rauch:** Große, nahe Rauchpuffs werden weicher und feiner gezeichnet (flachere Wölbung je Puff, feine wandernde
+  Rauschebene, weichere Ränder), damit dichter Rauch aus der Nähe nicht mehr „schuppig“ aus einzelnen Beulen besteht.
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
 - **Bildaufbereitung:** HDR-Puffer mit 4× Kantenglättung (MSAA), Bloom in halber Auflösung, ACES-Tonemapping und ein
   leichtes Grading (Vignette, Kontrast).
@@ -195,7 +207,7 @@ Alles wird im Browser gespeichert (localStorage).
   aller Effekt-Pools. Die Zahl der Punktlichter bleibt konstant: Die Hangarlichter der Zerstörer sind Marker, an die das
   Spiel zwei feste Lichter setzt. Jede Änderung der Lichtzahl ließ three.js früher alle beleuchteten Shader neu übersetzen,
   daher kamen die Ruckler im Gefecht. Die **automatische Anpassung** schaltet bei weniger als ~45 Bildern/s zuerst die
-  Kantenglättung ab und senkt dann die Renderauflösung (bis 55 %). Läuft es wieder flüssig, steigt die Auflösung zurück.
+  Kantenglättung ab, im Hangar danach die echte Bodenspiegelung, und senkt dann die Renderauflösung (bis 55 %). Läuft es wieder flüssig, steigt die Auflösung zurück.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.
 

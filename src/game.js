@@ -8,7 +8,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG } from './config.js';
-import { buildCockpit, buildMissile } from './models.js';
+import { buildCockpit, buildMissile, upgradeHullDetail } from './models.js';
 import { buildEnemyFighter } from './models/enemyFighter.js';
 import { buildCarrier } from './models/carrier.js';
 import { maskSun, buildPlayerShip, GEAR_HEIGHT } from './models/fighter.js';
@@ -235,6 +235,7 @@ export class Game {
     if (d > 120) return; // Tab im Hintergrund, Pause des Browsers
     this.frameMs += (d - this.frameMs) * 0.05;
     if (this.settings.autoRes === false) {
+      this.reflAutoOff = false;
       if (this.resScale !== 1) {
         this.resScale = 1;
         this.onResize();
@@ -259,6 +260,9 @@ export class Game {
         this.composer.renderTarget1.samples = this.composer.renderTarget2.samples = 0;
         this.composer.renderTarget1.dispose();
         this.composer.renderTarget2.dispose();
+      } else if (this._reflCarrier && !this.reflAutoOff) {
+        // als Zweites die Bodenspiegelung der Halle (ein zusätzlicher Szenendurchgang)
+        this.reflAutoOff = true;
       } else if (this.resScale > 0.56) {
         this.resScale = Math.max(0.55, this.resScale * 0.87);
         this.onResize();
@@ -267,6 +271,9 @@ export class Game {
       this.fastFor = 0;
       this.resScale = Math.min(1, this.resScale * 1.08);
       this.onResize();
+    } else if (this.fastFor > 8 && this.reflAutoOff) {
+      this.fastFor = 0;
+      this.reflAutoOff = false;
     }
   }
 
@@ -312,7 +319,7 @@ export class Game {
 
   buildWorld() {
     this.clearWorld();
-    this.carrierGroup = buildCarrier();
+    this.carrierGroup = upgradeHullDetail(buildCarrier());
     scaleShip(this.carrierGroup, CONFIG.scale.carrier);
     this.scene.add(this.carrierGroup);
     this.carrier = new Carrier(this.scene, this.carrierGroup, 'Träger Bastion', 'Bastion');
@@ -322,7 +329,7 @@ export class Game {
 
     // Zweiter Träger: springt später aus dem Subraum und startet Staffel Red
     const S = CONFIG.carriers.second;
-    const g2 = buildCarrier();
+    const g2 = upgradeHullDetail(buildCarrier());
     g2.position.set(...S.position);
     scaleShip(g2, CONFIG.scale.carrier);
     const c2 = new Carrier(this.scene, g2, S.name, S.radioName);
@@ -333,7 +340,7 @@ export class Game {
     this.incoming.push({ kind: 'carrier', obj: c2, at: S.arrival });
 
     // Raumstation, die verteidigt werden muss (zwischen Träger und Feind)
-    const sg = buildStation();
+    const sg = upgradeHullDetail(buildStation());
     sg.position.set(...CONFIG.station.position);
     scaleShip(sg, CONFIG.scale.station);
     this.station = new Station(this.scene, sg);
@@ -344,7 +351,7 @@ export class Game {
     const C = CONFIG.cruiser;
     const n = Math.min(C.count, C.arrivalPositions.length);
     for (let i = 0; i < n; i++) {
-      const g = buildDestroyer();
+      const g = upgradeHullDetail(buildDestroyer());
       const p = new THREE.Vector3(...C.arrivalPositions[i]);
       g.position.copy(p);
       // Bug Richtung Träger (Bug = −Z lokal)
@@ -2316,6 +2323,21 @@ export class Game {
     for (; n < this.groundShadows.length; n++) this.groundShadows[n].visible = false;
   }
 
+  // Echte Bodenspiegelung (Improvements 6b): nur für die Halle, in der der Spieler gerade ist, in halber Auflösung.
+  // Abschaltbar im Admin-Bereich; die automatische Anpassung schaltet sie nach der Kantenglättung als Zweites ab.
+  updateHangarReflection() {
+    const k = this.state === 'playing' && this.settings.reflections !== false && !this.reflAutoOff ? this._insideCarrier : null;
+    const refl = k && k.group.userData.hangarReflection;
+    if (this._reflCarrier && this._reflCarrier !== k) {
+      const old = this._reflCarrier.group.userData.hangarReflection;
+      if (old) old.off();
+    }
+    this._reflCarrier = refl ? k : null;
+    if (!refl) return;
+    this.camera.updateMatrixWorld();
+    refl.render(this.renderer, this.scene, this.camera, 0.5, this.cameraMode === 'cockpit' ? [this.cockpit] : []);
+  }
+
   render() {
     this.updateLightPool();
     this.updateGroundShadows();
@@ -2327,6 +2349,7 @@ export class Game {
     if (this.state !== 'playing') this.speedLines.hide();
     this.bloom.enabled = !!this.settings.bloom;
     this.adaptQuality(performance.now());
+    this.updateHangarReflection();
     // Immer über den Composer: gleiche Shader-Varianten wie bei der Vorab-Übersetzung (kein Nachübersetzen)
     this.composer.render();
   }

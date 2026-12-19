@@ -1474,6 +1474,7 @@ export function buildCarrier() {
   ].map((p) => ({ pos: new THREE.Vector3(...p), dir: dir() }));
   g.userData.hangarFloor = HANGAR.y0;
   g.userData.forceField = hangar.userData.forceField;
+  g.userData.hangarReflection = hangar.userData.reflection;
   g.userData.door = {
     apron: {
       min: new THREE.Vector3(HANGAR.x0 - 4, HANGAR.y0 - 6, HANGAR.z0 - 8),

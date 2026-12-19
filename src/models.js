@@ -237,6 +237,97 @@ export function hullMaterial(color, lightsColor = 0xffe0a0, lightsIntensity = 0.
   });
 }
 
+// ---------- Normal-Maps aus dem Plattenrelief (Improvements 6b) ----------
+// Die Rümpfe hatten nur Bump-Maps: three.js leitet daraus die Neigung erst im Bild über Pixelableitungen ab –
+// flach, in der Ferne flimmernd und ohne Fasen an den Plattenkanten. Hier wird aus demselben Höhenbild eine
+// echte Normal-Map gerechnet: Höhen leicht weichgezeichnet (Fase an jeder Fuge), Sobel-Gradient, mit Mipmaps.
+const _normalCanvas = new WeakMap();
+function heightToNormalCanvas(img, strength) {
+  const W = img.width, H = img.height;
+  const src = document.createElement('canvas');
+  src.width = W;
+  src.height = H;
+  const sc = src.getContext('2d', { willReadFrequently: true });
+  sc.drawImage(img, 0, 0);
+  const d = sc.getImageData(0, 0, W, H).data;
+  const h0 = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) h0[i] = d[i * 4] / 255;
+  // 3×3-Weichzeichnung (Fase), kachelbar
+  const h = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const ym = ((y + H - 1) % H) * W, yy = y * W, yp = ((y + 1) % H) * W;
+    for (let x = 0; x < W; x++) {
+      const xm = (x + W - 1) % W, xp = (x + 1) % W;
+      h[yy + x] = (h0[ym + xm] + 2 * h0[ym + x] + h0[ym + xp] + 2 * h0[yy + xm] + 4 * h0[yy + x] + 2 * h0[yy + xp] + h0[yp + xm] + 2 * h0[yp + x] + h0[yp + xp]) / 16;
+    }
+  }
+  const out = document.createElement('canvas');
+  out.width = W;
+  out.height = H;
+  const oc = out.getContext('2d');
+  const od = oc.createImageData(W, H);
+  const o = od.data;
+  for (let y = 0; y < H; y++) {
+    const ym = ((y + H - 1) % H) * W, yy = y * W, yp = ((y + 1) % H) * W;
+    for (let x = 0; x < W; x++) {
+      const xm = (x + W - 1) % W, xp = (x + 1) % W;
+      const gx = (h[ym + xp] + 2 * h[yy + xp] + h[yp + xp]) - (h[ym + xm] + 2 * h[yy + xm] + h[yp + xm]);
+      const gy = (h[yp + xm] + 2 * h[yp + x] + h[yp + xp]) - (h[ym + xm] + 2 * h[ym + x] + h[ym + xp]);
+      // Bildzeilen laufen nach unten, Textur-v nach oben (flipY): Grün = +v
+      let nx = -gx * strength, ny = gy * strength, nz = 1;
+      const l = Math.hypot(nx, ny, nz);
+      const k = (yy + x) * 4;
+      o[k] = (nx / l * 0.5 + 0.5) * 255;
+      o[k + 1] = (ny / l * 0.5 + 0.5) * 255;
+      o[k + 2] = (nz / l * 0.5 + 0.5) * 255;
+      o[k + 3] = 255;
+    }
+  }
+  oc.putImageData(od, 0, 0);
+  return out;
+}
+function normalFromBump(tex, strength = 5) {
+  const img = tex && tex.image;
+  if (!img || !img.width || typeof img.getContext !== 'function' && !(img instanceof HTMLImageElement)) return null;
+  let cv = _normalCanvas.get(img);
+  if (!cv) {
+    cv = heightToNormalCanvas(img, strength);
+    _normalCanvas.set(img, cv);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = tex.wrapS;
+  t.wrapT = tex.wrapT;
+  t.repeat.copy(tex.repeat);
+  t.offset.copy(tex.offset);
+  t.rotation = tex.rotation;
+  t.center.copy(tex.center);
+  t.channel = tex.channel;
+  t.anisotropy = Math.max(4, tex.anisotropy || 1);
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+// Ersetzt in einem fertig gebauten Großschiff (Zerstörer, Träger, Station) alle Bump-Maps durch Normal-Maps.
+// Jedes Material nur einmal (Materialien sind zwischen Schiffen geteilt).
+const _upgraded = new WeakSet();
+export function upgradeHullDetail(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m || !m.isMeshStandardMaterial || !m.bumpMap || _upgraded.has(m)) continue;
+      _upgraded.add(m);
+      const n = normalFromBump(m.bumpMap);
+      if (!n) continue;
+      // bumpScale ~1 entsprach etwa einer Fasenneigung von 45°; Normal-Map etwas zurückhaltender
+      const s = Math.min(1.4, 0.55 + 0.45 * m.bumpScale);
+      m.normalMap = n;
+      m.normalScale.set(s, s);
+      m.bumpMap = null;
+      m.needsUpdate = true;
+    }
+  });
+  return root;
+}
+
 // Zerlegt einen Quader mit einer Aussparung (Hangar) in bis zu 6 Teilquader.
 export function subtractBox(outer, cavity) {
   const [o0, o1] = outer;

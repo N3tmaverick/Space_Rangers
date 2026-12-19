@@ -97,6 +97,7 @@ export const DEFAULT_SETTINGS = {
   bloom: true,
   msaa: true, // Kantenglättung (wirkt nach Neuladen)
   autoRes: true, // Auflösung automatisch an die Bildrate anpassen
+  reflections: true, // echte Bodenspiegelung im Hangar (Improvements 6b)
 };
 
 function clone(o) {

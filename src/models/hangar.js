@@ -269,9 +269,9 @@ export function forceFieldMaterial() {
         vec2 q = p + vec2(seed * 13.1, seed * 7.3);
         q += 1.3 * vec2(fbm(q * 0.6 + t * 0.25), fbm(q * 0.6 - t * 0.2 + 5.2));
         float d = abs(fbm(q + vec2(0.0, t * 0.4)) - 0.5);
-        float core = smoothstep(0.009, 0.0, d);
-        float glow = 0.0025 / (d + 0.0025) * smoothstep(0.08, 0.0, d);
-        return core * 1.4 + glow * 0.7;
+        float core = smoothstep(0.006, 0.0, d);
+        float glow = 0.0018 / (d + 0.0018) * smoothstep(0.06, 0.0, d);
+        return core * 1.3 + glow * 0.55;
       }
       void main() {
         vec2 p = vUv * size * 0.11;
@@ -287,9 +287,12 @@ export function forceFieldMaterial() {
         float cloud = fbm(p * 0.8 + vec2(t * 0.2, -t * 0.15));
         // Reif: helle, wolkige Eisfläche, zum Rand hin dichter (wie das Feld der Vorlage)
         float frost = fbm(p * 1.7 + vec2(-t * 0.1, t * 0.12));
-        float fill = 0.06 + 0.16 * cloud * cloud + smoothstep(0.35, 1.0, m) * frost * 0.32;
+        // Improvements 6b: Innenfläche deutlich zurückgenommen (das Feld beherrschte sonst den ganzen Hallenblick),
+        // Reif und Schein sammeln sich zum Rand, die Mitte bleibt durchscheinend mit feinen Adern
+        float fill = 0.012 + 0.06 * cloud * cloud + smoothstep(0.5, 1.0, m) * frost * 0.3;
         float flash = 0.75 + 0.25 * step(0.5, fract(sin(floor(time * 14.0)) * 43758.5));
-        float a = fill + b * 0.6 * flash + edge * 0.38 + rim * 0.45;
+        float inner = mix(0.28, 1.0, smoothstep(0.62, 0.96, m));
+        float a = (fill + b * 0.4 * flash) * inner + edge * 0.24 + rim * 0.45;
         float l = level * (1.0 - flicker * step(0.5, fract(sin(floor(time * 30.0)) * 43758.5)));
         vec3 col = mix(vec3(0.12, 0.42, 0.95), vec3(0.85, 0.95, 1.0), clamp(b * 0.5 + edge * 0.6 + rim * 0.5 + frost * smoothstep(0.5, 1.0, m) * 0.4, 0.0, 1.0));
         gl_FragColor = vec4(min(col * a, vec3(0.95)) * l, 1.0);
@@ -330,8 +333,14 @@ const HALL_GLSL = (() => {
   return /* glsl */ `
     uniform vec3 uCam;
     uniform float uGloss, uAO, uHaze, uField;
+    // Echte Bodenspiegelung (Improvements 6b): Bild der gespiegelten Kamera, Projektionsmatrix, an/aus, Texelgröße
+    uniform sampler2D uRefl;
+    uniform mat4 uReflMat;
+    uniform float uReflOn;
+    uniform vec2 uReflTexel;
     varying vec3 vHP;
     varying vec3 vHN;
+    varying vec3 vWP;
     const float H_XIN = ${f(HALL.x0 + 1.2)}, H_XH = ${f(HALL_MAIN.x1)}, H_Y0 = ${f(HALL.y0)}, H_Y1 = ${f(HALL.y1)};
     const float H_ZC = ${f(zc)}, H_CY1 = ${f(CORRIDOR.y1)}, H_DX = ${f(DOOR.x)};
     const float H_YC = ${f((CORRIDOR.y0 + CORRIDOR.y1) / 2)}, H_CHZ = ${f((CORRIDOR.z1 - CORRIDOR.z0) / 2)};
@@ -433,9 +442,9 @@ const HALL_GLSL = (() => {
 function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
   const own = { uGloss: { value: gloss }, uAO: { value: ao }, uHaze: { value: haze } };
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, own, { uCam: U.uCam, uToHall: U.uToHall, uField: U.uField });
+    Object.assign(sh.uniforms, own, { uCam: U.uCam, uToHall: U.uToHall, uField: U.uField, uRefl: U.uRefl, uReflMat: U.uReflMat, uReflOn: U.uReflOn, uReflTexel: U.uReflTexel });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform mat4 uToHall;\nvarying vec3 vHP;\nvarying vec3 vHN;')
+      .replace('#include <common>', '#include <common>\nuniform mat4 uToHall;\nvarying vec3 vHP;\nvarying vec3 vHN;\nvarying vec3 vWP;')
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -443,7 +452,8 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
         #ifdef USE_INSTANCING
           hwp = instanceMatrix * hwp;
         #endif
-        vHP = (uToHall * modelMatrix * hwp).xyz;
+        vWP = (modelMatrix * hwp).xyz;
+        vHP = (uToHall * vec4(vWP, 1.0)).xyz;
         vec3 hn = normal;
         #ifdef USE_INSTANCING
           hn = mat3(instanceMatrix) * hn;
@@ -471,7 +481,25 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
           if (uGloss > 0.0) {
             float c = clamp(-vd.y, 0.0, 1.0);
             float F = (0.12 + 0.88 * pow(1.0 - c, 5.0)) * uGloss;
-            outgoingLight = outgoingLight * (1.0 - 0.45 * min(F, 1.0)) + hFloorRefl(vHP, vd) * F;
+            vec3 refl;
+            if (uReflOn > 0.5) {
+              // Echtes Spiegelbild: projektiv nachgeschlagen, mit vertikal verwischten Abgriffen wie auf
+              // poliertem, leicht welligem Stahl (Lichter ziehen kurze Streifen nach unten). Leichte Wellung
+              // aus den Hallenkoordinaten, damit der Boden nicht wie ein perfekter Spiegel wirkt.
+              vec4 rc = uReflMat * vec4(vWP, 1.0);
+              vec2 ruv = rc.xy / rc.w;
+              ruv += vec2(sin(vHP.x * 1.7 + vHP.z * 0.6), sin(vHP.z * 1.3 - vHP.x * 0.4)) * uReflTexel * 1.4;
+              float spread = 1.6 + min(dist * 0.05, 4.0);
+              vec2 st = vec2(uReflTexel.x * 0.6, uReflTexel.y * spread);
+              refl = texture2D(uRefl, ruv).rgb * 0.3
+                + (texture2D(uRefl, ruv + st).rgb + texture2D(uRefl, ruv - st).rgb) * 0.2
+                + (texture2D(uRefl, ruv + vec2(-st.x, 2.6 * st.y)).rgb + texture2D(uRefl, ruv - vec2(-st.x, 2.6 * st.y)).rgb) * 0.15;
+              // etwas Grundhelligkeit (gestreutes Hallenlicht): polierter Stahl, kein schwarzer Spiegel
+              refl = refl * vec3(0.8, 0.86, 0.94) + vec3(0.06, 0.07, 0.085);
+            } else {
+              refl = hFloorRefl(vHP, vd);
+            }
+            outgoingLight = outgoingLight * (1.0 - 0.45 * min(F, 1.0)) + refl * F;
             outgoingLight = min(outgoingLight, vec3(0.9));
           }
           // Dunst in der Tiefe: kühles, helles Graublau
@@ -483,6 +511,44 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
   };
   mat.customProgramCacheKey = () => 'hallShade';
   return mat;
+}
+
+// ---------- Echte Bodenspiegelung (Improvements 6b) ----------
+// Ein gemeinsamer Puffer für alle Hallen (immer nur die Halle mit der Kamera wird gespiegelt). Die Szene wird aus
+// einer an der Bodenebene gespiegelten Kamera in halber Auflösung gezeichnet; eine schräge Nahebene (wie
+// three/examples Reflector) schneidet alles unter dem Boden ab. Der Boden schlägt das Bild projektiv nach.
+const _R = {
+  rt: null,
+  dummy: null,
+  cam: new THREE.PerspectiveCamera(),
+  mat: new THREE.Matrix4(),
+  n: new THREE.Vector3(),
+  p: new THREE.Vector3(),
+  c: new THREE.Vector3(),
+  v: new THREE.Vector3(),
+  la: new THREE.Vector3(),
+  t: new THREE.Vector3(),
+  rot: new THREE.Matrix4(),
+  plane: new THREE.Plane(),
+  clip: new THREE.Vector4(),
+  q: new THREE.Vector4(),
+  size: new THREE.Vector2(),
+};
+function reflDummy() {
+  if (!_R.dummy) {
+    _R.dummy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    _R.dummy.needsUpdate = true;
+  }
+  return _R.dummy;
+}
+function reflTarget(renderer, scale) {
+  renderer.getDrawingBufferSize(_R.size);
+  const w = Math.max(16, Math.round(_R.size.x * scale)), h = Math.max(16, Math.round(_R.size.y * scale));
+  if (!_R.rt) {
+    _R.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: true });
+    _R.rt.texture.generateMipmaps = false;
+  } else if (_R.rt.width !== w || _R.rt.height !== h) _R.rt.setSize(w, h);
+  return _R.rt;
 }
 
 // ---------- Aufbau ----------
@@ -506,7 +572,10 @@ export function buildHangar() {
   // (schwarzes Loch), Punktlichter haben die Halle je nach GPU weiß oder schwarz gemacht.
   // Licht, Spiegelung und Dunst kommen aus hallShade (gebacken im Shader). Die Werte sind linear und
   // bleiben unter der Bloom-Schwelle.
-  const HU = { uCam: { value: new THREE.Vector3() }, uToHall: { value: new THREE.Matrix4() }, uField: { value: 1 } };
+  const HU = {
+    uCam: { value: new THREE.Vector3() }, uToHall: { value: new THREE.Matrix4() }, uField: { value: 1 },
+    uRefl: { value: reflDummy() }, uReflMat: { value: new THREE.Matrix4() }, uReflOn: { value: 0 }, uReflTexel: { value: new THREE.Vector2(1 / 640, 1 / 360) },
+  };
   const basic = (r, gg, b, map, opt) => {
     const m = new THREE.MeshBasicMaterial({ map: map || null, side: THREE.DoubleSide });
     m.color.setRGB(r, gg, b);
@@ -834,6 +903,83 @@ export function buildHangar() {
     }
   }
 
+  // Modellierte Wanddetails (Improvements 6b): Kästen, Schaltschränke, Lüftergitter und kleine Signallichter, die
+  // aus den Wänden ragen, statt nur als Textur. Alles landet in den vorhandenen Material-Gruppen (keine
+  // zusätzlichen Draw-Calls). Wand bei zw, s wie bei den Galerien (−1: Wand z0, +1: Wand z1), innen = −s.
+  const gr = rng(77);
+  const greebleMats = [steel, midSteel, darkSteel, frameMat, steel, midSteel];
+  const greeble = (xa, xb, ya, yb, zw, s, maxD = 0.6) => {
+    let x = xa;
+    while (x < xb - 0.5) {
+      const xe = Math.min(xb, x + 0.8 + gr() * 2.8);
+      let y = ya;
+      while (y < yb - 0.35) {
+        const ye = Math.min(yb, y + 0.45 + gr() * Math.max(0.6, (yb - ya) * 0.55));
+        const d = 0.12 + gr() * maxD;
+        const r = gr();
+        if (r > 0.14) {
+          const za = zw - s * 0.02, zb = zw - s * d;
+          const mt = greebleMats[Math.floor(gr() * greebleMats.length)];
+          box(mt, [x + 0.05, y + 0.05, Math.min(za, zb)], [xe - 0.05, ye - 0.05, Math.max(za, zb)]);
+          const zf = zw - s * (d + 0.04);
+          const fw = xe - x, fh = ye - y;
+          if (r > 0.8 && fw > 1 && fh > 0.6) {
+            // Lüftergitter auf der Front
+            box(grate, [x + 0.25, y + 0.2, Math.min(zf, zf + s * 0.06)], [xe - 0.25, ye - 0.2, Math.max(zf, zf + s * 0.06)], 1.2);
+          } else if (r > 0.62 && fh > 0.5) {
+            // zweite, kleinere Stufe (Deckel, Anschlusskasten)
+            const d2 = d + 0.1 + gr() * 0.25;
+            const zc2 = zw - s * d2;
+            box(greebleMats[Math.floor(gr() * greebleMats.length)], [x + fw * 0.25, y + fh * 0.25, Math.min(zf, zc2)], [xe - fw * 0.25, ye - fh * 0.25, Math.max(zf, zc2)]);
+          } else if (r > 0.5 && r < 0.56) {
+            // Signallicht
+            const ly = (y + ye) / 2;
+            box(gr() < 0.6 ? guide : lamp, [x + 0.2, ly - 0.08, Math.min(zf, zf - s * 0.05)], [x + 0.45, ly + 0.08, Math.max(zf, zf - s * 0.05)]);
+          }
+        }
+        y = ye;
+      }
+      x = xe;
+    }
+  };
+  for (const s of [-1, 1]) {
+    const zw = s < 0 ? z0 : z1;
+    for (let k = 0; k < frames.length - 1; k++) {
+      const xa = frames[k] + 1.4, xb = frames[k + 1] - 1.4, xm = (frames[k] + frames[k + 1]) / 2;
+      // obere Wand über der Galerie, unter und über dem Lampenband
+      greeble(xa, xb, gy + 9.7, gy + 12.3, zw, s, 0.5);
+      greeble(xa, xb, gy + 13.2, y1 - hc - 0.3, zw, s, 0.6);
+      // unter der Galerie zwischen Rohren und Galerieträger, und neben der Schalttafel
+      greeble(xa, xb, y0 + 8.9, gy - 1.3, zw, s, 0.45);
+      greeble(xa, xm - 3.7, y0 + 0.2, y0 + 6.2, zw, s, 0.9);
+      greeble(xm + 3.7, xb, y0 + 0.2, y0 + 6.2, zw, s, 0.9);
+    }
+    // senkrechte Leitungsbündel an jedem Spant zwischen Boden und Galerie
+    for (const x of frames) {
+      for (const dx of [-1.15, 1.15]) {
+        const geo = new THREE.CylinderGeometry(0.16, 0.16, gy - y0 - 1.3, 8, 1, true);
+        geo.translate(x + dx, (y0 + gy - 1.3) / 2, zw - s * 0.45);
+        put(pipeMat, geo);
+      }
+    }
+  }
+  // Rückwand neben dem großen Schott
+  for (const [za, zb] of [[z0 + 3, zc - 15.5], [zc + 15.5, z1 - 3]]) {
+    const geoX = x0 + 1.9;
+    let z = za;
+    while (z < zb - 0.6) {
+      const ze = Math.min(zb, z + 1 + gr() * 3);
+      let y = y0 + 0.4;
+      while (y < y1 - 4) {
+        const ye = Math.min(y1 - 4, y + 0.8 + gr() * 4);
+        const d = 0.15 + gr() * 0.6;
+        if (gr() > 0.18) box(greebleMats[Math.floor(gr() * greebleMats.length)], [geoX, y + 0.05, z + 0.05], [geoX + d, ye - 0.05, ze - 0.05]);
+        y = ye;
+      }
+      z = ze;
+    }
+  }
+
   // =============== KORRIDOR ===============
   // Achteckiger Tunnel mit Plattenwänden, Spanten, gelben Streben, Deckenlichtern, Bodenlinien
   poly(wall, xH, xOut, corrOct, 1.3, -0.65, 14, true);
@@ -884,6 +1030,14 @@ export function buildHangar() {
     for (let x = xH + 1; x < xOut - 4; x += 6.5 + Math.abs(dz) * 0.1) box(white, [x, C.y0, zc + dz - 0.1], [x + 3.2, C.y0 + 0.07, zc + dz + 0.1]);
   }
   for (const x of ribs) for (const s of [-1, 1]) box(lamp, [x + 1.1, yc + 5.6, zc + s * (hz - 0.9) - 0.3], [x + 3.4, yc + 6, zc + s * (hz - 0.9) + 0.3]);
+  // Modellierte Wanddetails im Korridor: unteres Band zwischen den Spanten (unter den gelben Streben)
+  for (const s of [-1, 1]) {
+    const zw = s < 0 ? C.z0 : C.z1;
+    for (const x of ribs) {
+      if (x + 6 > xOut - 3) continue;
+      greeble(x + 0.95, x + 5.05, C.y0 + cyC + 0.3, yc - 6.5, zw, s, 0.5);
+    }
+  }
   // Gelber Träger oben in der Mitte (Kran-/Trägerbalken der Vorlage) samt Laufkatze
   box(frameMat, [xH + 1, C.y1 - 3.4, zc - 2.4], [xOut - 8, C.y1 - 2.2, zc + 2.4], 5);
   for (const dz of [-2.4, 2.1]) box(yellow, [xH + 1, C.y1 - 3.5, zc + dz], [xOut - 8, C.y1 - 3.3, zc + dz + 0.3]);
@@ -959,6 +1113,8 @@ export function buildHangar() {
     for (const [mat, tint] of [[lamp, [0.75, 0.8, 0.9]], [lampBlue, [0.3, 0.5, 0.85]], [guide, [0.12, 0.32, 0.55]]]) {
       for (const geo of buckets.get(mat) || []) {
         bb.setFromBufferAttribute(geo.attributes.position).getCenter(cen);
+        // kleine Signallichter der Wanddetails ohne großen Lichthof
+        if (Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z) < 0.6) continue;
         pos.push(cen.x, cen.y - (mat === lamp ? 0.5 : 0), cen.z);
         col.push(...tint);
       }
@@ -970,6 +1126,58 @@ export function buildHangar() {
     const halos = new THREE.Points(pg, pm);
     halos.renderOrder = 3;
     g.add(halos);
+  }
+  // Volumenlicht (Improvements 6b): weiche Lichtkegel unter den Hängeleuchten und den Lampen an den Querträgern,
+  // wie der Dunst im Licht der Vorlage. Alle Kegel in einer Geometrie (ein Draw-Call), additiv, unbeleuchtet.
+  // Hell nur dort, wo man schräg durch viel „Luft“ im Kegel blickt (Kanten weich), nach unten auslaufend,
+  // nahe der Kamera ausgeblendet, damit ein Kegel nie den Blick verstellt.
+  {
+    const cones = [];
+    const cone = (x, y, z, rTop, rBot, len, str) => {
+      const geo = new THREE.CylinderGeometry(rTop, rBot, len, 16, 1, true);
+      geo.translate(x, y - len / 2, z);
+      const n = geo.attributes.position.count;
+      const st = new Float32Array(n);
+      st.fill(str);
+      geo.setAttribute('aStr', new THREE.BufferAttribute(st, 1));
+      cones.push(geo);
+    };
+    for (const dz of [-17, -4, 4, 17]) for (let x = xIn + 6; x < xH - 3; x += 5.5) cone(x, yBot - 2.5, zc + dz, 1.5, 5.5, 17, 1);
+    for (const x of frames) for (let z = z0 + hc + 3; z < z1 - hc - 2; z += 6) if (Math.abs(z - zc) > 22) cone(x, y1 - 3.5, z, 1.1, 4.2, 13, 0.7);
+    // Korridor: schmalere Kegel unter den Deckenlampen
+    for (let x = xH + 3; x < DOOR.x - 4; x += 8.5) for (const dz of [-6, 6]) cone(x, C.y1 - 0.5, zc + dz, 1.0, 4.0, 16, 0.75);
+    const cg = mergeGeometries(cones, false);
+    const coneMat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        attribute float aStr;
+        varying float vStr, vT, vFace, vDist;
+        void main() {
+          vStr = aStr;
+          vT = 1.0 - uv.y;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // Mantel senkrecht zum Blick (Kegelmitte) hell, Silhouette weich auslaufend
+          vFace = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
+          vDist = -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying float vStr, vT, vFace, vDist;
+        void main() {
+          float fall = pow(1.0 - vT, 1.6) * smoothstep(0.0, 0.12, vT);
+          float nearF = smoothstep(6.0, 26.0, vDist);
+          float farF = 1.0 - smoothstep(160.0, 260.0, vDist);
+          float a = 0.11 * vStr * fall * vFace * vFace * nearF * farF;
+          gl_FragColor = vec4(vec3(0.75, 0.83, 1.0) * a, 1.0);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const cm = new THREE.Mesh(cg, coneMat);
+    cm.renderOrder = 3;
+    cm.name = 'hangarLightCones';
+    g.add(cm);
   }
   for (const [mat, geos] of buckets) {
     const mesh = new THREE.Mesh(mergeGeometries(geos, false), mat);
@@ -1002,7 +1210,8 @@ export function buildHangar() {
     return new THREE.Matrix4().compose(new THREE.Vector3(x, gyp, z), qq, new THREE.Vector3(sc, sc, sc));
   });
 
-  // ----- Spiegelbild der geparkten Jäger im polierten Boden -----
+  // ----- Spiegelbild der geparkten Jäger im polierten Boden (Ersatz, wenn die echte Spiegelung aus ist) -----
+  let fakeMirror = null;
   // Alle Teile des Musters zu einer Geometrie mit Farben verschmolzen (ein Draw-Call für alle Spiegelbilder),
   // an der Bodenebene gespiegelt (Objekt-Skalierung y = −1, three dreht dafür die Flächenorientierung um).
   // Die Tiefe jedes Fragments wird auf den Durchstoßpunkt des Sehstrahls durch eine Ebene knapp über dem
@@ -1075,6 +1284,7 @@ export function buildHangar() {
       mirMat.uniforms.uPlane.value.set(pl.normal.x, pl.normal.y, pl.normal.z, -pl.constant);
     };
     g.add(mir);
+    fakeMirror = mir;
   }
 
   for (const o of parts) {
@@ -1156,9 +1366,74 @@ export function buildHangar() {
   g.add(ff);
   const emitterBase = emitter.color.clone();
 
+  // Echte Spiegelung für diese Halle zeichnen (vor dem Hauptbild) bzw. abschalten.
+  // hide: Objekte, die im Spiegelbild fehlen sollen (z.B. das Cockpit-Innere bei Cockpitsicht).
+  const reflection = {
+    off() {
+      HU.uReflOn.value = 0;
+      HU.uRefl.value = reflDummy();
+      if (fakeMirror) fakeMirror.visible = true;
+    },
+    render(renderer, scene, camera, scale = 0.5, hide = []) {
+      const R = _R;
+      g.updateWorldMatrix(true, false);
+      R.rot.extractRotation(g.matrixWorld);
+      R.n.set(0, 1, 0).applyMatrix4(R.rot).normalize();
+      R.p.set(0, y0 + 0.14, 0).applyMatrix4(g.matrixWorld);
+      R.c.setFromMatrixPosition(camera.matrixWorld);
+      R.v.subVectors(R.p, R.c);
+      if (R.v.dot(R.n) > 0) { this.off(); return false; } // Kamera unter dem Boden
+      R.v.reflect(R.n).negate().add(R.p);
+      R.rot.extractRotation(camera.matrixWorld);
+      R.la.set(0, 0, -1).applyMatrix4(R.rot).add(R.c);
+      R.t.subVectors(R.p, R.la).reflect(R.n).negate().add(R.p);
+      const vc = R.cam;
+      vc.position.copy(R.v);
+      vc.up.set(0, 1, 0).applyMatrix4(R.rot).reflect(R.n);
+      vc.lookAt(R.t);
+      vc.far = camera.far;
+      vc.near = camera.near;
+      vc.layers.mask = camera.layers.mask;
+      vc.updateMatrixWorld();
+      vc.projectionMatrix.copy(camera.projectionMatrix);
+      R.mat.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(vc.projectionMatrix).multiply(vc.matrixWorldInverse);
+      // schräge Nahebene = Bodenebene (alles darunter fällt weg)
+      R.plane.setFromNormalAndCoplanarPoint(R.n, R.p).applyMatrix4(vc.matrixWorldInverse);
+      R.clip.set(R.plane.normal.x, R.plane.normal.y, R.plane.normal.z, R.plane.constant);
+      const pm = vc.projectionMatrix.elements;
+      R.q.set((Math.sign(R.clip.x) + pm[8]) / pm[0], (Math.sign(R.clip.y) + pm[9]) / pm[5], -1, (1 + pm[10]) / pm[14]);
+      R.clip.multiplyScalar(2 / R.clip.dot(R.q));
+      pm[2] = R.clip.x; pm[6] = R.clip.y; pm[10] = R.clip.z + 1; pm[14] = R.clip.w;
+      vc.projectionMatrixInverse.copy(vc.projectionMatrix).invert();
+
+      const rt = reflTarget(renderer, scale);
+      // Während des Spiegeldurchgangs darf kein Hallenmaterial den Puffer lesen, in den gerade gezeichnet wird
+      HU.uReflOn.value = 0;
+      HU.uRefl.value = reflDummy();
+      if (fakeMirror) fakeMirror.visible = false;
+      const vis = hide.map((o) => o.visible);
+      hide.forEach((o) => (o.visible = false));
+      const prevRT = renderer.getRenderTarget();
+      const prevXr = renderer.xr.enabled;
+      renderer.xr.enabled = false;
+      renderer.setRenderTarget(rt);
+      renderer.clear();
+      renderer.render(scene, vc);
+      renderer.setRenderTarget(prevRT);
+      renderer.xr.enabled = prevXr;
+      hide.forEach((o, i) => (o.visible = vis[i]));
+      HU.uRefl.value = rt.texture;
+      HU.uReflMat.value.copy(R.mat);
+      HU.uReflTexel.value.set(1 / rt.width, 1 / rt.height);
+      HU.uReflOn.value = 1;
+      return true;
+    },
+  };
+
   g.userData = {
     parkedCount: parked.length,
     floorY: y0,
+    reflection,
     forceField: {
       mesh: ff,
       set(level, flicker, t) {
