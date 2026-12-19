@@ -4,8 +4,8 @@
   "private": true,
   "description": "Space Rangers – Weltraum-Kampfspiel im Browser (three.js)",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2020 --outfile=dist/space-rangers.js",
-    "watch": "esbuild src/main.js --bundle --format=iife --target=es2020 --outfile=dist/space-rangers.js --watch",
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2020 --loader:.mp3=binary --loader:.wav=binary --outfile=dist/space-rangers.js",
+    "watch": "esbuild src/main.js --bundle --format=iife --target=es2020 --loader:.mp3=binary --loader:.wav=binary --outfile=dist/space-rangers.js --watch",
     "start": "npm run build && python3 -m http.server 8080"
   },
   "dependencies": {

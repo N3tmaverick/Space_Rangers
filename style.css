@@ -170,3 +170,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #holo-svg .reticle path, #holo-svg .reticle circle { fill: none; stroke: #5aff9a; stroke-width: 2.2; filter: drop-shadow(0 0 4px #3fff9a); }
 #holo-svg .reticle.blocked path, #holo-svg .reticle.blocked circle { stroke: #ff6040; }
 #holo-svg #holo-weapons-state.hot { fill: #ff6040; }
+
+/* Fraktionen (Improvements 7) */
+.factions { letter-spacing: 3px; font-size: 15px; margin: -6px 0 10px; }
+.factions i { color: #8aa; font-style: normal; font-size: 12px; margin: 0 8px; letter-spacing: 1px; }
+.faction-own { color: #6fc8ff; text-shadow: 0 0 8px rgba(80,180,255,0.6); }
+.faction-enemy { color: #ff6a50; text-shadow: 0 0 8px rgba(255,90,60,0.5); }
+#target-info .faction-enemy { font-size: 10px; letter-spacing: 1px; text-shadow: none; }

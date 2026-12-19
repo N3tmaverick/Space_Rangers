@@ -344,8 +344,6 @@ export class Game {
     const c2 = new Carrier(this.scene, g2, S.name, S.radioName);
     c2.arrived = false;
     c2.squad = S.squad;
-    c2.reserve = S.reserve;
-    c2.relaunch = S.relaunchDelay;
     this.incoming.push({ kind: 'carrier', obj: c2, at: S.arrival });
 
     // Raumstation, die verteidigt werden muss (zwischen Träger und Feind)
@@ -489,6 +487,10 @@ export class Game {
     this.stationTargetAnnounced = false;
     this.destroyersDownAnnounced = false;
     this.tailCheck = 0;
+    // Jägerreserve: Spieler (Blue 1) und seine 4 Flügelmänner sind schon im Einsatz
+    this.poolLeft = CONFIG.friendlyPool.total - 1 - CONFIG.wingman.count;
+    this.squadWave = { Blue: 1, Red: 0 };
+    this.squadRelaunch = { Blue: 0, Red: 0 };
     // Staffel: 4 Flügelmänner im Korridor hinter dem Anführer, alle mit der Nase zur seitlichen Startbucht
     for (let i = 0; i < CONFIG.wingman.count; i++) {
       const w = new Wingman(this.scene, i, 'Blue', this.carrier);
@@ -504,8 +506,8 @@ export class Game {
     this.pendingEnd = null;
     this.time = 0;
     this.hud.message('Staffel Blue: Gib Schub (' + this.hud.bindingHint('throttleUp') + ') – dein Jäger hebt ab und fährt das Fahrwerk ein, du fliegst durch die Halle, den Startkorridor und das Kraftfeld in der seitlichen Bucht ins All, deine 4 Flügelmänner folgen. Vorsicht: Anstoßen beschädigt den Jäger, schnell angestoßene Flügel brechen ab.', 7);
-    this.hud.message('Feindliche Zerstörer werden aus dem Subraum erwartet: Schütze Träger und Raumstation und vernichte Zerstörer und Jäger!', 8);
-    this.radio.say('Bastion Control', 'Blue Squadron, this is Bastion Control. You are cleared for launch. Enemy destroyers are expected out of subspace any moment.', { prio: 2, cls: 'control', mood: 'control' });
+    this.hud.message('Planet Alliance an alle Piloten: Zerstörer des Galactic Empire werden aus dem Subraum erwartet. Schütze Träger und Raumstation und vernichte Zerstörer und Jäger!', 8);
+    this.radio.say('Bastion Control', ['Blue Squadron, Bastion Control. Cleared for launch. Good hunting.', 'Blue Squadron, this is Bastion Control. You are cleared for launch. Enemy destroyers are expected out of subspace any moment.'], { prio: 2, cls: 'control', mood: 'control' });
   }
 
   // Neuer Jäger: im Hangar eines intakten Trägers – gibt es keinen mehr, im freien Raum bei der Station
@@ -659,7 +661,7 @@ export class Game {
     this.audio.missile();
     this.hud.message('RAKETE IM ANFLUG! Täuschkörper mit ' + this.hud.bindingHint('countermeasure') + '!', 2.5, 'alert', 'incoming');
     const w = this.bluePilot(p.pos);
-    this.radio.say(w ? w.name : this.controlName(), ['Blue 1, missile on your six! Break, break, break!', 'Lead, incoming missile! Pop a decoy, now!', 'Missile inbound on you, lead! Shake it! Shake it!'], { prio: 2, key: 'missile', cooldown: 15, cls: w ? 'friend' : 'control', mood: 'urgent' });
+    this.radio.say(w ? w.name : this.controlName(), ['Lead, missile on your six! Break, break, break!', 'Blue 1, missile on your six! Break, break, break!', 'Lead, incoming missile! Pop a decoy, now!', 'Missile inbound on you, lead! Shake it! Shake it!'], { prio: 2, key: 'missile', cooldown: 15, cls: w ? 'friend' : 'control', mood: 'urgent' });
     return true;
   }
 
@@ -754,7 +756,7 @@ export class Game {
 
   fireTurretLaser(pos, dir, dmg) {
     this.turretLasers.fire(pos, dir, 420, 2.0, dmg, 'turret', null, 4);
-    this.audio.laser(true, pos.distanceTo(this.camera.position) * 0.8);
+    this.audio.laser(true, pos.distanceTo(this.camera.position), 'destroyer');
   }
 
   leadPoint(target) {
@@ -765,6 +767,12 @@ export class Game {
       tp.addScaledVector(target.vel, dist / CONFIG.laser.speed);
     }
     return tp;
+  }
+
+  // Raketenschaden: Schildgeneratoren fallen nach 5, die Brücke nach 3 Treffern (CONFIG.cruiser.missilesToKill)
+  missileDamage(t) {
+    const n = t.type === 'subsystem' ? CONFIG.cruiser.missilesToKill[t.kind] : 0;
+    return n ? t.maxHp / n + 0.01 : CONFIG.missile.damage;
   }
 
   explodeMissile(m, hitPos) {
@@ -787,25 +795,55 @@ export class Game {
     return list;
   }
 
+  // Zielwechsel (Improvements 7): Der erste Druck auf T erfasst das Ziel, auf das der Spieler gerade zufliegt
+  // (kleinster Winkel zur Flugrichtung, die sichtbare Größe eingerechnet – fliegt er auf einen Zerstörer zu, gewinnt
+  // das anvisierte Teilsystem bzw. der Turm vor dem ganzen Schiff). Weitere Drücke gehen die übrigen Ziele der
+  // Umgebung durch (nach Winkel und Entfernung). Nach 3 s ohne T beginnt die Reihe neu beim Ziel voraus.
   cycleTarget() {
     const p = this.player;
     const fwd = p.forward(new THREE.Vector3());
-    const cands = this.allTargets()
-      .map((t) => {
+    const now = this.time;
+    const fresh = !this.targetCycle || now - this.targetCycleAt > 3 || !p.target || !p.target.alive;
+    this.targetCycleAt = now;
+    if (fresh) {
+      const cands = this.allTargets().map((t) => {
         const to = t.getWorldPos(new THREE.Vector3()).sub(p.pos);
-        const d = to.length();
-        const dot = to.normalize().dot(fwd);
-        // Jäger bevorzugen, dann Winkel und Entfernung
-        const score = (1 - dot) * 3 + d / 1500 + (t.type === 'fighter' ? 0 : t.type === 'subsystem' ? 0.3 : t.type === 'turret' ? 0.5 : 0.8);
-        return { t, score };
-      })
-      .sort((a, b) => a.score - b.score);
-    if (!cands.length) {
-      p.target = null;
-      return;
+        const d = Math.max(1, to.length());
+        const ang = Math.acos(Math.max(-1, Math.min(1, to.dot(fwd) / d)));
+        // Winkel bis zum Rand des Ziels (0 = Flugrichtung zeigt mitten hinein)
+        const edge = Math.max(0, ang - Math.atan(t.radius / d));
+        return { t, d, ang, edge };
+      });
+      if (!cands.length) {
+        p.target = null;
+        this.targetCycle = null;
+        return;
+      }
+      // Ziel voraus: liegt die Flugrichtung innerhalb von ~12° um ein Ziel, kommt es zuerst. Bei mehreren zählt
+      // vor allem der Randwinkel, dann der Mittenwinkel – zielt die Nase auf ein Teilsystem eines Zerstörers,
+      // liegt dessen Mitte näher an der Flugrichtung als die Schiffsmitte, und das Teilsystem gewinnt.
+      const key = (c) => c.edge + 0.15 * c.ang;
+      const ahead = cands.filter((c) => c.edge < 0.21).sort((a, b) => key(a) - key(b));
+      const first = ahead.length ? ahead[0] : null;
+      // Übrige Ziele der Umgebung: Jäger bevorzugen, dann Winkel und Entfernung
+      const rest = cands
+        .filter((c) => c !== first)
+        .map((c) => ({ t: c.t, score: (1 - Math.cos(c.ang)) * 3 + c.d / 1500 + (c.t.type === 'fighter' ? 0 : c.t.type === 'subsystem' ? 0.3 : c.t.type === 'turret' ? 0.5 : 0.8) }))
+        .sort((a, b) => a.score - b.score)
+        .slice(0, 8)
+        .map((c) => c.t);
+      this.targetCycle = first ? [first.t, ...rest] : rest;
+      this.targetCycleIdx = 0;
+      p.target = this.targetCycle[0];
+    } else {
+      const list = this.targetCycle;
+      let k = 0;
+      do {
+        this.targetCycleIdx = (this.targetCycleIdx + 1) % list.length;
+        k++;
+      } while (k <= list.length && !(list[this.targetCycleIdx].alive && !list[this.targetCycleIdx].dying));
+      p.target = list[this.targetCycleIdx].alive ? list[this.targetCycleIdx] : null;
     }
-    const idx = cands.findIndex((c) => c.t === p.target);
-    p.target = cands[(idx + 1) % Math.min(cands.length, 8)].t;
     this.audio.lock();
   }
 
@@ -853,7 +891,7 @@ export class Game {
     if (f.killedByWing) {
       this.kills.squad++;
       const k = f.killedBy;
-      if (k && k.alive) this.radio.say(k.name, ['Splash one! Yeah!', 'Got him! Got him!', 'Scratch one bandit! Woohoo!', "Ha! He's toast!", 'Kill confirmed! Yes!', "Yeah! That one's not coming back!"], { key: 'wingKill', cooldown: 7, mood: 'cheer' });
+      if (k && k.alive) this.radio.say(k.name, ['Splash one! Yeah! Got him!', 'Splash one! Yeah!', 'Got him! Got him!', 'Scratch one bandit! Woohoo!', "Ha! He's toast!", 'Kill confirmed! Yes!', "Yeah! That one's not coming back!"], { key: 'wingKill', cooldown: 7, mood: 'cheer' });
       return;
     }
     this.player.score += CONFIG.enemyFighter.score;
@@ -875,9 +913,9 @@ export class Game {
     const left = this.wingmen.filter((x) => x.alive && x.squad === w.squad).length;
     if (w.squad === 'Blue') this.hud.message(w.name + ' abgeschossen! Staffel: ' + left + ' Flügelmänner übrig', 3, 'alert');
     else this.hud.message(w.name + ' (Staffel ' + w.squad + ') abgeschossen!', 2.5, 'alert');
-    this.radio.say(w.name, ["I'm hit! I'm hit! I'm going down!", "I can't hold her! I can't hold her! Ejecting!", 'No, no, no! Losing power! I\'m going down!', 'Mayday! Mayday! I\'m going in!'], { prio: 3, key: 'down' + w.name, cooldown: 30, mood: 'panic' });
+    this.radio.say(w.name, ["I'm hit! I'm hit! I'm going down!",  "I can't hold her! I can't hold her! Ejecting!", 'No, no, no! Losing power! I\'m going down!', 'Mayday! Mayday! I\'m going in!'], { prio: 3, key: 'down' + w.name, cooldown: 30, mood: 'panic' });
     const mate = this.wingmen.find((x) => x.alive && x !== w && x.squad === w.squad && x.mode === 'fly');
-    if (mate) this.radio.say(mate.name, ['No! ' + w.name + ' is down!', 'We lost ' + w.name + '... damn it!', w.name + "'s gone... Watch yourselves out there."], { prio: 3, key: 'mateDown', cooldown: 4, mood: 'grim' });
+    if (mate) this.radio.say(mate.name, ['No... we lost one. Damn it.', 'No! ' + w.name + ' is down!', 'We lost ' + w.name + '... damn it!', w.name + "'s gone... Watch yourselves out there."], { prio: 3, key: 'mateDown', cooldown: 4, mood: 'grim' });
   }
 
   // Flügelmann getroffen: Hilferuf, wenn ein Gegner hinter ihm sitzt, oder Meldung, dass der Schild weg ist
@@ -891,7 +929,7 @@ export class Game {
     if (w.shield > CONFIG.wingman.shield * 0.6) w.shieldWarned = false;
     const chaser = this.fighters.find((f) => f.alive && f.target === w && f.pos.distanceTo(w.pos) < 650);
     if (!chaser) return;
-    this.radio.say(w.name, ['Under attack! Under attack! Please, help me!', "I've got one on my tail! I can't shake him! Help!", 'Taking fire! Taking fire! Somebody get this guy off me!', "He's all over me! Help! Somebody, help!"], { prio: 2, key: 'ua' + w.name, cooldown: 25, group: 'hit', groupCooldown: 7, mood: 'panic' });
+    this.radio.say(w.name, ['Taking fire! Taking fire! Somebody get this guy off me!', 'Under attack! Under attack! Please, help me!', "I've got one on my tail! I can't shake him! Help!", 'Taking fire! Taking fire! Somebody get this guy off me!', "He's all over me! Help! Somebody, help!"], { prio: 2, key: 'ua' + w.name, cooldown: 25, group: 'hit', groupCooldown: 7, mood: 'panic' });
   }
 
   // Kraftfeld am Ausgang eines Trägers schaltet ab bzw. wieder ein
@@ -903,6 +941,11 @@ export class Game {
       this.hud.message('Kraftfeld deaktiviert – Startbahn frei!', 2.5, 'good');
       this.radio.say(k.radioName + ' Control', ['Force field is down. Blue Squadron, you are clear to launch.', 'Shield door open. Good luck out there, Blue Squadron.'], { prio: 3, cls: 'control', mood: 'control', key: 'ffOpen', cooldown: 20 });
     }
+  }
+
+  // Ein Zerstörer schleust eine neue Staffel aus (Improvements 7)
+  onEnemySquadLaunch(c) {
+    if (c.squadCount > 1) this.hud.message('Galactic Empire: ' + c.name + ' schleust eine neue Staffel ' + c.squadName + ' aus (5 Jäger)', 3, 'warn');
   }
 
   // Ein Feindjäger hat den Hangar verlassen: der nächste eigene Pilot meldet die Rotte
@@ -919,13 +962,13 @@ export class Game {
       }
     }
     const lines = rep
-      ? ['Seeing ' + sq + ' Squadron ahead!', 'Bandits! ' + sq + ' Squadron, coming in hot!', 'Contact! ' + sq + ' Squadron launching from the destroyer!', 'Heads up, ' + sq + ' Squadron inbound!']
+      ? ["Bandits! Twelve o'clock, coming in hot!", 'Contact! Enemy squadron launching from the destroyer!', 'Seeing ' + sq + ' Squadron ahead!', 'Bandits! ' + sq + ' Squadron, coming in hot!', 'Contact! ' + sq + ' Squadron launching from the destroyer!', 'Heads up, ' + sq + ' Squadron inbound!']
       : [sq + ' Squadron launching from ' + f.cruiser.name.replace('Zerstörer', 'destroyer') + '.'];
     this.radio.say(rep ? rep.name : this.controlName(), lines, { key: 'spot' + sq, cooldown: 35, group: 'spot', groupCooldown: 8, cls: rep ? 'friend' : 'control', mood: rep ? 'tense' : 'control' });
   }
 
   onStationAttacked() {
-    this.radio.say('Kranich Station', ['This is Kranich Station! We are under attack! Requesting immediate assistance!', 'Kranich Station to all fighters! Bombers on our hull! We need help, now!'], { prio: 2, key: 'station', cooldown: 35, cls: 'control', mood: 'alarm' });
+    this.radio.say('Kranich Station', ['This is Kranich Station! We are under attack! Requesting immediate assistance!', 'Kranich Station to all Alliance fighters! Imperial bombers on our hull! We need help, now!'], { prio: 2, key: 'station', cooldown: 35, cls: 'control', mood: 'alarm' });
   }
 
   // ---------- Träger ----------
@@ -963,12 +1006,12 @@ export class Game {
     if (lost.length) this.hud.message('Im Hangar verloren: ' + lost.join(', '), 4, 'alert');
   }
 
-  // Zweiter Träger eingetroffen: Staffel startet sofort, danach Nachschub aus der Reserve
-  spawnSquadFighter(k, slot, delay) {
-    const used = new Set(this.wingmen.filter((w) => w.alive && w.squad === k.squad).map((w) => w.name));
-    let n = 1;
-    while (used.has(k.squad + ' ' + n)) n++;
-    const w = new Wingman(this.scene, n - 1, k.squad, k, k.squad + ' ' + n);
+  // Staffeljäger aus dem Hangar eines Trägers starten (Blue: Rufzeichen ab Blue 2, der Spieler ist Blue 1)
+  spawnSquadFighter(k, slot, delay, squad = k.squad) {
+    const used = new Set(this.wingmen.filter((w) => w.alive && w.squad === squad).map((w) => w.name));
+    let n = squad === 'Blue' ? 2 : 1;
+    while (used.has(squad + ' ' + n)) n++;
+    const w = new Wingman(this.scene, squad === 'Blue' ? n - 2 : n - 1, squad, k, squad + ' ' + n);
     const s = this.carrierSpawn(slot % 5, k);
     w.dock(s.pos, s.dir, s.dir.clone());
     w.launch(delay);
@@ -976,19 +1019,36 @@ export class Game {
     return w;
   }
 
+  // Heimatträger einer Staffel: der eigene, sonst irgendein intakter Träger
+  squadHome(squad) {
+    const own = this.carriers.find((c) => c.squad === squad && c.alive && c.arrived);
+    return own || this.carriers.find((c) => c.alive && c.arrived) || null;
+  }
+
+  // Nachschub (Improvements 7): Ist eine Staffel ganz ausgelöscht, startet nach kurzer Pause eine neue
+  // aus der Jägerreserve (insgesamt CONFIG.friendlyPool.total eigene Jäger)
   updateSquadReserve(dt) {
-    const S = CONFIG.carriers.second;
-    for (const k of this.carriers) {
-      if (!k.alive || !k.arrived || k.squad === 'Blue' || !(k.reserve > 0)) continue;
-      k.relaunch -= dt;
-      const active = this.wingmen.filter((w) => w.alive && w.squad === k.squad).length;
-      if (active < S.launchCount && k.relaunch <= 0) {
-        k.relaunch = S.relaunchDelay;
-        k.reserve--;
-        const w = this.spawnSquadFighter(k, (k.slotNext = ((k.slotNext || 0) + 1) % 5), 0.3);
-        this.hud.message(k.name + ': Nachschub – ' + w.name + ' startet (' + k.reserve + ' in Reserve)', 2.5, 'good');
-        this.radio.say(k.radioName, ['Launching replacement fighter, ' + w.name + '.', w.name + ', you are cleared for launch. Get out there!'], { key: 'relaunch', cooldown: 10, cls: 'control', mood: 'control' });
+    const P = CONFIG.friendlyPool;
+    for (const squad of ['Blue', 'Red']) {
+      if (!this.squadWave[squad]) continue; // Red erst, wenn die Zitadelle eingetroffen ist
+      if (squad === 'Blue' && !this.squadLaunched) continue; // erste Blue-Staffel steht noch im Hangar
+      const active = this.wingmen.some((w) => w.alive && w.squad === squad);
+      if (active) {
+        this.squadRelaunch[squad] = P.relaunchDelay;
+        continue;
       }
+      if (this.poolLeft <= 0) continue;
+      const k = this.squadHome(squad);
+      if (!k) continue;
+      this.squadRelaunch[squad] -= dt;
+      if (this.squadRelaunch[squad] > 0) continue;
+      const n = Math.min(P.squadSize[squad], this.poolLeft);
+      this.poolLeft -= n;
+      this.squadWave[squad]++;
+      const names = [];
+      for (let i = 0; i < n; i++) names.push(this.spawnSquadFighter(k, squad === 'Blue' ? i + 1 : i, 0.5 + i * P.launchGap, squad).name);
+      this.hud.message(k.name + ': neue Staffel ' + squad + ' startet (' + names.length + ' Jäger) – Reserve: ' + this.poolLeft, 3.5, 'good');
+      this.radio.say(k.radioName + ' Control', ['Replacement squadron launching. Get out there!', squad + ' Squadron, replacements are away. Good luck.'], { prio: 2, key: 'relaunch' + squad, cooldown: 10, cls: 'control', mood: 'control' });
     }
   }
 
@@ -1033,11 +1093,11 @@ export class Game {
     if (kind === 'cruiser') {
       const left = this.incoming.filter((it) => it.kind === 'cruiser' && !it.started).length;
       const first = !this.cruisers.length && !this.jumps.some((j) => j.kind === 'cruiser' && j.obj !== obj);
-      this.hud.message(obj.name + ' springt aus dem Subraum!' + (left ? ' (' + left + ' weitere erwartet)' : ''), 4, 'alert');
+      this.hud.message(CONFIG.factions.enemy + ': ' + obj.name + ' springt aus dem Subraum!' + (left ? ' (' + left + ' weitere erwartet)' : ''), 4, 'alert');
       this.radio.say(this.controlName(), first ? 'Warning! Enemy destroyer dropping out of subspace! Here they come!' : ['Contact! ' + obj.name.replace('Zerstörer', 'Destroyer') + ' coming out of subspace!', 'Heads up! Another destroyer just jumped in!'], { prio: 3, cls: 'alert', mood: 'alarm' });
     } else {
       this.hud.message(obj.name + ' springt aus dem Subraum – Staffel ' + obj.squad + ' startet!', 4, 'good');
-      this.radio.say(obj.radioName, 'This is carrier ' + obj.radioName + ', out of subspace. ' + obj.squad + ' Squadron, launch!', { prio: 3, cls: 'control', mood: 'control' });
+      this.radio.say(obj.radioName, 'This is Alliance carrier ' + obj.radioName + ', out of subspace. ' + obj.squad + ' Squadron, launch!', { prio: 3, cls: 'control', mood: 'control' });
     }
   }
 
@@ -1055,7 +1115,10 @@ export class Game {
       this.carriers.push(obj);
       this.hulls.push(obj.hull);
       const S = CONFIG.carriers.second;
-      for (let i = 0; i < S.launchCount; i++) this.spawnSquadFighter(obj, i, 1 + i * 0.7);
+      const n = Math.min(S.launchCount, this.poolLeft);
+      this.poolLeft -= n;
+      this.squadWave[obj.squad] = 1;
+      for (let i = 0; i < n; i++) this.spawnSquadFighter(obj, i, 1 + i * 0.7);
       this.radio.say(obj.squad + ' 1', obj.squad + " Squadron launching! Hang on, Blue, we've got your back!", { prio: 2, mood: 'tense' });
     }
   }
@@ -1151,7 +1214,7 @@ export class Game {
       const d = to.length();
       if (d < 650 && to.dot(fwd) / d < -0.7) {
         const w = this.bluePilot(p.pos);
-        if (w) this.radio.say(w.name, ["Lead! You've got a bandit on your tail!", 'Blue 1, check six! Check six! Bandit behind you!', 'Lead, break left! Break left! One on your six!'], { prio: 2, key: 'tail', cooldown: 22, mood: 'urgent' });
+        if (w) this.radio.say(w.name, ["Lead! You've got a bandit on your tail!", 'Lead, check six! Check six! Bandit behind you!', 'Lead, break left! Break left! One on your six!'], { prio: 2, key: 'tail', cooldown: 22, mood: 'urgent' });
         return;
       }
     }
@@ -1232,7 +1295,7 @@ export class Game {
     const w = this.bluePilot();
     if (cause === 'reactor') {
       this.hud.message('REAKTOR ZERSTÖRT! ' + c.name + ' explodiert – raus aus dem Hangar!', 3.5, 'alert');
-      this.radio.say(w ? w.name : this.controlName(), ["Reactor's going critical! Get out of there, lead! Go, go, go!", 'She is going to blow! Get out of that hangar! Now!'], { prio: 3, cls: w ? 'friend' : 'control', mood: 'urgent' });
+      this.radio.say(w ? w.name : this.controlName(), ["Reactor's going critical! Get out of there, lead! Go, go, go!", "She's going to blow! Get out of that hangar! Now!"], { prio: 3, cls: w ? 'friend' : 'control', mood: 'urgent' });
     } else if (cause === 'bridge') {
       this.hud.message('BRÜCKE ZERSTÖRT! ' + c.name + ' ist führungslos und bricht auseinander!', 3.5, 'good');
       this.radio.say(w ? w.name : this.controlName(), ["Yes! Bridge is gone! She's breaking up!", 'Direct hit on the bridge! That destroyer is finished!'], { prio: 3, cls: w ? 'friend' : 'control', mood: 'cheer' });
@@ -1276,7 +1339,7 @@ export class Game {
       this.endTimer = 6;
       this.pendingEnd = 'victory';
       this.hud.message('Alle feindlichen Schiffe vernichtet – Mission erfüllt!', 5, 'good');
-      this.radio.say(this.controlName(), 'All hostiles eliminated! Outstanding work, Blue Squadron! You did it!', { prio: 3, cls: 'control', mood: 'cheer' });
+      this.radio.say(this.controlName(), ['All hostiles eliminated! Outstanding work, Blue Squadron!'], { prio: 3, cls: 'control', mood: 'cheer' });
     } else if (!this.destroyersDownAnnounced) {
       this.destroyersDownAnnounced = true;
       this.hud.message('Alle Zerstörer vernichtet – erledige die restlichen ' + n + ' Feindjäger!', 5, 'good');
@@ -1440,7 +1503,7 @@ export class Game {
     if (isPlayer) {
       this.hud.message(WING_NAMES[i] + ' abgebrochen!', 3.2, 'alert');
       const w = this.bluePilot(ship.pos);
-      this.radio.say(w ? w.name : this.controlName(), ['Blue 1, you just lost a wing! Easy on the stick!', 'Lead, your wing is gone! You are pulling to one side!'], { prio: 3, key: 'wingLost', cooldown: 6, cls: w ? 'friend' : 'control', mood: 'urgent' });
+      this.radio.say(w ? w.name : this.controlName(), ['Lead, your wing is gone! Easy on the stick!', 'Blue 1, you just lost a wing! Easy on the stick!', 'Lead, your wing is gone! You are pulling to one side!'], { prio: 3, key: 'wingLost', cooldown: 6, cls: w ? 'friend' : 'control', mood: 'urgent' });
     } else {
       this.hud.message(ship.name + ': ' + WING_NAMES[i] + ' abgebrochen!', 2.6, 'warn');
       this.radio.say(ship.name, ["I lost a wing! She's pulling hard!", 'My wing is gone! I can barely hold her!'], { prio: 2, key: 'wingLost' + ship.name, cooldown: 12, mood: 'panic' });
@@ -1534,7 +1597,7 @@ export class Game {
     if (p.hull < 30) this.audio.alarm();
     if (p.hull < 35 && p.hull > 0) {
       const w = this.bluePilot(p.pos);
-      this.radio.say(w ? w.name : this.controlName(), ["Blue 1, you're trailing smoke! Get back to the hangar!", 'Lead, your hull is in bad shape! Head home for repairs!'], { prio: 2, key: 'lowHull', cooldown: 45, cls: w ? 'friend' : 'control', mood: 'urgent' });
+      this.radio.say(w ? w.name : this.controlName(), ["Lead, you're trailing smoke! Get back to the hangar!", 'Lead, your hull is in bad shape! Head home for repairs!'], { prio: 2, key: 'lowHull', cooldown: 45, cls: w ? 'friend' : 'control', mood: 'urgent' });
     }
     if (p.hull <= 0) this.killPlayer('Abgeschossen');
   }
@@ -1686,7 +1749,7 @@ export class Game {
         if (this.respawnTimer <= 0) {
           this.respawnPlayer();
           this.hud.message('Bereit zum Start!', 2, 'good');
-          this.radio.say(this.controlName(), ['New fighter is ready, Blue 1. Good hunting.', 'Blue 1, your replacement fighter is ready. Get back out there!'], { key: 'respawn', cooldown: 10, cls: 'control', mood: 'control' });
+          this.radio.say(this.controlName(), ['New fighter is ready, Blue 1. Good hunting.', 'Blue One, your replacement fighter is ready. Get back out there!'], { key: 'respawn', cooldown: 10, cls: 'control', mood: 'control' });
         }
       }
     }
@@ -1785,7 +1848,7 @@ export class Game {
     const ACK = {
       attack: ['Copy, engaging your target.', 'Roger, moving on your target!', 'On it, lead!'],
       free: ['Copy that, weapons free!', 'Roger, breaking off. Hunting bandits!'],
-      cover: ['Forming up on you, lead.', 'Copy, covering you.', "Roger, I'm on your wing."],
+      cover: ["Copy, I'm on your wing.", 'Forming up on you, lead.', 'Copy, covering you.', "Roger, I'm on your wing."],
       defend: ['Copy, moving to defend the station.', 'Roger, heading for Kranich Station.'],
     };
     const give = (order, target, text) => {
@@ -2028,7 +2091,7 @@ export class Game {
         if (t.type === 'cruiser') continue;
         const tp = t.getWorldPos(_v1);
         if (segmentSphere(a, b, tp, t.radius + 1.5)) {
-          t.damage(CONFIG.missile.damage, this);
+          t.damage(this.missileDamage(t), this);
           this.explodeMissile(m, b);
           break;
         }

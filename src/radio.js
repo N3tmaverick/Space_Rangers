@@ -3,6 +3,14 @@
 // Mindestpause) und verfallen, wenn sie zu lange warten – so bleibt der Funk lebendig, aber kein Dauergeplapper.
 
 import { CONFIG } from './config.js';
+import { VOICE_LINES } from './voicelines.js';
+
+// Sprachclips nach Text (Kleinschreibung, nur Buchstaben/Ziffern) – so findet ein Spruch seinen Clip
+const normText = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const CLIP_BY_TEXT = new Map(VOICE_LINES.map((l) => [normText(l.text), l]));
+export function clipFor(text) {
+  return CLIP_BY_TEXT.get(normText(text)) || null;
+}
 
 const synth = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis : null;
 
@@ -86,12 +94,15 @@ export class Radio {
 
   stop() {
     if (synth) synth.cancel();
+    if (this.audio && this.audio.stopVoice) this.audio.stopVoice();
+    clearTimeout(this.clipEnd);
     if (this.audio && this.audio.stopRadioBed) this.audio.stopRadioBed();
   }
 
   // Pause im Spiel: laufenden Spruch anhalten bzw. fortsetzen
   pause() {
     if (synth && synth.speaking) synth.pause();
+    if (this.audio && this.audio.stopVoice) this.audio.stopVoice();
     if (this.audio && this.audio.stopRadioBed) this.audio.stopRadioBed();
   }
 
@@ -120,7 +131,12 @@ export class Radio {
     if (!free(key) || !free(group)) return false;
     this.ready(key, cooldown);
     this.ready(group, groupCooldown);
-    const text = Array.isArray(lines) ? lines[Math.floor(Math.random() * lines.length)] : lines;
+    // Varianten mit Sprachclip (emotional eingesprochen) haben Vorrang vor der Sprachausgabe des Browsers
+    let pool = Array.isArray(lines) ? lines : [lines];
+    const role = cls === 'friend' ? 'pilot' : 'control';
+    const withClip = pool.filter((t) => clipFor(t) && clipFor(t).role === role);
+    if (withClip.length) pool = withClip;
+    const text = pool[Math.floor(Math.random() * pool.length)];
     this.queue.push({ speaker, text, prio, cls, mood, at: this.t });
     // Wichtiges unterbricht laufendes Geplauder
     if (prio >= 3 && this.current && this.current.prio <= 1 && this.t < this.busyUntil) {
@@ -180,6 +196,24 @@ export class Radio {
     const M = MOODS[m.mood] || MOODS.calm;
     this.current = m;
     this.hud.radioLine(m.speaker, m.text, m.cls);
+    // Sprachclip vorhanden und dekodiert: abspielen statt Sprachausgabe
+    const clip0 = clipFor(m.text);
+    const clip = clip0 && clip0.role === (m.cls === 'friend' ? 'pilot' : 'control') ? clip0 : null;
+    const vol0 = this.voiceVolume();
+    if (clip && this.audio && this.audio.hasVoice && this.audio.hasVoice(clip.id)) {
+      this.log.push({ t: Math.round(this.t * 10) / 10, speaker: m.speaker, text: m.text, mood: m.mood, clip: clip.id });
+      if (this.log.length > 80) this.log.shift();
+      if (vol0 < 0.01) {
+        this.busyUntil = this.t + 0.5 + m.text.length * 0.06 + R.minGap;
+        return;
+      }
+      this.audio.radioClick(true);
+      const dur = this.audio.playVoice(clip.id, Math.min(1, vol0 * 1.1));
+      this.busyUntil = this.t + dur + R.minGap;
+      if (M.bed) this.audio.radioBed(M.bed, dur, false);
+      this.clipEnd = setTimeout(() => this.audio.radioClick(false), dur * 1000);
+      return;
+    }
     const parts = this.delivery(m);
     this.log.push({ t: Math.round(this.t * 10) / 10, speaker: m.speaker, text: m.text, mood: m.mood, parts: parts.map((p) => ({ text: p.text, pitch: +p.pitch.toFixed(3), rate: +p.rate.toFixed(3) })) });
     if (this.log.length > 80) this.log.shift();

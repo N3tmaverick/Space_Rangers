@@ -160,10 +160,19 @@ export const CONFIG = {
       position: [1700, 220, 500],
       squad: 'Red',
       launchCount: 5, // so viele Jäger starten sofort
-      reserve: 6, // Nachschub: so viele Jäger können danach noch starten
-      relaunchDelay: 18, // Sekunden zwischen zwei Nachschubstarts
     },
   },
+  // Jägerreserve der Planet Alliance (Improvements 7): insgesamt 100 eigene Jäger (Spieler + Staffeln Blue und Red
+  // eingerechnet). Ist eine Staffel ganz ausgelöscht, startet aus einem intakten Träger eine neue, solange die
+  // Reserve reicht. Blue: 4 Flügelmänner (der Spieler ist Blue 1), Red: 5 Jäger. Die Leben des Spielers sind getrennt.
+  friendlyPool: {
+    total: 100,
+    squadSize: { Blue: 4, Red: 5 },
+    relaunchDelay: 10, // s nach dem Verlust des letzten Jägers einer Staffel
+    launchGap: 0.8, // s zwischen zwei Starts innerhalb einer Staffel
+  },
+  // Fraktionen (Improvements 7): die eigene Seite und der Gegner
+  factions: { own: 'Planet Alliance', enemy: 'Galactic Empire' },
   // Feindliche Rotten (für den Funk): je Zerstörer eine
   enemySquads: ['Charlie', 'Kilo', 'Sierra', 'Tango', 'Victor'],
   // Englische Funksprüche (Sprachausgabe des Browsers, Untertitel im HUD)
@@ -242,9 +251,11 @@ export const CONFIG = {
     turretRange: 1300,
     turretCooldown: 2.0,
     turretDamage: 7,
-    spawnInterval: 8,
-    maxFightersPerCruiser: 4,
-    maxFightersTotal: 12,
+    // Staffeln (Improvements 7): Jeder Zerstörer schleust eine Staffel von 5 Jägern aus. Erst wenn alle 5
+    // abgeschossen sind, startet nach kurzer Pause die nächste – solange Zerstörer und Hangar intakt sind.
+    squadSize: 5,
+    squadLaunchGap: 0.8, // s zwischen zwei Starts innerhalb einer Staffel
+    squadPause: 8, // s Pause, nachdem eine Staffel ausgelöscht wurde
     score: 2500,
     turretScore: 150,
     // Angreifbare Teilsysteme
@@ -252,6 +263,8 @@ export const CONFIG = {
     bridgeHp: 900,
     hangarHp: 600,
     shieldGenScore: 300,
+    // So viele Raketentreffer zerstören ein Teilsystem (Improvements 7). Laser richten weiter nach HP Schaden an.
+    missilesToKill: { shield: 5, bridge: 3 },
     hangarScore: 500,
   },
   // Hintergrundmusik: Pfade relativ zu index.html (Leerzeichen als %20).

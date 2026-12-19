@@ -1,7 +1,8 @@
 # Space Rangers
 
 Weltraum-Kampfspiel im Browser, gebaut mit [three.js](https://threejs.org).
-Du bist Space Ranger und Anführer der Staffel *Blue*: Starte mit deinem Jäger und vier Flügelmännern aus dem
+Zwei Fraktionen stehen sich gegenüber: die eigene **Planet Alliance** und das **Galactic Empire**.
+Du bist Space Ranger der Planet Alliance und Anführer der Staffel *Blue*: Starte mit deinem Jäger und vier Flügelmännern aus dem
 Hangar des Trägers *Bastion*. Die drei feindlichen Zerstörer springen nacheinander aus dem Subraum und nehmen die
 Träger unter Feuer; später kommt der Träger *Zitadelle* mit Staffel *Red* zu Hilfe. Verteidige Träger und Raumstation
 gegen Zerstörer, *Blutfalke*-Jäger und -Bomber und vernichte alle Feinde.
@@ -32,17 +33,22 @@ npm start          # baut das Spiel und startet http://localhost:8080
   - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
   - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
   - **R** – Station verteidigen: die Staffel jagt die Angreifer der Station
-  Gefallene Flügelmänner kehren nicht zurück. Ist der Anführer im Hangar oder abgeschossen, kämpft die Staffel frei.
+  Ist der Anführer im Hangar oder abgeschossen, kämpft die Staffel frei.
+- **Jägerreserve (100 Jäger):** Die Planet Alliance hat insgesamt 100 Jäger (Anzeige *RESERVE* oben; Spieler, Blue und Red
+  eingerechnet, die 3 Leben des Spielers zählen extra). Ist eine Staffel – *Blue* (deine 4 Flügelmänner) oder *Red* (5 Jäger) – ganz
+  ausgelöscht, startet nach 10 s aus einem intakten Träger eine neue Staffel, bis die Reserve aufgebraucht ist. Blue startet aus der
+  *Bastion*, Red aus der *Zitadelle*; ist der eigene Träger verloren, aus dem anderen. Werte in `src/config.js` (`friendlyPool`).
 - **Raumstation verteidigen:** Die feindlichen Bomber fliegen Angriffe auf die Raumstation (Anzeige *STATION* oben).
   Fällt die Station, ist die Mission gescheitert.
 - **Zerstörer:** Zu Beginn ist noch kein Zerstörer da. Die drei feindlichen Zerstörer (~2,6 km lang) springen
   nacheinander (nach ca. 15, 60 und 105 s) weit draußen aus dem Subraum – mit Blitz, Schockring und Donnern – und
   rücken langsam vor, bis ihre **Hauptgeschütze** in Reichweite (5 km) des nächsten Trägers sind. Die schweren,
   orange leuchtenden Geschosse treffen die Träger (Anzeige *TRÄGER* oben). Sind alle Träger zerstört, feuern die
-  Zerstörer auf die Raumstation. Aus ihrem Hangar im Rumpf (rot beleuchtetes Tor vorn im Kiel) starten laufend Jäger nach vorn hinaus,
+  Zerstörer auf die Raumstation. Aus ihrem Hangar im Rumpf (rot beleuchtetes Tor vorn im Kiel) starten **Staffeln von 5 Jägern** nach vorn hinaus –
+  eine neue Staffel erst, wenn alle 5 der vorigen abgeschossen sind, und nur solange Zerstörer und Hangar stehen,
   ihre **Geschütztürme** schießen mit Lasern auf Jäger in der Nähe. Türme kannst du abschießen.
 - **Träger:** *Bastion* ist von Anfang an da, *Zitadelle* springt nach ca. 85 s aus dem Subraum und startet
-  Staffel **Red** (5 Jäger, danach Nachschub aus einer Reserve von 6). Red jagt selbstständig Feindjäger.
+  Staffel **Red** (5 Jäger, Nachschub aus der Jägerreserve). Red jagt selbstständig Feindjäger.
   Beide Träger lassen sich zum Aufmunitionieren anfliegen. Ein zerstörter Träger bleibt als dunkles Wrack stehen –
   sein Hangar ist verloren. Neue Jäger starten aus einem intakten Träger, gibt es keinen mehr, bei der Station.
 - **Waffen:** Laser (unbegrenzt, können überhitzen) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen. Die Laser sehen aus wie in
@@ -56,8 +62,9 @@ npm start          # baut das Spiel und startet http://localhost:8080
   (Raketen auf 10, Täuschkörper auf 6). Schild und Rumpf werden im Hangar repariert. Das HUD zeigt an, wenn du zum
   Aufmunitionieren noch landen musst.
 - **Zerstörer vernichten – zwei Wege:**
-  1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab; danach ist die
-     **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
+  1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab – je Generator genügen
+     **5 Raketen**; danach ist die **Brücke** angreifbar, sie fällt nach **3 Raketen**. Fällt die Brücke, ist der Zerstörer
+     verloren. (Laser schaden beiden weiter nach Trefferpunkten; `missilesToKill` in `src/config.js`.)
   2. **Reaktor:** Fliege in den Hangar. Dort sind nur Raketen einsetzbar. Zwei Raketentreffer auf den Reaktorkern
      zerstören ihn – verlasse den Hangar rechtzeitig! Schon der erste Treffer löst Explosionen im Hangar aus.
      Danach reißen nach und nach immer mehr Explosionen über den noch intakten Rumpf (Triebwerke leuchten weiter blau). Wie in
@@ -97,6 +104,10 @@ npm start          # baut das Spiel und startet http://localhost:8080
   *ZIELERFASSUNG* mit Piepton) und feuern dann eine Lenkrakete (*RAKETE IM ANFLUG* mit Entfernung). Ein
   **Täuschkörper (X)** lenkt alle anfliegenden Raketen ab und bricht laufende Erfassungen; 6 Stück, im Hangar aufgefüllt.
 - **Vorhaltemarke:** Das gelbe Quadrat zeigt, wohin du für einen Treffer auf das erfasste Ziel zielen musst.
+- **Zielerfassung (T):** Der erste Druck erfasst das Ziel, auf das du gerade zufliegst (auch einen Turm oder ein Teilsystem
+  eines Zerstörers, wenn die Nase darauf zeigt), weitere Drücke gehen die übrigen Ziele der Umgebung durch. Nach 3 s ohne T
+  beginnt die Reihe wieder beim Ziel voraus. Unter *ZIEL* zeigt ein **Zustandsbalken** den Schaden: voll und grün = intakt,
+  über Gelb und Orange bis Rot, je stärker das Ziel beschädigt ist.
 - **Planet:** Das Gefecht findet knapp über der Atmosphäre eines erdgroßen Planeten statt (Radius 6371 km,
   Atmosphärenobergrenze 100 km). Wer in die Atmosphäre eintaucht, bekommt Hitzeschaden – steig wieder auf!
 - **Manövrierunfähige Schiffe:** Ein Zerstörer mit zerstörter Brücke bleibt als brennendes Wrack zurück; einer mit
@@ -113,14 +124,21 @@ heißen Charlie, Kilo, Sierra … nach ihrem Zerstörer), Flügelmann unter Besc
 Raketenwarnung, Verfolger im Nacken, Bestätigung der Staffelbefehle, Zerstörer und Träger springen ein, Träger unter
 Beschuss (mit Rumpfstand), Station angegriffen, Brückenschild und Hangar zerstört, Sieg.
 
+**Echte Sprachaufnahmen (Improvements 7):** 29 Funksprüche sind mit Higgsfield (ElevenLabs v4) emotional eingesprochen –
+geschrien, panisch, jubelnd, gedrückt – mit vier Stimmen (Leitstelle und drei Piloten). Die Clips liegen in
+`src/assets/voice/`, sind ins Bundle eingebettet (funktionieren auch per Doppelklick) und laufen durch einen Funkfilter
+(Bandpass, leichte Verzerrung, Kompression). Hat ein Anlass mehrere Varianten, wird eine mit Clip bevorzugt; Pilotenclips
+spricht nur ein Pilot, Leitstellenclips nur die Leitstelle. Alle übrigen Sprüche (u. a. Station, Träger, Staffel Red,
+Sprüche mit Namen oder Zahlen) spricht weiter die Browser-Sprachausgabe (`src/voicelines.js`).
+
 **Emotionen:** Jeder Funkspruch hat eine Stimmung (`MOODS` in `src/radio.js`): *ruhig*, *Leitstelle*, *angespannt*,
 *dringend*, *Panik*, *Jubel*, *bedrückt* und *Alarm*. Je nach Stimmung sprechen die Piloten schneller und höher,
 Ausrufe werden in einzelne Satzstücke zerlegt, die sich steigern (z. B. *„Under attack! Under attack! Please, help me!“*),
 und im Hintergrund des Funks hört man Rauschen, Cockpit-Warntöne, Gefechtslärm samt hastigem Atmen oder die Alarmsirene.
 Bei Abschüssen jubeln sie, bei Verlusten klingen sie gedrückt und langsam.
 
-Die Stimmen kommen aus der Sprachausgabe des Browsers (unter Windows z. B. *Microsoft David/Zira*, in Chrome
-zusätzlich *Google US/UK English*) – es werden keine Audiodateien gebraucht. Funk-Klicken und Untertitel (links oben)
+Sprüche ohne Clip kommen aus der Sprachausgabe des Browsers (unter Windows z. B. *Microsoft David/Zira*, in Chrome
+zusätzlich *Google US/UK English*); die Stimmungen oben gelten für sie. Funk-Klicken und Untertitel (links oben)
 kommen vom Spiel. Wichtige Sprüche haben Vorrang, jeder Anlass hat eine Mindestpause, und alte Sprüche verfallen.
 Lautstärke im Admin-Bereich unter *Funksprüche* (0 = aus, die Untertitel bleiben). Werte in `src/config.js` (`radio`).
 
@@ -228,10 +246,11 @@ Alles wird im Browser gespeichert (localStorage).
 
 ## Sound & Musik
 
-Alle Soundeffekte (Triebwerk, Laser, Raketen, Explosionen, Treffer, Warnungen) werden live mit der
-Web-Audio-API erzeugt – es werden keine Audiodateien benötigt. Der **Laser** ist aus vier Schichten aufgebaut
-(tiefer Bass-Schlag, zwei verstimmte Sägezähne durch einen resonanten Tiefpass-Sweep, Knack-Transiente, Nachklang),
-läuft durch eine weiche Sättigung und ein kurzes Echo und klingt dadurch voll statt dünn; Feindlaser sind tiefer und rauer.
+Die meisten Soundeffekte (Triebwerk, Raketen, Explosionen, Treffer, Warnungen) werden live mit der Web-Audio-API erzeugt.
+Die **Laser** sind seit Improvements 7 Aufnahmen von Higgsfield (Mirelo SFX), zu kurzen Schüssen zugeschnitten
+(`src/assets/sfx/`): Jäger klingen **hoch** und hell (eigene und Flügelmänner, Klangschwerpunkt ~3,7 kHz; Feindjäger schärfer,
+~4,8 kHz), die Geschütztürme der Zerstörer **tief** und schwer (~230 Hz, weiter hörbar). Sie laufen durch eine weiche
+Sättigung und ein kurzes Echo. Bis die Clips dekodiert sind, klingt der frühere synthetische Laser.
 
 **Hintergrundmusik:** Das Lied `music/Space Fight.mp3` läuft ab dem ersten Klick im Menü in Schleife.
 Im **Admin-Bereich** (Hauptmenü oder Pause) lassen sich *Hintergrundmusik* und *Spielsounds (Effekte)*
@@ -261,7 +280,10 @@ Mehrere Titel laufen nacheinander in Schleife.
 | `src/admin.js` | Admin-Bereich (Tastenbelegung, Einstellungen) |
 | `src/input.js` | Tastatur/Gamepad, Belegungen |
 | `src/audio.js` | Soundeffekte, Musik |
-| `src/radio.js` | Englische Funksprüche: Warteschlange, Sprachausgabe, Untertitel |
+| `src/radio.js` | Englische Funksprüche: Warteschlange, Sprachclips bzw. Sprachausgabe, Untertitel |
+| `src/voicelines.js`, `src/assets/voice/` | Emotional eingesprochene Funksprüche (Higgsfield, ElevenLabs v4) |
+| `src/assets/sfx/` | Laserschüsse (Higgsfield, Mirelo SFX): Jäger, Feindjäger, Zerstörer |
 | `src/config.js` | Balancing-Werte (u. a. Ankunftszeiten, Hauptgeschütze, Träger, Funk) und Musikliste |
 
-Nach Änderungen in `src/` neu bauen: `npm run build` (oder `npm run watch` während der Entwicklung).
+Nach Änderungen in `src/` neu bauen: `npm run build` (oder `npm run watch` während der Entwicklung). Audiodateien (`.mp3`, `.wav`)
+bindet esbuild als Binärdaten ins Bundle ein (`--loader:.mp3=binary --loader:.wav=binary` in `package.json`).

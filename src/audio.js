@@ -2,6 +2,14 @@
 // Hintergrundmusik: Dateiliste in CONFIG.music (HTML-Audio-Element, Lautstärke = Musik × Gesamt).
 
 import { CONFIG } from './config.js';
+import { VOICE_LINES } from './voicelines.js';
+// Laserschüsse von Higgsfield (Mirelo SFX, Improvements 7), zu kurzen Schüssen zugeschnitten und ins Bundle eingebettet
+// (esbuild-Loader „binary“), damit sie auch beim Öffnen per Doppelklick (file://) dekodiert werden können
+import laserFighterWav from './assets/sfx/laser_fighter.wav';
+import laserEnemyWav from './assets/sfx/laser_enemy.wav';
+import laserDestroyerWav from './assets/sfx/laser_destroyer.wav';
+
+const LASER_SAMPLES = { fighter: laserFighterWav, enemy: laserEnemyWav, destroyer: laserDestroyerWav };
 
 export class AudioSystem {
   constructor(settings) {
@@ -40,6 +48,76 @@ export class AudioSystem {
     this.applyVolumes();
     this.ready = true;
     this.startMusic();
+    this.decodeSamples();
+  }
+
+  // Eingebettete Clips (Laser, Funksprüche) einmalig dekodieren; bis dahin gelten die synthetischen Klänge bzw. die
+  // Sprachausgabe des Browsers als Rückfall
+  decodeSamples() {
+    this.samples = {};
+    this.voice = {};
+    const dec = (bytes) => this.ctx.decodeAudioData(bytes.slice().buffer);
+    for (const [k, b] of Object.entries(LASER_SAMPLES)) dec(b).then((buf) => (this.samples[k] = buf)).catch(() => {});
+    for (const l of VOICE_LINES) dec(l.data).then((buf) => (this.voice[l.id] = buf)).catch(() => {});
+  }
+
+  hasVoice(id) {
+    return !!(this.ready && this.voice && this.voice[id]);
+  }
+
+  // Funkspruch als Clip abspielen: Funkband (Hoch-/Tiefpass), leichte Verzerrung und Kompression wie über
+  // Helmfunk. Gibt die Dauer in Sekunden zurück (0, wenn der Clip noch nicht bereit ist).
+  playVoice(id, vol = 1) {
+    const buf = this.hasVoice(id) && this.voice[id];
+    if (!buf) return 0;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.06; // nach dem Klick des Kanals
+    if (!this.voiceBus) {
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 320;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 3600;
+      const peak = ctx.createBiquadFilter();
+      peak.type = 'peaking';
+      peak.frequency.value = 1800;
+      peak.gain.value = 5;
+      const shaper = ctx.createWaveShaper();
+      const N = 512, curve = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const x = (i / (N - 1)) * 2 - 1;
+        curve[i] = Math.tanh(1.8 * x) / Math.tanh(1.8);
+      }
+      shaper.curve = curve;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -22;
+      comp.ratio.value = 6;
+      const out = ctx.createGain();
+      hp.connect(lp).connect(peak).connect(shaper).connect(comp).connect(out).connect(this.master);
+      this.voiceBus = hp;
+      this.voiceOut = out;
+    }
+    this.voiceOut.gain.value = 1.4;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = vol;
+    src.connect(g).connect(this.voiceBus);
+    src.start(t);
+    this.voiceSrc = src;
+    return buf.duration + 0.06;
+  }
+
+  stopVoice() {
+    if (this.voiceSrc) {
+      try {
+        this.voiceSrc.stop();
+      } catch (e) {
+        /* schon beendet */
+      }
+      this.voiceSrc = null;
+    }
   }
 
   applyVolumes() {
@@ -164,13 +242,32 @@ export class AudioSystem {
 
   // Laserschuss aus vier Schichten: tiefer Schlag (Körper), zwei verstimmte Sägezähne mit resonantem
   // Filter-Sweep (der eigentliche „Pew"), kurzer Rauschknall (Anschlag) und ein leiser Nachklingel-Ton.
-  laser(enemy = false, dist) {
+  // kind (Improvements 7): 'destroyer' = Geschütztürme der Zerstörer (tiefer, schwerer Schuss, weiter hörbar),
+  // sonst Jäger (eigene/Flügelmänner hoch und hell, Feindjäger hoch und schärfer). Gespielt werden die
+  // Higgsfield-Clips; solange sie nicht dekodiert sind, der synthetische Schuss darunter.
+  laser(enemy = false, dist, kind = null) {
     if (!this.ready) return;
-    const vol = this.distGain(dist) * (enemy ? 0.1 : 0.16);
+    const heavy = kind === 'destroyer';
+    const vol = heavy
+      ? (dist === undefined ? 1 : Math.max(0, Math.min(1, 1 - dist / 1800)) ** 1.4) * 0.5
+      : this.distGain(dist) * (enemy ? 0.1 : 0.16);
     if (vol < 0.01) return;
-    if (enemy && !this.throttle('elaser', 0.05)) return;
+    if (heavy && !this.throttle('dlaser', 0.09)) return;
+    if (!heavy && enemy && !this.throttle('elaser', 0.05)) return;
     // Laser der Flügelmänner (mit Entfernung) ebenfalls drosseln; der eigene Schuss klingt immer
     if (!enemy && dist !== undefined && !this.throttle('flaser', 0.04)) return;
+    const sample = this.samples && this.samples[heavy ? 'destroyer' : enemy ? 'enemy' : 'fighter'];
+    if (sample) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = sample;
+      // Jeder Schuss minimal anders (Tonhöhe ±4 %)
+      src.playbackRate.value = 0.96 + Math.random() * 0.08;
+      const g = this.ctx.createGain();
+      g.gain.value = vol * (heavy ? 1.6 : enemy ? 3.2 : 2.6);
+      src.connect(g).connect(this.laserBus());
+      src.start();
+      return;
+    }
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const bus = this.laserBus();

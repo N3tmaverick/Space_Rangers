@@ -10,6 +10,24 @@ const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 
+// Farbe des Ziel-Zustandsbalkens: 1 = grün, 0,6 = gelb, 0,35 = orange, darunter rot
+export function targetHpColor(frac) {
+  const stops = [
+    [0, [255, 40, 30]],
+    [0.25, [255, 60, 30]],
+    [0.45, [255, 150, 30]],
+    [0.65, [240, 220, 50]],
+    [1, [60, 220, 100]],
+  ];
+  let i = 1;
+  while (i < stops.length - 1 && frac > stops[i][0]) i++;
+  const [f0, c0] = stops[i - 1];
+  const [f1, c1] = stops[i];
+  const k = Math.max(0, Math.min(1, (frac - f0) / (f1 - f0)));
+  const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
 export class UI {
   constructor(settings, input, audio) {
     this.settings = settings;
@@ -43,6 +61,7 @@ export class UI {
       targetName: $('target-name'),
       targetDist: $('target-dist'),
       targetHp: $('target-hp'),
+      targetFaction: $('target-faction'),
       lead: $('lead-pip'),
       arrow: $('target-arrow'),
       lock: $('lock-indicator'),
@@ -58,6 +77,7 @@ export class UI {
       crosshair: $('crosshair'),
       targetInfo: $('target-info'),
       squadCount: $('squad-count'),
+      poolCount: $('pool-count'),
       squadOrder: $('squad-order'),
       stationHp: $('station-hp'),
       carrierHp: $('carrier-hp'),
@@ -164,7 +184,7 @@ export class UI {
     this.show(this.el.hud, false);
     this.show(this.el.endMenu, true);
     this.el.endTitle.textContent = victory
-      ? 'SIEG! Alle Zerstörer und Jäger vernichtet'
+      ? 'SIEG FÜR DIE ' + CONFIG.factions.own.toUpperCase() + '! Die Flotte des ' + CONFIG.factions.enemy + ' ist vernichtet'
       : game.endReason === 'station'
         ? 'MISSION GESCHEITERT – Station verloren'
         : 'MISSION GESCHEITERT';
@@ -317,6 +337,11 @@ export class UI {
       .join(' · ');
     const squad = game.wingmen.filter((w) => w.alive && w.squad === 'Blue');
     e.squadCount.textContent = squad.length + ' / ' + CONFIG.wingman.count;
+    if (e.poolCount) {
+      const pool = game.poolLeft ?? 0;
+      e.poolCount.textContent = pool + ' / ' + CONFIG.friendlyPool.total;
+      e.poolCount.style.color = pool <= 0 ? '#ff6a50' : pool < 20 ? '#ffd040' : '';
+    }
     const ORD = { free: 'FREI', attack: 'ANGRIFF', cover: 'DECKUNG', defend: 'STATION' };
     e.squadOrder.textContent = squad.length ? ORD[squad[0].order] || '' : '';
     if (game.station) {
@@ -459,8 +484,12 @@ export class UI {
       e.arrow.style.transform = `translate(${x - 14}px, ${y - 14}px) rotate(${-ang}rad)`;
     }
     e.targetName.textContent = t.name;
+    if (e.targetFaction) e.targetFaction.textContent = CONFIG.factions.enemy.toUpperCase();
     e.targetDist.textContent = Math.round(dist) + ' m';
-    e.targetHp.style.width = Math.max(0, (100 * t.hp) / t.maxHp) + '%';
+    // Zustandsbalken (Improvements 7): voll und grün = unbeschädigt, über Gelb und Orange zu Rot
+    const frac = Math.max(0, Math.min(1, t.hp / t.maxHp));
+    e.targetHp.style.width = frac * 100 + '%';
+    e.targetHp.style.background = targetHpColor(frac);
 
     // Vorhaltepunkt für Laser
     const lead = game.leadPoint(t);

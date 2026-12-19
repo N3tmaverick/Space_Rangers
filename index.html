@@ -24,6 +24,7 @@
       <div>ZERSTÖRER <b id="cruisers-left">3 / 3</b></div>
       <div>FEINDJÄGER <b id="fighters-count">0</b></div>
       <div>STAFFEL <b id="squad-count">4</b> <span id="squad-order"></span></div>
+      <div title="Jägerreserve der Planet Alliance">RESERVE <b id="pool-count">95 / 100</b></div>
       <div>STATION <b id="station-hp">100 %</b></div>
       <div>TRÄGER <b id="carrier-hp"></b></div>
       <div>LEBEN <b id="lives" class="lives"></b></div>
@@ -56,7 +57,7 @@
       <div id="missiles"></div>
       <div class="label" id="heat-label">LASER-HITZE</div><div class="bar"><div id="bar-heat" class="fill heat"></div></div>
       <div id="target-info">
-        <div class="label">ZIEL</div>
+        <div class="label">ZIEL · <span id="target-faction" class="faction-enemy">GALACTIC EMPIRE</span></div>
         <div id="target-name">—</div>
         <div id="target-dist"></div>
         <div class="bar small"><div id="target-hp" class="fill hull"></div></div>
@@ -100,7 +101,8 @@
   <!-- Hauptmenü -->
   <div id="main-menu" class="menu">
     <h1>SPACE <span>RANGERS</span></h1>
-    <p class="subtitle">Führe die Staffel <i>Blue</i> aus dem Hangar des Trägers <i>Bastion</i>. Die feindlichen Zerstörer springen nacheinander
+    <p class="factions"><span class="faction-own">PLANET ALLIANCE</span> <i>gegen</i> <span class="faction-enemy">GALACTIC EMPIRE</span></p>
+    <p class="subtitle">Du fliegst für die <b>Planet Alliance</b> gegen die Flotte des <b>Galactic Empire</b>. Führe die Staffel <i>Blue</i> aus dem Hangar des Trägers <i>Bastion</i>. Die feindlichen Zerstörer springen nacheinander
       aus dem Subraum und nehmen die Träger unter Feuer, später kommt der Träger <i>Zitadelle</i> mit Staffel <i>Red</i> zu Hilfe.
       Schütze Träger und Raumstation und vernichte alle Zerstörer und Jäger: erst beide Schildgeneratoren ausschalten, dann die Brücke zerstören. Die Hangars der Zerstörer liegen im Rumpf mit dem Tor vorn im Kiel, die Jäger starten nach vorn hinaus, und das Tor ist abgeschirmt, solange die Schildgeneratoren stehen.<br>
       Staffelbefehle: <b>G</b> mein Ziel angreifen (ohne Ziel: freie Jagd) · <b>H</b> Formation/Deckung · <b>R</b> Station verteidigen</p>

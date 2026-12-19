@@ -1568,6 +1568,8 @@ export class Cruiser {
     this.dying = false;
     this.dieTimer = 0;
     this.spawnTimer = 3 + index * 2.5;
+    this.squadLeft = 0; // noch zu startende Jäger der laufenden Staffel
+    this.squadCount = 0;
     this.fighters = new Set();
     this.turrets = group.userData.turretMounts.map((m) => new Turret(this, m));
     this.reactor = new Reactor(this);
@@ -1829,16 +1831,39 @@ export class Cruiser {
       game.fireHeavySalvo(this, this.gunTarget);
     }
 
-    // Jäger ausschleusen
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) {
-      this.spawnTimer = CONFIG.cruiser.spawnInterval * (0.8 + Math.random() * 0.4);
-      if (!this.hangarDestroyed && this.fighters.size < CONFIG.cruiser.maxFightersPerCruiser && game.fighters.length < CONFIG.cruiser.maxFightersTotal) {
-        game.spawnFighter(this);
-      }
-    }
+    // Jäger staffelweise ausschleusen (Improvements 7): eine Staffel von squadSize Jägern startet nacheinander;
+    // die nächste erst, wenn alle Jäger der vorigen abgeschossen sind (plus kurze Pause)
+    this.updateSquadLaunch(dt, game);
   }
 }
+
+Cruiser.prototype.updateSquadLaunch = function (dt, game) {
+  const C = CONFIG.cruiser;
+  if (this.hangarDestroyed) return;
+  if (this.squadLeft > 0) {
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer = C.squadLaunchGap;
+      this.squadLeft--;
+      game.spawnFighter(this);
+    }
+    return;
+  }
+  // Staffel vollständig gestartet: warten, bis keiner ihrer Jäger mehr lebt
+  let alive = 0;
+  for (const f of this.fighters) if (f.alive) alive++;
+  if (alive > 0) {
+    this.spawnTimer = Math.max(this.spawnTimer, C.squadPause);
+    return;
+  }
+  this.spawnTimer -= dt;
+  if (this.spawnTimer <= 0) {
+    this.squadLeft = C.squadSize;
+    this.squadCount = (this.squadCount || 0) + 1;
+    this.spawnTimer = 0;
+    if (game.onEnemySquadLaunch) game.onEnemySquadLaunch(this);
+  }
+};
 
 // Manövrierunfähiges Wrack eines Zerstörers (nach Zerstörung des Reaktors): treibt, brennt, und stürzt in
 // die Atmosphäre, wenn es zu nah am Planeten ist. Sonst bricht es nach einiger Zeit auseinander.
