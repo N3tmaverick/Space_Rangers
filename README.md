@@ -19,10 +19,10 @@ npm start          # baut das Spiel und startet http://localhost:8080
 
 ## Spielprinzip
 
-- Du startest im **Startkorridor** des eigenen Trägers (achteckiger Tunnel wie in `templates/Jet_Starting_2.mp4`), zusammen mit **vier Flügelmännern**
-  (Blue 2–5, du bist Blue 1). Die Startbuchten liegen **seitlich** im Rumpf (wie in `templates/Carrier.jpg`): drei leuchtende Achtecke je Flanke,
-  der Korridor mündet in der mittleren Steuerbordbucht. Gib Schub (W) – du fliegst mit ausgeklappten Flügeln durch den Tunnel, das blau schimmernde
-  **Kraftfeld** am Ausgang schaltet mit Brummen ab, die Staffel folgt versetzt und wirbelt am Ausgang Staub auf. Ist die Startbahn wieder
+- Du startest in der **Hangarhalle** des eigenen Trägers (wie in `templates/Jet_Starting_2.mp4`), zusammen mit **vier Flügelmännern**
+  (Blue 2–5, du bist Blue 1), zwischen Reihen geparkter Jäger. Gib Schub (W) – du fliegst durch die Halle, dann durch den achteckigen
+  **Startkorridor** und zuletzt durch das knisternde **Blitz-Kraftfeld** in der mittleren Steuerbordbucht ins All (die Startbuchten liegen
+  **seitlich** im Rumpf wie in `templates/Carrier.jpg`: drei leuchtende Achtecke je Flanke). Das Kraftfeld schaltet beim Anflug mit Brummen ab, die Staffel folgt versetzt und wirbelt am Ausgang Staub auf. Ist die Startbahn wieder
   frei, schaltet sich das Kraftfeld nach 3 s wieder ein. Du bist der Staffelführer:
   - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
   - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
@@ -40,7 +40,7 @@ npm start          # baut das Spiel und startet http://localhost:8080
   Staffel **Red** (5 Jäger, danach Nachschub aus einer Reserve von 6). Red jagt selbstständig Feindjäger.
   Beide Träger lassen sich zum Aufmunitionieren anfliegen. Ein zerstörter Träger bleibt als dunkles Wrack stehen –
   sein Hangar ist verloren. Neue Jäger starten aus einem intakten Träger, gibt es keinen mehr, bei der Station.
-- **Waffen:** Laser (unbegrenzt, können überhitzen) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
+- **Waffen:** Laser (unbegrenzt, können überhitzen; lange, dünne Strahlen mit weißem Kern wie in *Star Wars: Squadrons*) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
 - **Aufmunitionieren:** Fliege zurück in den Hangar eines intakten Trägers – durch die mittlere Bucht an der Steuerbordflanke
   (von außen sieht man den beleuchteten Korridor, das Kraftfeld öffnet sich beim Anflug; bei wenig Raketen oder Rumpf zeigt das HUD
   den Weg). Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
@@ -57,8 +57,13 @@ npm start          # baut das Spiel und startet http://localhost:8080
   (Der Rumpf selbst ist nur extrem langsam zu beschädigen.)
 - Sieg, wenn alle Zerstörer **und alle feindlichen Jäger** vernichtet sind und die Station steht. Sind die
   Zerstörer gefallen, müssen noch die restlichen Jäger abgeschossen werden (Anzeige *FEINDJÄGER*). Du hast 3 Leben.
-- **Zusammenstöße:** Jäger, die im Flug an einen Rumpf oder an einen anderen Jäger stoßen, nehmen Hüllenschaden
-  (Funken, Tempo bricht ein). Im eigenen Startkorridor und während des Ausschleusens gibt es keinen Schaden, damit der Start nicht zur Falle wird.
+- **Zusammenstöße und Schadensmodell:** Jäger, die an einen Rumpf oder an einen anderen Jäger stoßen, nehmen Schaden – auch
+  in der eigenen Halle und im Korridor (sanftes Aufsetzen und Streifen unter 7 m/s bleiben folgenlos, der gerade Start schadet nicht).
+  Getroffen wird die Zone, die anstößt: Nase, Rumpf, Heck (weniger Höchsttempo) oder eines der vier Flügelviertel. Stößt ein Flügel mit
+  **35 m/s oder mehr** an oder ist seine Struktur verbraucht, **bricht er ab** und trudelt als Trümmerteil davon: seine Kanone und sein
+  Triebwerk fehlen, der Jäger wird langsamer und zieht zur beschädigten Seite. Fehlen beide Flügel einer Seite, ist er kaum noch steuerbar,
+  bei drei fehlenden Flügeln ist er verloren. Im Hangar werden Rumpf und Flügel nach kurzer Ruhe wieder angebaut. Werte in `src/config.js` (`damage`).
+  Flügelmänner haben dasselbe Modell, Feindjäger nur Zonenschaden. Während des Ausschleusens nehmen die Flügelmänner keinen Schaden.
 - **Dogfights:** Jäger fliegen mit ~80–115 m/s statt aneinander vorbeizurasen. Am wendigsten ist dein Jäger im
   mittleren Schubbereich (35–65 %, auf der Schubanzeige markiert) – mit Vollschub oder Boost wird der Kurvenradius
   größer. Gegner setzen sich hinter dich, passen die Geschwindigkeit an, drehen bei Frontalbegegnungen seitlich ab
@@ -136,7 +141,7 @@ Alles wird im Browser gespeichert (localStorage).
 
 ## Grafik
 
-- **Maßstab (1 Einheit = 1 m):** Jäger ~12,5 m, Träger *Bastion* ~950 m, Raumstation ~700 m Durchmesser,
+- **Maßstab (1 Einheit = 1 m):** Jäger ~12,5 m, Träger *Bastion* ~950 m, Raumstation ~1,7 km Durchmesser (Ring 144 m hoch),
   Zerstörer ~2,6 km – ein Zerstörer ist rund 200-mal so lang wie ein Jäger. Werte in `src/config.js` (`scale`).
 - **Planet in Erdgröße** direkt unter dem Gefechtsfeld, als Shader per Strahlschnitt gerendert: Kontinente, Ozeane mit
   Sonnenglanz, Wolken, Polkappen, Städte auf der Nachtseite, Dunst und leuchtender Atmosphärensaum am gekrümmten Horizont.
@@ -170,7 +175,7 @@ Alles wird im Browser gespeichert (localStorage).
     Fensterbändern, der sich zum schlanken Heck verjüngt; kantiger Bug, große glatte Unterschale, ein langes Gewächshaus-
     Fensterband mit erhabener weißer Einfassung und hellen Metallpfosten – spiegelndes Glas vor einer tiefen Halle mit
     Bäumen und Büschen –, Glaskuppel, Gitter-Andockrahmen und Andock-Aussparung
-    am Heck, großer Hangar im Bug (`src/models/hangar.js`: Halle mit Galerie, Kränen, Deckenlampen, Gitterbahnen, 20 geparkten Jägern und Kraftfeld am Ausgang) mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass, Düsenring und großer, nach außen
+    am Heck, Hangarhalle mit Startkorridor quer im Rumpf (`src/models/hangar.js`: Halle mit Galerien, Kran, Deckenlampen-Raster, Bodenlinien und Reihen geparkter Jäger, achteckiger Korridor mit Spanten, Blitz-Kraftfeld am Ausgang) mit fünf Startplätzen und glatte, eiförmige Triebwerksgondeln mit ovalem Einlass, Düsenring und großer, nach außen
     versetzter Heckkappe an gebogenen Auslegern mit Verbindungsstrebe.
   - Raumstation (`src/models/station.js`): breiter zentraler Turm mit Kuppel, Antennen und
     Fusionsreaktor; sechs getrennte Ringröhren mit Spalten und Streben dazwischen,

@@ -1038,6 +1038,22 @@ function buildFighter(variant) {
   g.userData.foil = 1;
 
   g.userData.engines = engines;
+  // Schadensmodell: Flügelviertel 0 = rechts oben, 1 = rechts unten, 2 = links oben, 3 = links unten.
+  // Ein abgebrochener Flügel wird nur ausgeblendet (Drehpunkt bleibt, setFoil bleibt gefahrlos); Kanone,
+  // Triebwerk und Abgasstrahl hängen im Drehpunkt und verschwinden mit. wingMuzzle: Flügel je Mündung.
+  g.userData.wingPivots = pivots;
+  g.userData.wingMuzzle = [0, 3, 1, 2];
+  g.userData.wingBroken = [false, false, false, false];
+  // Stützpunkte für Wandkontakt je Flügel (Drehpunkt-Koordinaten): Spitze vorn/hinten und Flügelmitte
+  g.userData.wingSamples = pivots.map((pv) => {
+    const sd = pv.position.x > 0 ? 1 : -1;
+    const up = pv.position.y > 0 ? 1 : -1;
+    return [new THREE.Vector3(sd * 5.7, up * 0.25, -1.6), new THREE.Vector3(sd * 5.7, up * 0.25, 2.2), new THREE.Vector3(sd * 3.2, up * 0.25, 0.2)];
+  });
+  g.userData.setWingBroken = (i, broken) => {
+    g.userData.wingBroken[i] = broken;
+    pivots[i].visible = !broken;
+  };
   // Schub 0 … ~1,5 → Länge und Dicke der Abgasstrahlen (0 = aus)
   let thrust = -1;
   g.userData.setThrust = (t) => {

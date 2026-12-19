@@ -28,6 +28,170 @@ export function segmentSphere(a, b, c, r) {
   return _v3.distanceToSquared(c) <= r * r;
 }
 
+// ---------- Schadensmodell der Jäger ----------
+// Trefferzonen: vier Flügelviertel (0 rechts oben, 1 rechts unten, 2 links oben, 3 links unten – wie das Modell),
+// 'nose' (Nase/Cockpit), 'body' (Rumpf, Unterseite) und 'tail' (Heck/Triebwerke). Nur Modelle mit wingPivots
+// (eigener Jäger, Flügelmänner) können Flügel verlieren; Feindjäger haben nur die Zonen ohne Abbrechen.
+export const WING_NAMES = ['Rechter oberer Flügel', 'Rechter unterer Flügel', 'Linker oberer Flügel', 'Linker unterer Flügel'];
+export const WING_SHORT = ['re. oben', 're. unten', 'li. oben', 'li. unten'];
+const WING_SIDE = [1, 1, -1, -1];
+
+export class JetDamage {
+  constructor(mesh) {
+    this.mesh = mesh;
+    this.hasWings = !!(mesh.userData && mesh.userData.setWingBroken);
+    this.wingHp = [0, 0, 0, 0];
+    this.broken = [false, false, false, false];
+    this.zoneDmg = { nose: 0, body: 0, tail: 0 };
+    this.lastImpact = -99;
+    this.repairTimer = 0;
+    this.repair();
+  }
+
+  get count() {
+    return this.broken.filter(Boolean).length;
+  }
+
+  // Alles wiederherstellen (Neustart, Hangar-Abstellplatz); hängt die Flügel am Modell wieder ein
+  repair() {
+    for (let i = 0; i < 4; i++) this.restoreWing(i);
+    this.zoneDmg.nose = this.zoneDmg.body = this.zoneDmg.tail = 0;
+    this.lastImpact = -99;
+    this.recompute();
+  }
+
+  restoreWing(i) {
+    this.wingHp[i] = CONFIG.damage.wingHp;
+    this.broken[i] = false;
+    if (this.hasWings) this.mesh.userData.setWingBroken(i, false);
+  }
+
+  // Einen fehlenden Flügel wieder anbauen; gibt den Index oder −1 zurück
+  repairOne() {
+    const i = this.broken.indexOf(true);
+    if (i < 0) return -1;
+    this.restoreWing(i);
+    this.recompute();
+    return i;
+  }
+
+  breakWing(i) {
+    if (!this.hasWings || this.broken[i]) return false;
+    this.broken[i] = true;
+    this.wingHp[i] = 0;
+    this.mesh.userData.setWingBroken(i, true);
+    this.recompute();
+    return true;
+  }
+
+  // Folgen der fehlenden Teile: Höchsttempo, Zug zur beschädigten Seite, Wendigkeit
+  recompute() {
+    const D = CONFIG.damage;
+    let n = 0;
+    let side = 0;
+    const perSide = { 1: 0, '-1': 0 };
+    for (let i = 0; i < 4; i++) {
+      if (!this.broken[i]) continue;
+      n++;
+      side += WING_SIDE[i];
+      perSide[WING_SIDE[i]]++;
+    }
+    this.sideLost = perSide[1] >= 2 || perSide[-1] >= 2;
+    const tail = 1 - Math.min(0.25, this.zoneDmg.tail * 0.004);
+    this.speedMul = Math.max(0.3, 1 - D.speedPerWing * n) * (this.sideLost ? D.sideLostMul : 1) * tail;
+    this.controlMul = this.sideLost ? D.sideLostMul : 1;
+    // Fehlt rechts (side > 0), sinkt und gierrt der Jäger nach rechts: Roll/Gier negativ (positiv = links)
+    const boost = this.sideLost ? 1.8 : 1;
+    this.rollBias = -side * D.pullRoll * boost;
+    this.yawBias = this.rollBias * (D.pullYaw / D.pullRoll);
+    // Gleich viele links wie rechts: kein Seitenzug, aber Schubverlust
+  }
+
+  // Nächste Kanonen-Mündung ab idx, deren Flügel noch dran ist; −1 = keine Waffe mehr
+  pickMuzzle(idx) {
+    const wm = this.mesh.userData.wingMuzzle;
+    const total = this.mesh.userData.muzzles.length;
+    if (!wm) return idx % total;
+    for (let k = 0; k < total; k++) {
+      const j = (idx + k) % total;
+      if (!this.broken[wm[j]]) return j;
+    }
+    return -1;
+  }
+}
+
+const _zq = new THREE.Quaternion();
+const _zd = new THREE.Vector3();
+const _wp = new THREE.Vector3();
+const _wq = new THREE.Vector3();
+const _wd = new THREE.Vector3();
+const _wc = new THREE.Vector3();
+const _wn = new THREE.Vector3();
+
+// Trefferzone aus der Wandnormalen n (zeigt von der Wand weg): Richtung zur Wand in Schiffskoordinaten
+export function zoneFromNormal(ship, n) {
+  _zq.copy(ship.mesh.quaternion).invert();
+  _zd.copy(n).negate().applyQuaternion(_zq);
+  const dm = ship.dmg;
+  if (dm && dm.hasWings && Math.abs(_zd.x) > 0.55) {
+    const base = _zd.x > 0 ? 0 : 2;
+    const i = base + (_zd.y < 0 ? 1 : 0);
+    return dm.broken[i] ? (base + (_zd.y < 0 ? 0 : 1)) : i;
+  }
+  if (_zd.z < -0.45) return 'nose';
+  if (_zd.z > 0.45) return 'tail';
+  return 'body';
+}
+
+// Flügel gegen Wände/Rümpfe prüfen (die Kugel des Jägers ist kleiner als die Spannweite). Nur spürbare Stöße
+// (senkrechte Geschwindigkeit ≥ minImpact) zählen und schieben den Jäger zurück; sanftes Streifen bleibt folgenlos.
+export function wingContacts(ship, game, vel) {
+  const dm = ship.dmg;
+  if (!dm || !dm.hasWings) return false;
+  const ud = ship.mesh.userData;
+  const min = CONFIG.damage.minImpact;
+  let fresh = false;
+  for (const h of game.hulls) {
+    if (!h.near(ship.pos, 12)) continue;
+    if (!fresh) {
+      ship.mesh.updateMatrixWorld(true);
+      fresh = true;
+    }
+    // der tiefste Kontakt aller Flügel entscheidet, welcher Flügel getroffen wird
+    let best = -1;
+    let bestDepth = 0;
+    let bestImpact = 0;
+    for (let i = 0; i < 4; i++) {
+      if (dm.broken[i]) continue;
+      const pv = ud.wingPivots[i];
+      for (const s of ud.wingSamples[i]) {
+        _wp.copy(s);
+        pv.localToWorld(_wp);
+        _wq.copy(_wp);
+        const n = h.pushOut(_wq, 0.5);
+        if (!n) continue;
+        const impact = Math.max(0, -vel.dot(n));
+        if (impact < min) continue;
+        const depth = _wq.distanceTo(_wp);
+        if (depth > bestDepth) {
+          bestDepth = depth;
+          best = i;
+          bestImpact = impact;
+          _wd.subVectors(_wq, _wp);
+          _wc.copy(_wp);
+          _wn.copy(n);
+        }
+      }
+    }
+    if (best >= 0 && game.jetImpact(ship, best, bestImpact, _wc.clone(), _wn.clone())) {
+      ship.pos.add(_wd);
+      ship.speed *= 0.55;
+      return true;
+    }
+  }
+  return false;
+}
+
 // ---------- Statischer Rumpf aus Quadern (Träger, Zerstörer, Station) ----------
 const GRID_MARGIN = 20;
 const EMPTY = [];
@@ -169,6 +333,8 @@ export class Player {
     this.radius = CONFIG.player.radius;
     this.vel = new THREE.Vector3();
     this.angVel = new THREE.Vector3();
+    this.dmg = new JetDamage(this.mesh);
+    this.groundHit = 0;
     this.lives = CONFIG.player.lives;
     this.score = 0;
     this.reset();
@@ -223,6 +389,8 @@ export class Player {
     this.onGround = false;
     this.groundY = null;
     this.lastDamage = -99;
+    this.groundHit = 0;
+    if (this.dmg) this.dmg.repair();
     this.target = null;
     this.vel.set(0, 0, 0);
     this.angVel.set(0, 0, 0);
@@ -373,10 +541,16 @@ export class Player {
       this.drifting = false;
     }
     // Wendigkeit hängt vom Tempo ab: im Kurvenbereich (mittlerer Schub) am engsten
-    const man = this.drifting ? D.turnMul : this.maneuver();
+    const dm = this.dmg;
+    const man = (this.drifting ? D.turnMul : this.maneuver()) * dm.controlMul;
     let tPitch = input.axis('pitchUp', 'pitchDown') * P.pitchRate * sens * inv * man;
     let tYaw = input.axis('yawLeft', 'yawRight') * P.yawRate * sens * man;
     let tRoll = input.axis('rollLeft', 'rollRight') * P.rollRate * sens;
+    // Fehlende Flügel: der Jäger zieht und rollt zur beschädigten Seite (steuerbar gegenzulenken)
+    if (dm.count > 0 && !this.onGround) {
+      tRoll += dm.rollBias;
+      tYaw += dm.yawBias;
+    }
     const G = CONFIG.taxi;
     if (this.onGround) {
       // Auf dem Fahrwerk: nur lenken (Bugrad), kein Rollen; Nase hoch erst ab Abhebegeschwindigkeit
@@ -403,7 +577,7 @@ export class Player {
     this.throttle += input.axis('throttleUp', 'throttleDown') * 0.7 * dt;
     if (braking && !this.drifting) this.throttle -= 1.2 * dt;
     this.throttle = Math.max(0, Math.min(1, this.throttle));
-    let target = this.throttle * P.maxSpeed * em;
+    let target = this.throttle * P.maxSpeed * em * dm.speedMul;
     this.boosting = false;
     if (this.drifting) {
       // Im Drift gleitet der Jäger mit leicht sinkendem Tempo weiter
@@ -411,7 +585,7 @@ export class Player {
       this.speed = Math.max(0, this.speed - D.decel * dt);
     } else {
       if (input.value('boost') > 0.3 && this.boost > 0) {
-        target = P.boostSpeed * em;
+        target = P.boostSpeed * em * dm.speedMul;
         this.boosting = true;
         this.boost = Math.max(0, this.boost - P.boostDrain * dt);
       } else {
@@ -458,13 +632,17 @@ export class Player {
     if (this.groundY !== null && this.mesh.position.y < this.groundY) {
       // Hallenboden: nicht tiefer als das Fahrwerk; langsam aufgesetzt → wieder rollen
       this.mesh.position.y = this.groundY;
-      if (this.vel.y < 0) this.vel.y = 0;
+      if (this.vel.y < 0) {
+        this.groundHit = Math.max(this.groundHit, -this.vel.y);
+        this.vel.y = 0;
+      }
       if (!this.onGround && this.speed < G.liftoffSpeed) this.onGround = true;
     }
     // Hallendecke: von unten fest begrenzt (kein Steigflug ins Tor-Oberteil); wer hoch durchs Tor
     // hereinkommt, wird sanft abgesenkt statt zu springen
     const ceilY = this.groundY !== null ? this.groundY + G.ceiling + 3 : Infinity;
     if (this.mesh.position.y > ceilY) {
+      if (this.vel.y > 0) this.groundHit = Math.max(this.groundHit, this.vel.y);
       this.mesh.position.y = yPrev <= ceilY + 0.01 ? ceilY : Math.max(ceilY, Math.min(yPrev, this.mesh.position.y) - 14 * dt);
     }
     if (this.groundY === null) this.onGround = false;
@@ -543,6 +721,7 @@ export class AIShip {
     this.fireCd = 1 + Math.random();
     this.skill = 0.75 + Math.random() * 0.4;
     this.lastHit = -99;
+    this.dmg = new JetDamage(mesh);
   }
 
   get pos() {
@@ -695,21 +874,25 @@ export class AIShip {
 
   // Bewegen und Ausrichten mit Querneigung in die Kurve
   move(desired, speedTarget, dt, game, rateMul = 1) {
-    this.steer(desired, this.turnRate * rateMul, dt);
+    const dm = this.dmg;
+    this.steer(desired, this.turnRate * rateMul * dm.controlMul, dt);
+    // Fehlende Flügel: weniger Höchsttempo, Zug zur beschädigten Seite (links = UP × Blickrichtung)
+    if (dm.count > 0) {
+      speedTarget *= dm.speedMul;
+      _ai1.crossVectors(UP, this.fwd);
+      this.fwd.addScaledVector(_ai1, dm.yawBias * dt * 3).normalize();
+    }
     this.speed += (speedTarget - this.speed) * Math.min(1, 1.2 * dt);
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.pos.addScaledVector(this.vel, dt);
     const bumping = this.mode !== 'launch' && this.mode !== 'launchWait' && this.mode !== 'docked';
+    if (bumping && wingContacts(this, game, this.vel)) this.vel.copy(this.fwd).multiplyScalar(this.speed);
     for (const h of game.hulls) {
       const n = h.pushOut(this.pos, this.radius);
       if (!n || !bumping) continue;
-      const impact = this.speed;
+      const impact = Math.max(0, -this.vel.dot(n));
       this.speed *= 0.62;
-      if (impact > 10 && this.damage && (this._bumpAt || 0) + 0.4 < (game.time || 0)) {
-        this._bumpAt = game.time;
-        this.damage(Math.min(34, 8 + impact * 0.28), game);
-        game.effects.sparks(this.pos.clone(), 0xffc080, 14);
-      }
+      if (impact >= CONFIG.damage.minImpact && this.damage) game.jetImpact(this, zoneFromNormal(this, n), impact, _ai2.copy(this.pos).addScaledVector(n, -this.radius), n);
     }
     // Kurve → Hochachse zeigt zum Kurvenmittelpunkt (wie ein Flugzeug in der Schräglage)
     const turn = _ai1.subVectors(this.fwd, this.prevFwd).divideScalar(Math.max(dt, 1e-3));
@@ -726,7 +909,9 @@ export class AIShip {
   fireAt(game, dirTarget, pool, dmg, laserSpeed) {
     const ud = this.mesh.userData;
     const muzzles = ud.muzzles;
-    this.muzzleIdx = ((this.muzzleIdx || 0) + 1) % muzzles.length;
+    const mi = this.dmg.pickMuzzle(((this.muzzleIdx || 0) + 1) % muzzles.length);
+    if (mi < 0) return; // alle Kanonen-Flügel abgebrochen
+    this.muzzleIdx = mi;
     const muzzle = muzzles[this.muzzleIdx].clone().applyMatrix4(this.mesh.matrixWorld);
     _ai1.copy(dirTarget);
     const spread = 0.03 / this.skill;
@@ -942,6 +1127,7 @@ export class Wingman extends AIShip {
     this.launchDir = launchDir.clone();
     this.mesh.quaternion.setFromUnitVectors(FWD, dir);
     this.mode = 'docked';
+    this.dmg.repair();
     this.speed = 0;
     this.vel.set(0, 0, 0);
     if (this.mesh.userData.setFoil) {
@@ -1005,10 +1191,10 @@ export class Wingman extends AIShip {
       return nearestTo(leader.pos, 900, (e) => e.target === leader) || nearestTo(this.pos, 600, (e) => e.target === this);
     }
     if (this.order === 'defend' && game.station && game.station.alive) {
-      return nearestTo(game.station.center, 2200) || nearestTo(this.pos, 1200);
+      return nearestTo(game.station.center, game.station.hull.radius + 1400) || nearestTo(this.pos, 1200);
     }
     // Frei angreifen: Angreifer der Station und Verfolger des Anführers zuerst, sonst nächster Gegner
-    const threatToStation = game.station && game.station.alive ? nearestTo(game.station.center, 1100) : null;
+    const threatToStation = game.station && game.station.alive ? nearestTo(game.station.center, game.station.hull.radius + 400) : null; // Stationsgröße (×3) eingerechnet
     const threatToLeader = leader && leader.alive ? nearestTo(leader.pos, 700, (e) => e.target === leader) : null;
     // Gegner in unmittelbarer Nähe zuerst (nicht quer über das Schlachtfeld jagen)
     const close = nearestTo(this.pos, 900);
@@ -1113,10 +1299,10 @@ export class Wingman extends AIShip {
       if (leader.boosting) speed = Math.max(speed, leader.speed);
     } else {
       // Kein Anführer: Station oder Heimatträger umkreisen
-      const c = game.station && game.station.alive ? game.station.center : (this.home || game.carrier).center;
-      _v3.subVectors(c, this.pos);
+      const st = game.station && game.station.alive ? game.station : this.home || game.carrier;
+      _v3.subVectors(st.center, this.pos);
       desired.copy(_v3).normalize();
-      if (_v3.length() < 900) desired.cross(UP).normalize();
+      if (_v3.length() < Math.max(900, st.hull.radius + 300)) desired.cross(UP).normalize();
     }
     this.avoid(desired, game, null, game.wingmen);
     // Nicht zu dicht an den Spieler

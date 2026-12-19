@@ -14,7 +14,7 @@ import { maskSun } from './models/fighter.js';
 import { buildDestroyer } from './models/destroyer.js';
 import { buildStation } from './models/station.js';
 import { Particles, LaserPool, Debris, Dust, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
-import { Player, EnemyFighter, Wingman, Station, Cruiser, Carrier, Missile, Wreck, segmentSphere, hullAimPoint } from './entities.js';
+import { Player, EnemyFighter, Wingman, Station, Cruiser, Carrier, Missile, Wreck, segmentSphere, hullAimPoint, wingContacts, zoneFromNormal, WING_NAMES } from './entities.js';
 import { PlanetView, atmoAltitude, downDir } from './planet.js';
 import { Radio } from './radio.js';
 
@@ -22,6 +22,7 @@ const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
+const _e1 = new THREE.Euler();
 
 const ARENA_RADIUS = CONFIG.arenaRadius;
 
@@ -89,22 +90,19 @@ export class Game {
 
     this.effects = new Particles(this.scene);
     this.debris = new Debris(this.scene, this.effects);
+    this.wingPieces = [];
+    this.stumpTimer = 0;
     this.dust = new Dust(this.scene);
     this.playerLasers = new LaserPool(this.scene, 0x40e0ff, 160);
     this.wingLasers = new LaserPool(this.scene, 0x50d8ff, 200);
     this.enemyLasers = new LaserPool(this.scene, 0xff3020, 220);
     this.turretLasers = new LaserPool(this.scene, 0xff5a20, 120);
-    // Dicker als Jägerlaser, aber nicht mehr das alte 2,2-fache auf 18-cm-Bolzen.
-    for (const it of this.turretLasers.items) it.mesh.scale.set(1.15, 1.15, 1.2);
-    // Schwere Geschosse der Zerstörer-Hauptgeschütze: dick, mit Leuchthof, auch auf Kilometer sichtbar.
-    // Basis-Bolzen sind jetzt ~7× dicker; die Skala hält die alte Weltgröße (plus etwas mehr Leuchthof).
+    // Geschütztürme: etwa doppelt so dicke und etwas längere Strahlen wie die Jägerlaser (Improvements 5).
+    for (const it of this.turretLasers.items) it.mesh.scale.set(2.2, 2.2, 1.5);
+    // Schwere Geschosse der Zerstörer-Hauptgeschütze: dicke, lange Turbolaser-Strahlen, auf Kilometer sichtbar
+    // (Mindestbreite am Bildschirm im Shader), ohne runden Leuchtfleck.
     this.heavyShots = new LaserPool(this.scene, 0xff6a20, 60);
-    for (const it of this.heavyShots.items) {
-      it.mesh.scale.set(1.05, 1.05, 1.45);
-      const halo = glowSprite(0xff8a40, 70);
-      halo.material.toneMapped = false;
-      it.mesh.add(halo);
-    }
+    for (const it of this.heavyShots.items) it.mesh.scale.set(7, 7, 3.2);
     this.radio = new Radio(settings, audio, hud);
 
     this.player = new Player(this.scene);
@@ -166,6 +164,7 @@ export class Game {
       c.removeBow();
     }
     this.debris.clear();
+    this.clearWingPieces();
     this.dust.clear();
     for (const f of this.fighters) f.dispose();
     for (const w of this.wingmen) w.dispose();
@@ -213,6 +212,7 @@ export class Game {
     // Raumstation, die verteidigt werden muss (zwischen Träger und Feind)
     const sg = buildStation();
     sg.position.set(...CONFIG.station.position);
+    scaleShip(sg, CONFIG.scale.station);
     this.station = new Station(this.scene, sg);
     this.hulls.push(this.station.hull);
 
@@ -347,7 +347,7 @@ export class Game {
     this.endTimer = 0;
     this.pendingEnd = null;
     this.time = 0;
-    this.hud.message('Staffel Blue: Gib Schub (' + this.hud.bindingHint('throttleUp') + ') – du fliegst durch den Startkorridor und aus der seitlichen Bucht. Das Kraftfeld öffnet sich, deine 4 Flügelmänner folgen.', 7);
+    this.hud.message('Staffel Blue: Gib Schub (' + this.hud.bindingHint('throttleUp') + ') – du fliegst durch die Halle, den Startkorridor und das Kraftfeld in der seitlichen Bucht ins All, deine 4 Flügelmänner folgen. Vorsicht: Anstoßen beschädigt den Jäger, schnell angestoßene Flügel brechen ab.', 7);
     this.hud.message('Feindliche Zerstörer werden aus dem Subraum erwartet: Schütze Träger und Raumstation und vernichte Zerstörer und Jäger!', 8);
     this.radio.say('Bastion Control', 'Blue Squadron, this is Bastion Control. You are cleared for launch. Enemy destroyers are expected out of subspace any moment.', { prio: 2, cls: 'control', mood: 'control' });
   }
@@ -437,6 +437,14 @@ export class Game {
       p.laserCd = 0.3;
       return;
     }
+    const mi = p.dmg.pickMuzzle(p.muzzleIdx);
+    if (mi < 0) {
+      this.audio.denied();
+      this.hud.message('Alle Kanonen-Flügel abgebrochen – keine Laser mehr!', 1.5, 'warn', 'noGuns');
+      p.laserCd = 0.4;
+      return;
+    }
+    p.muzzleIdx = mi;
     p.laserCd = 1 / L.fireRate;
     p.heat += L.heatPerShot;
     if (p.heat >= 100) {
@@ -1209,6 +1217,150 @@ export class Game {
     this.radio.say(w ? w.name : this.controlName(), ["Whoa! Look at that! She's breaking apart!", 'Woohoo! She just broke in half! What a sight!'], { prio: 2, cls: w ? 'friend' : 'control', mood: 'cheer' });
   }
 
+  // ---------- Schadensmodell der Jäger (Spieler, Flügelmänner, Feinde) ----------
+  // zone: 0–3 Flügelviertel, 'nose' | 'body' | 'tail'; impact: Aufprallgeschwindigkeit in m/s senkrecht zur Fläche
+  jetImpact(ship, zone, impact, point, normal = null) {
+    const D = CONFIG.damage;
+    const dm = ship.dmg;
+    if (!dm || !ship.alive || impact < D.minImpact || dm.lastImpact + D.cooldown > this.time) return false;
+    if (ship.mode === 'docked') return false;
+    dm.lastImpact = this.time;
+    const over = impact - D.minImpact;
+    let hull = Math.min(D.hullMax, over * D.hullPerSpeed);
+    let breaks = false;
+    if (typeof zone === 'number') {
+      dm.wingHp[zone] -= over * D.wingPerSpeed;
+      hull *= D.wingSpill;
+      breaks = dm.hasWings && !dm.broken[zone] && (impact >= D.wingBreakSpeed || dm.wingHp[zone] <= 0);
+    } else {
+      dm.zoneDmg[zone] += hull;
+      if (zone === 'tail') dm.recompute();
+    }
+    this.effects.sparks(point.clone(), 0xffd080, 10 + Math.min(20, Math.round(over)));
+    const isPlayer = ship === this.player;
+    if (isPlayer) {
+      this.structDamagePlayer(hull);
+    } else if (ship.damage) {
+      ship.damage(ship.team === 'enemy' ? Math.min(34, hull) : hull, this);
+    }
+    if (ship.alive !== false && breaks) this.breakWing(ship, zone, point, normal);
+    return true;
+  }
+
+  // Strukturschaden durch Stöße: im eigenen Hangar direkt auf den Rumpf (der Schild ist dort ohnehin aus)
+  structDamagePlayer(n) {
+    const p = this.player;
+    if (!p.alive || n <= 0) return;
+    if (!this.playerInOwnHangar) {
+      this.damagePlayer(n, p.pos);
+      return;
+    }
+    p.lastDamage = this.time;
+    this.hud.flashDamage();
+    this.audio.hit(false);
+    p.hull -= n;
+    if (p.hull <= 0) this.killPlayer('Im Hangar zerschellt');
+  }
+
+  // Ein Flügelviertel bricht ab: Trümmerteil, Explosion, Meldung, Folgen (Kanone, Triebwerk, Zug) über ship.dmg
+  breakWing(ship, i, point, normal = null) {
+    const dm = ship.dmg;
+    if (!dm || !dm.hasWings || dm.broken[i]) return;
+    const D = CONFIG.damage;
+    ship.mesh.updateMatrixWorld(true);
+    this.spawnWingPiece(ship, i, normal);
+    dm.breakWing(i);
+    const at = point.clone();
+    this.effects.explosion(at, 0.55);
+    this.effects.sparks(at, 0xffe0a0, 30);
+    this.debris.spawn(at, ship.vel || null, 3, 0.6, 1.6, 30);
+    this.audio.explosion(0.9, at.distanceTo(this.camera.position) * 0.5);
+    const isPlayer = ship === this.player;
+    if (isPlayer) {
+      this.hud.message(WING_NAMES[i] + ' abgebrochen!', 3.2, 'alert');
+      const w = this.bluePilot(ship.pos);
+      this.radio.say(w ? w.name : this.controlName(), ['Blue 1, you just lost a wing! Easy on the stick!', 'Lead, your wing is gone! You are pulling to one side!'], { prio: 3, key: 'wingLost', cooldown: 6, cls: w ? 'friend' : 'control', mood: 'urgent' });
+    } else {
+      this.hud.message(ship.name + ': ' + WING_NAMES[i] + ' abgebrochen!', 2.6, 'warn');
+      this.radio.say(ship.name, ["I lost a wing! She's pulling hard!", 'My wing is gone! I can barely hold her!'], { prio: 2, key: 'wingLost' + ship.name, cooldown: 12, mood: 'panic' });
+    }
+    if (dm.count >= D.destroyAt) {
+      if (isPlayer) this.killPlayer('Tragflächen abgerissen');
+      else {
+        ship.hull = 0;
+        ship.hp = 0;
+        ship.alive = false;
+        if (this.onWingmanDestroyed) this.onWingmanDestroyed(ship);
+      }
+    }
+  }
+
+  spawnWingPiece(ship, i, normal = null) {
+    const pv = ship.mesh.userData.wingPivots[i];
+    const holder = new THREE.Group();
+    holder.position.copy(ship.mesh.position);
+    holder.quaternion.copy(ship.mesh.quaternion);
+    holder.scale.copy(ship.mesh.scale);
+    const part = pv.clone(true);
+    part.visible = true;
+    if (part.children[2]) part.children[2].visible = false; // Abgasstrahl
+    holder.add(part);
+    this.scene.add(holder);
+    const side = pv.position.x > 0 ? 1 : -1;
+    const out = new THREE.Vector3(side, 0, 0).applyQuaternion(ship.mesh.quaternion);
+    if (normal && out.dot(normal) < 0) out.addScaledVector(normal, -out.dot(normal)).addScaledVector(normal, 0.5);
+    const vel = ship.vel ? ship.vel.clone() : new THREE.Vector3();
+    // an der Wand zurückprallen statt hindurchzufliegen
+    if (normal) vel.addScaledVector(normal, -1.35 * vel.dot(normal));
+    vel.multiplyScalar(0.7).addScaledVector(out, 9 + Math.random() * 6);
+    vel.y += (pv.position.y > 0 ? 1 : -1) * (3 + Math.random() * 4);
+    const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4).add(new THREE.Vector3(0, 0, -side * 2));
+    this.wingPieces.push({ obj: holder, vel, spin, life: 9, smoke: 0 });
+  }
+
+  updateWingPieces(dt) {
+    for (let k = this.wingPieces.length - 1; k >= 0; k--) {
+      const w = this.wingPieces[k];
+      w.life -= dt;
+      w.obj.position.addScaledVector(w.vel, dt);
+      w.vel.multiplyScalar(Math.max(0, 1 - 0.12 * dt));
+      _q1.setFromEuler(_e1.set(w.spin.x * dt, w.spin.y * dt, w.spin.z * dt));
+      w.obj.quaternion.multiply(_q1);
+      w.smoke -= dt;
+      if (w.smoke <= 0 && w.life > 1) {
+        w.smoke = 0.05;
+        this.effects.trail(w.obj.position, Math.random() < 0.4 ? 0xff9a40 : 0x6a6a70, 0.7);
+      }
+      if (w.life < 1) w.obj.scale.setScalar(Math.max(0.01, w.life));
+      if (w.life <= 0) {
+        this.scene.remove(w.obj);
+        this.wingPieces.splice(k, 1);
+      }
+    }
+    // Rauch/Funken an den Stümpfen beschädigter Jäger (Spieler und Flügelmänner)
+    this.stumpTimer -= dt;
+    if (this.stumpTimer <= 0) {
+      this.stumpTimer = 0.09;
+      const ships = [this.player, ...this.wingmen];
+      for (const s of ships) {
+        if (!s.alive || !s.dmg || s.dmg.count === 0 || s.mode === 'docked') continue;
+        const pivs = s.mesh.userData.wingPivots;
+        for (let i = 0; i < 4; i++) {
+          if (!s.dmg.broken[i]) continue;
+          _v2.copy(pivs[i].position);
+          s.mesh.localToWorld(_v2);
+          this.effects.trail(_v2, Math.random() < 0.3 ? 0xff9a40 : 0x707078, 0.6);
+          if (Math.random() < 0.12) this.effects.sparks(_v2.clone(), 0xffd080, 3);
+        }
+      }
+    }
+  }
+
+  clearWingPieces() {
+    for (const w of this.wingPieces) this.scene.remove(w.obj);
+    this.wingPieces.length = 0;
+  }
+
   // from: Weltposition, aus der der Treffer kommt (für die Schildhälfte vorn/hinten); ohne Angabe trifft er beide
   damagePlayer(n, from = null) {
     const p = this.player;
@@ -1286,19 +1438,26 @@ export class Game {
       // der Jäger rollt bzw. fliegt knapp über dem Boden und darf nicht an der Schwelle hängen bleiben)
       const low = this.playerInOwnHangar || this.carriers.some((k) => k.alive && k.nearDoor(p.pos));
       const pr = low ? Math.min(p.radius, 2.6) : p.radius;
+      // Schadensmodell: Flügel gegen Wände, danach die Rumpfkugel (Zone aus der Wandnormalen); Aufprall = Tempo
+      // senkrecht zur Fläche, sanftes Rollen/Streifen bleibt unter der Schwelle
+      p.mesh.updateMatrixWorld();
+      wingContacts(p, this, p.vel);
       for (const h of this.hulls) {
         const n = h.pushOut(p.pos, pr);
         if (n) {
           const impact = Math.max(0, -p.vel.dot(n));
-          if (impact > 8 && !this.playerInOwnHangar && (p._hullBump || 0) + 0.35 < this.time) {
-            p._hullBump = this.time;
-            this.damagePlayer(Math.min(48, 6 + impact * 0.42), p.pos);
-            this.effects.sparks(p.pos.clone(), 0xffd080, 20);
-          } else if (impact > 12) {
-            this.effects.sparks(p.pos.clone(), 0xffd080, 8);
+          if (impact >= CONFIG.damage.minImpact) {
+            this.jetImpact(p, zoneFromNormal(p, n), impact, _v1.copy(p.pos).addScaledVector(n, -pr), n);
+          } else if (impact > 5) {
+            this.effects.sparks(p.pos.clone(), 0xffd080, 4);
           }
           if (impact > 4) p.speed *= 0.55;
         }
+      }
+      // Hallenboden/-decke: hartes Aufsetzen oder Anstoßen
+      if (p.groundHit > 0) {
+        if (p.groundHit >= CONFIG.damage.floorImpact) this.jetImpact(p, 'body', p.groundHit, p.pos.clone());
+        p.groundHit = 0;
       }
       // Spielfeldgrenze
       const r = p.pos.length();
@@ -1443,6 +1602,7 @@ export class Game {
     this.radio.update(dt);
     this.effects.update(dt);
     this.debris.update(dt);
+    this.updateWingPieces(dt);
     this.dust.update(dt);
     this.updateCamera(dt);
 
@@ -1541,7 +1701,22 @@ export class Game {
     }
     p.shield = p.maxShield;
     if (p.countermeasures < CONFIG.countermeasure.max) p.countermeasures = CONFIG.countermeasure.max;
-    p.hull = Math.min(CONFIG.player.hullMax, p.hull + 30 * dt);
+    // Reparatur erst nach kurzer Ruhe nach dem letzten Stoß: Rumpf und fehlende Flügel (einer nach dem anderen)
+    const D = CONFIG.damage;
+    if (this.time - p.dmg.lastImpact > D.repairDelay && p.speed < 6) {
+      p.hull = Math.min(CONFIG.player.hullMax, p.hull + 30 * dt);
+      if (p.dmg.count > 0) {
+        p.dmg.repairTimer -= dt;
+        if (p.dmg.repairTimer <= 0) {
+          const i = p.dmg.repairOne();
+          p.dmg.repairTimer = D.repairStep;
+          if (i >= 0) {
+            this.hud.message(WING_NAMES[i] + ' angebaut' + (p.dmg.count ? '' : ' – Jäger vollständig repariert'), 2.2, 'good');
+            this.audio.refill();
+          }
+        }
+      } else p.dmg.zoneDmg.nose = p.dmg.zoneDmg.body = p.dmg.zoneDmg.tail = 0;
+    }
     p.heat = Math.max(0, p.heat - 60 * dt);
   }
 

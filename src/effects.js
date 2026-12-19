@@ -337,64 +337,94 @@ export class Debris {
 }
 
 // ---------- Laserbolzen (Pool) ----------
-// Dicke, weithin lesbare Bolzen (Vorbild: die fetten Schüsse in Star Wars: Squadrons).
-// Von hinten (eigene Schüsse) zählt der leuchtende Querschnitt, von der Seite die Länge.
-// Jäger nutzen Skala 1. Geschütztürme und Zerstörer-Hauptgeschütze skalieren das Mesh.
+// Lange, dünne Strahlen wie in Star Wars: Squadrons (Improvements 5): weiß glühender Kern, farbiger Mantel und ein
+// weicher Leuchthof, an beiden Enden spitz zulaufend – keine runden Leuchtflecken mehr. Ein Jägerbolzen ist ~18 m lang
+// und im Kern nur ~0,3 m dick. Damit er auf Entfernung nicht unter ein Pixel schrumpft, verbreitert der Vertex-Shader
+// den Querschnitt mit dem Abstand auf eine Mindestbreite am Bildschirm (und dunkelt ihn dafür ab).
+// Geschütztürme und Zerstörer-Hauptgeschütze skalieren das Mesh (dicker und länger).
+const BOLT_VERT = /* glsl */ `
+  uniform float halfLen, minPix;
+  varying float vFade, vEdge;
+  void main() {
+    // Achse entlang Z (Bolzen fliegt nach −Z). Spitz zulaufende Enden: Radius über die Länge abrunden.
+    float t = clamp(abs(position.z) / halfLen, 0.0, 1.0);
+    float taper = sqrt(max(0.0, 1.0 - pow(t, 6.0)));
+    vec3 p = vec3(position.xy * taper, position.z);
+    vec4 axis = modelViewMatrix * vec4(0.0, 0.0, position.z, 1.0);
+    float dist = max(1.0, -axis.z);
+    // Weltradius dieser Schicht (Mesh-Skalierung eingerechnet) und Mindestradius für ~minPix Pixel
+    float r = length(position.xy) * length(modelMatrix[0].xyz);
+    float minR = dist * minPix * 2.0 / (projectionMatrix[1][1] * 720.0);
+    float grow = r > 0.0 ? max(1.0, minR / r) : 1.0;
+    p.xy *= grow;
+    vFade = 1.0 / grow;
+    // Kante: Normale gegen Blickrichtung (Mitte hell, Rand weich)
+    vec3 nV = normalize(normalMatrix * vec3(normal.xy, 0.0));
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vec3 vd = normalize(-mv.xyz);
+    // Von der Seite zählt die Radialnormale, genau von hinten/vorn (eigene Schüsse) die Achse: dann bleibt der Querschnitt hell
+    vec3 aV = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));
+    vEdge = max(abs(dot(nV, vd)), pow(abs(dot(aV, vd)), 3.0));
+    vEdge *= taper;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const BOLT_FRAG = /* glsl */ `
+  uniform vec3 color;
+  uniform float opacity, softness;
+  varying float vFade, vEdge;
+  void main() {
+    float a = pow(vEdge, softness) * opacity * mix(1.0, vFade, 0.65);
+    gl_FragColor = vec4(color * a, 1.0);
+  }
+`;
+function boltMaterial(color, opacity, softness, halfLen, minPix) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      color: { value: color },
+      opacity: { value: opacity },
+      softness: { value: softness },
+      halfLen: { value: halfLen },
+      minPix: { value: minPix },
+    },
+    vertexShader: BOLT_VERT,
+    fragmentShader: BOLT_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+}
+function boltGeometry(r, len) {
+  const geo = new THREE.CylinderGeometry(r, r, len, 12, 8, true);
+  geo.rotateX(Math.PI / 2);
+  return geo;
+}
+
+export const BOLT = { coreR: 0.14, bodyR: 0.32, glowR: 0.95, coreLen: 16, bodyLen: 18, glowLen: 21 };
+
 export class LaserPool {
   constructor(scene, color, max = 300) {
     this.items = [];
-    const geo = new THREE.CylinderGeometry(2.6, 2.6, 34, 12);
-    geo.rotateX(Math.PI / 2);
-    const coreGeo = new THREE.CylinderGeometry(1.05, 1.05, 30, 8);
-    coreGeo.rotateX(Math.PI / 2);
-    const haloGeo = new THREE.CylinderGeometry(5.2, 4.2, 40, 12);
-    haloGeo.rotateX(Math.PI / 2);
-    const faceGeo = new THREE.PlaneGeometry(16, 16);
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(4, 4, 4),
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const haloMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.4,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const faceMat = new THREE.MeshBasicMaterial({
-      map: glowTexture(),
-      color,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
+    const c = new THREE.Color(color);
+    // Kern fast weiß (leicht getönt), Mantel in Laserfarbe über der Bloom-Schwelle, Hof schwach
+    const coreCol = c.clone().lerp(new THREE.Color(1, 1, 1), 0.75).multiplyScalar(3.2);
+    const bodyCol = c.clone().multiplyScalar(2.4);
+    const glowCol = c.clone().multiplyScalar(0.9);
+    const coreGeo = boltGeometry(BOLT.coreR, BOLT.coreLen);
+    const bodyGeo = boltGeometry(BOLT.bodyR, BOLT.bodyLen);
+    const glowGeo = boltGeometry(BOLT.glowR, BOLT.glowLen);
+    const coreMat = boltMaterial(coreCol, 1.0, 0.6, BOLT.coreLen / 2, 0.9);
+    const bodyMat = boltMaterial(bodyCol, 0.95, 1.2, BOLT.bodyLen / 2, 1.6);
+    const glowMat = boltMaterial(glowCol, 0.35, 2.2, BOLT.glowLen / 2, 4.0);
     for (let i = 0; i < max; i++) {
-      const m = new THREE.Mesh(geo, mat);
-      m.add(new THREE.Mesh(haloGeo, haloMat));
+      const m = new THREE.Mesh(bodyGeo, bodyMat);
+      m.add(new THREE.Mesh(glowGeo, glowMat));
       m.add(new THREE.Mesh(coreGeo, coreMat));
-      const face = new THREE.Mesh(faceGeo, faceMat);
-      m.add(face);
-      const glow = glowSprite(color, 18);
-      glow.material.toneMapped = false;
-      glow.material.opacity = 0.85;
-      m.add(glow);
+      for (const ch of [m, ...m.children]) ch.renderOrder = 3;
       m.visible = false;
       m.frustumCulled = false;
+      for (const ch of m.children) ch.frustumCulled = false;
       scene.add(m);
       this.items.push({ mesh: m, vel: new THREE.Vector3(), prev: new THREE.Vector3(), life: 0, damage: 0, active: false, owner: null });
     }

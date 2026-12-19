@@ -109,6 +109,26 @@ export const CONFIG = {
     radius: 4.5,
     callsigns: ['Blue 2', 'Blue 3', 'Blue 4', 'Blue 5'],
   },
+  // Schadensmodell der Jäger: Stöße (Wand, Boden, Rumpf) nach Aufprallgeschwindigkeit senkrecht zur Fläche,
+  // Trefferzonen (vier Flügelviertel, Nase/Rumpf, Heck) mit eigener Struktur; Flügel brechen ab
+  damage: {
+    minImpact: 7, // m/s: darunter (Aufsetzen, Streifen, Rollen) kein Schaden
+    hullPerSpeed: 1.3, // Rumpfschaden je m/s über minImpact
+    hullMax: 48, // höchster Rumpfschaden eines einzelnen Stoßes
+    wingBreakSpeed: 35, // m/s: ab dieser Aufprallgeschwindigkeit bricht ein angestoßener Flügel sofort ab
+    wingHp: 45, // Struktur je Flügelviertel
+    wingPerSpeed: 1.8, // Strukturschaden am Flügel je m/s über minImpact
+    wingSpill: 0.3, // Anteil des Flügelschadens, der zusätzlich den Rumpf trifft
+    floorImpact: 14, // m/s Sinkgeschwindigkeit, ab der Hallenboden/Decke Schaden machen
+    cooldown: 0.35, // s zwischen zwei Stößen
+    speedPerWing: 0.13, // Höchsttempo-Verlust je fehlendem Flügel (Triebwerk fehlt)
+    pullRoll: 0.42, // rad/s Rollmoment zur beschädigten Seite je fehlendem Flügel (steuerbar)
+    pullYaw: 0.1, // rad/s Gierzug zur beschädigten Seite je fehlendem Flügel
+    sideLostMul: 0.45, // Wendigkeit und Tempo, wenn beide Flügel einer Seite fehlen (Trudeln)
+    destroyAt: 3, // so viele fehlende Flügel zerstören den Jäger
+    repairDelay: 2.5, // s Ruhe im Hangar nach dem letzten Stoß, bevor repariert wird
+    repairStep: 1.2, // s je wiederhergestelltem Flügel im Hangar
+  },
   // Start aus dem Hangar wie in templates/Jet_Starting.mp4: Jäger stehen auf dem Fahrwerk, rollen mit Schub an
   // und heben ab; das Kraftfeld am Ausgang schaltet ab, sobald ein eigener Jäger startet oder anfliegt.
   taxi: {
@@ -153,12 +173,13 @@ export const CONFIG = {
   station: {
     hp: 6000,
     laserMul: 2, // Treffer feindlicher Laser auf die Station zählen doppelt
-    position: [-1300, -260, -1500],
+    position: [-1800, -300, -2000], // weiter draußen, weil ×3 größer (Ø ~1,7 km): Abstand zu Bastion bleibt
   },
-  // Maßstab: 1 Einheit = 1 m. Jäger ~12,5 m, Träger ~950 m, Zerstörer ~2,6 km, Station ~700 m.
+  // Maßstab: 1 Einheit = 1 m. Jäger ~12,5 m, Träger ~950 m, Zerstörer ~2,6 km, Station ~1,7 km Ø (Ring 144 m hoch).
   scale: {
     cruiser: 4.0, // Zerstörer-Modell (~600 Einheiten lang) × 4
     carrier: 1.6, // Modell (~520 Einheiten lang) × 1,6
+    station: 3.0, // Stationsmodell (Ø ~560 Einheiten, Ring 48 hoch) × 3 (Improvements 5: Station war neben den Schiffen zu klein)
   },
   // Planet unter dem Gefechtsfeld (Erdmaße)
   planet: {

@@ -9,7 +9,7 @@ import {
   rng, glowMaterial, glowSprite, SE_SEG, seColliders, subtractBox,
 } from '../models.js';
 import { CONFIG } from '../config.js';
-import { buildHangar, forceFieldMaterial, HALL as HANGAR } from './hangar.js';
+import { buildHangar, forceFieldMaterial, HALL as HANGAR, HALL_MAIN, CORRIDOR } from './hangar.js';
 import { GEAR_HEIGHT } from './fighter.js';
 
 // Rumpfflächen, die durch die Hangarhalle laufen, werden dort im Shader ausgespart (die Schalen sind
@@ -21,7 +21,8 @@ function clipHall(mat, extra = []) {
   const f = (v) => v.toFixed(2);
   const vec = (a) => `vec3(${f(a[0])}, ${f(a[1])}, ${f(a[2])})`;
   // Ausgesparte Quader: Korridor plus der Innenraum jeder geschlossenen Flankenbucht (sonst bleibt die Außenhaut davor)
-  const boxes = [[[HANGAR.x0 + m, HANGAR.y0 + m, HANGAR.z0 + m], [HANGAR.x1 - m, HANGAR.y1 - m, HANGAR.z1 - m]], ...extra];
+  const hb = (h) => [[h.x0 + m, h.y0 + m, h.z0 + m], [h.x1 - m, h.y1 - m, h.z1 - m]];
+  const boxes = [hb(HALL_MAIN), hb(CORRIDOR), ...extra];
   const test = boxes.map(([lo, hi]) => `(all(greaterThan(vHallPos, ${vec(lo)})) && all(lessThan(vHallPos, ${vec(hi)})))`).join(' || ');
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
@@ -853,7 +854,7 @@ export function buildCarrier() {
 
   const colliders = [];
   const col = (a, b) => colliders.push({ min: new THREE.Vector3(...a), max: new THREE.Vector3(...b) });
-  // Startkorridor (quer, Austritt Steuerbord) und die Öffnung durch die Flanke
+  // Startbereich: Halle und Korridor (quer, Austritt Steuerbord) und die Öffnung durch die Flanke
   const cavity = [[HANGAR.x0, HANGAR.y0, HANGAR.z0], [HANGAR.x1, HANGAR.y1, HANGAR.z1]];
   const hallCut = cavity;
   const doorCut = [[HANGAR.x0, HANGAR.y0 - 1, HANGAR.z0], [HANGAR.x1 + 8, HANGAR.y1 + 1, HANGAR.z1]];
@@ -1464,11 +1465,11 @@ export function buildCarrier() {
   const gy = HANGAR.y0 + (GEAR_HEIGHT + 8) / CONFIG.scale.carrier;
   const zc = (HANGAR.z0 + HANGAR.z1) / 2;
   const spawns = [
-    [-4, gy, zc],
-    [-18, gy, zc - 8],
-    [-18, gy, zc + 8],
-    [-32, gy, zc - 12],
-    [-32, gy, zc + 12],
+    [-20, gy, zc],
+    [-31, gy, zc - 6],
+    [-31, gy, zc + 6],
+    [-42, gy, zc - 9.5],
+    [-42, gy, zc + 9.5],
   ].map((p) => ({ pos: new THREE.Vector3(...p), dir: dir() }));
   g.userData.hangarFloor = HANGAR.y0;
   g.userData.forceField = hangar.userData.forceField;

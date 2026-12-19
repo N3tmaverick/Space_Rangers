@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { keyName, padName } from './input.js';
+import { WING_SHORT } from './entities.js';
 
 const $ = (id) => document.getElementById(id);
 const _v1 = new THREE.Vector3();
@@ -327,7 +328,7 @@ export class UI {
     let status = '';
     let statusCls = '';
     if (game.playerInOwnHangar && p.alive) {
-      status = 'HANGAR · ' + (game.playerHangar ? game.playerHangar.name : 'Träger').toUpperCase() + ' – Raketen & Rumpf werden aufgefüllt';
+      status = 'HANGAR · ' + (game.playerHangar ? game.playerHangar.name : 'Träger').toUpperCase() + (p.hull < CONFIG.player.hullMax && p.speed >= 6 ? ' – Raketen aufgefüllt · zum Reparieren anhalten' : ' – Raketen & Rumpf werden aufgefüllt');
       statusCls = 'good';
     } else if (game.enemyHangar) {
       status = 'FEINDLICHER HANGAR · Schilde, dann die Brücke!';
@@ -335,6 +336,12 @@ export class UI {
     } else if (p.missiles === 0) {
       status = 'RAKETEN LEER – zurück zum Hangar des Trägers';
       statusCls = 'warn';
+    }
+    // Schadensmodell: fehlende Flügelviertel anzeigen
+    if (p.alive && p.dmg && p.dmg.count > 0) {
+      const lost = WING_SHORT.filter((_, i) => p.dmg.broken[i]);
+      status = (status ? status + ' · ' : '') + 'FLÜGEL FEHLT: ' + lost.join(', ') + (p.dmg.sideLost ? ' – UNSTEUERBAR!' : '');
+      if (statusCls !== 'alert') statusCls = p.dmg.sideLost ? 'alert' : 'warn';
     }
     e.status.textContent = status;
     e.status.className = statusCls;
