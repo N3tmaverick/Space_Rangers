@@ -9,7 +9,7 @@ import {
   rng, glowMaterial, glowSprite, SE_SEG, seColliders, subtractBox,
 } from '../models.js';
 import { CONFIG } from '../config.js';
-import { buildHangar, forceFieldMaterial, HALL as HANGAR, HALL_MAIN, CORRIDOR } from './hangar.js';
+import { buildHangar, forceFieldMaterial, HALL as HANGAR, HALL_MAIN, CORRIDOR, BAY_OPEN } from './hangar.js';
 import { GEAR_HEIGHT } from './fighter.js';
 
 // Rumpfflächen, die durch die Hangarhalle laufen, werden dort im Shader ausgespart (die Schalen sind
@@ -22,7 +22,7 @@ function clipHall(mat, extra = []) {
   const vec = (a) => `vec3(${f(a[0])}, ${f(a[1])}, ${f(a[2])})`;
   // Ausgesparte Quader: Korridor plus der Innenraum jeder geschlossenen Flankenbucht (sonst bleibt die Außenhaut davor)
   const hb = (h) => [[h.x0 + m, h.y0 + m, h.z0 + m], [h.x1 - m, h.y1 - m, h.z1 - m]];
-  const boxes = [hb(HALL_MAIN), hb(CORRIDOR), ...extra];
+  const boxes = [hb(HALL_MAIN), hb(CORRIDOR), hb(BAY_OPEN), ...extra];
   const test = boxes.map(([lo, hi]) => `(all(greaterThan(vHallPos, ${vec(lo)})) && all(lessThan(vHallPos, ${vec(hi)})))`).join(' || ');
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
@@ -1458,6 +1458,8 @@ export function buildCarrier() {
     g.add(m);
   }
 
+  // Wände, Korridorhülle und geparkte Jäger der Halle (Improvements 5b)
+  for (const [a, b] of hangar.userData.colliders) col(a, b);
   g.userData.colliders = colliders;
   g.userData.hangar = { min: new THREE.Vector3(...cavity[0]), max: new THREE.Vector3(...cavity[1]) };
   // Start in der Halle auf dem Fahrwerk am Boden (Improvements 6), Nase zum Korridor (+X).

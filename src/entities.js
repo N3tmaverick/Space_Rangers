@@ -945,7 +945,7 @@ export class AIShip {
     _ai1.y += (Math.random() - 0.5) * spread;
     _ai1.z += (Math.random() - 0.5) * spread;
     _ai1.normalize();
-    const shot = pool.fire(muzzle, _ai1, laserSpeed, 1.5, dmg, this.team);
+    const shot = pool.fire(muzzle, _ai1, laserSpeed, 1.5, dmg, this.team, null, 1.6);
     shot.shooter = this;
     game.audio.laser(this.team === 'enemy', muzzle.distanceTo(game.camera.position));
   }
@@ -1784,7 +1784,18 @@ export class Cruiser {
           const prog = 1 - this.dieTimer / this.dieTime;
           const origin = this.deathCause === 'bridge' && this.bridge ? this.bridge.worldPos : this.reactor.worldPos;
           const p = this.hullPointNear(origin, 150 + prog * R.chainReach, new THREE.Vector3());
-          game.wreckBlast(this, p, 3 + Math.random() * 4, 3 + Math.floor(Math.random() * 4));
+          // Improvements 6c (nach templates/Destroyer_Destroyed.mp4): Der Rumpf bleibt ganz – nur wenige, kleine
+          // Trümmer, dafür bleibt an jeder dritten Explosionsstelle ein Brandherd mit Glut und Rauchsäule
+          // (vorher 3–6 große, glühende Trümmer je Explosion: ein Feuerwerk aus ~250 Teilen).
+          game.wreckBlast(this, p, 3 + Math.random() * 4, Math.random() < 0.35 ? 1 : 0, true);
+          this.chainFires = (this.chainFires || 0) + 1;
+          if (!this.fires) this.fires = [];
+          if (this.chainFires % 3 === 1 && this.fires.length < R.chainFireMax) {
+            const sp = fireProxy(36 + Math.random() * 40);
+            sp.position.copy(this.group.worldToLocal(p.clone()));
+            this.group.add(sp);
+            this.fires.push(sp);
+          }
         }
         if (this.deathDrift) {
           this.group.position.addScaledVector(this.deathDrift, dt);
@@ -1861,8 +1872,8 @@ Cruiser.prototype.becomeWreck = function (game) {
     if (o.isSprite && o.material && o.material.blending === THREE.AdditiveBlending) this.engineGlows.push(o);
     if (o.isMesh && o.material) this.materials.add(o.material);
   });
-  // Brandherde auf dem Rumpf
-  this.fires = [];
+  // Brandherde auf dem Rumpf (die aus der Kettenreaktion bleiben erhalten)
+  this.fires = this.fires || [];
   const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
   for (let i = 0; i < 9; i++) {
     const sp = fireProxy(55 + Math.random() * 70);
@@ -2024,7 +2035,7 @@ Cruiser.prototype.updateSinking = function (dt, game, aa) {
   if (this.blastT <= 0) {
     this.blastT = R.blastInterval[0] + Math.random() * (R.blastInterval[1] - R.blastInterval[0]);
     const p = this.randomHullPoint(new THREE.Vector3());
-    game.wreckBlast(this, p, 3 + Math.random() * 4, 2 + Math.floor(Math.random() * 5));
+    game.wreckBlast(this, p, 3 + Math.random() * 4, Math.random() < 0.4 ? 1 : 0, true);
     if (this.fires.length < 18 && !this.bow) {
       const sp = fireProxy(40 + Math.random() * 50);
       sp.position.copy(this.group.worldToLocal(p.clone()));

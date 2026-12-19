@@ -221,7 +221,7 @@ const PUFF_FRAG = /* glsl */ `
     float lum = dot(vCol.rgb, vec3(0.3, 0.59, 0.11));
     vec3 col = vCol.rgb * (0.5 + 0.95 * lit) + vec3(0.11, 0.105, 0.1) * lit * clamp(1.0 - lum * 3.0, 0.0, 1.0);
     // Glutschein von unten (Brände, frische Explosion): warmes Licht auf der lichtabgewandten Seite
-    float warm = vPar.w * (1.0 - lit) * pow(1.0 - a, 4.0) * clamp(1.0 - r2 * 0.8, 0.0, 1.0);
+    float warm = vPar.w * (1.0 - lit) * pow(max(1.0 - a, 0.0), 4.0) * clamp(1.0 - r2 * 0.8, 0.0, 1.0);
     col += vec3(0.20, 0.05, 0.008) * warm * (0.4 + 1.2 * n);
     gl_FragColor = vec4(col * alpha, alpha);
 #else
@@ -229,11 +229,11 @@ const PUFF_FRAG = /* glsl */ `
       // Schockring: weicher, dünner Ring
       float r = sqrt(r2);
       float ring = exp(-pow((r - 0.88) / 0.05, 2.0)) + 0.15 * exp(-pow((r - 0.75) / 0.12, 2.0));
-      gl_FragColor = vec4(vCol.rgb * vCol.w * ring * pow(1.0 - a, 2.5), 0.0);
+      gl_FragColor = vec4(vCol.rgb * vCol.w * ring * pow(max(1.0 - a, 0.0), 2.5), 0.0);
     } else if (kind > 1.5) {
       // Leuchtblitz (additiv)
       float g = exp(-r2 * 5.5) * (1.0 - r2);
-      gl_FragColor = vec4(vCol.rgb * vCol.w * g * pow(1.0 - a, 2.2) * min(1.0, a * 25.0 + 0.2), 0.0);
+      gl_FragColor = vec4(vCol.rgb * vCol.w * g * pow(max(1.0 - a, 0.0), 2.2) * min(1.0, a * 25.0 + 0.2), 0.0);
     } else {
       // Feuerball/Flamme: heißer Kern, wabernde Ränder, verglüht zu dunklem Ruß
       float lit, n;
@@ -882,18 +882,20 @@ export class HullFires {
           0.18, S * 1.6, S * (1.9 + Math.random() * 0.6), 1.0, 0.3, 0.06, (0.22 + Math.random() * 0.3) * I, 2, 0);
       }
       // Rauchfahne: dunkel, quillt auf, steigt langsam, unten vom Feuer angestrahlt
-      h.accS += dt * 2.4 * h.smoke * I * lod;
+      // Improvements 6c: dichter nachgeliefert, schneller steigend und schmaler aufquellend → Rauchsäulen wie in
+      // templates/Destroyer_Destroyed.mp4 statt runder Haufen um den Brandherd
+      h.accS += dt * 3.6 * h.smoke * I * lod;
       while (h.accS >= 1) {
         h.accS -= 1;
         randDir(_rd);
-        const sp = S * (0.5 + Math.random() * 0.4);
-        const s0 = S * (0.55 + Math.random() * 0.3);
+        const sp = S * (0.8 + Math.random() * 0.5);
+        const s0 = S * (0.45 + Math.random() * 0.25);
         const gr = 0.011 + Math.random() * 0.01;
         putPuff(w.smoke, now, 0, OWN_HULL,
           p.x + up.x * S * 0.6, p.y + up.y * S * 0.6, p.z + up.z * S * 0.6,
           up.x * sp + _rd.x * S * 0.18, up.y * sp + _rd.y * S * 0.18, up.z * sp + _rd.z * S * 0.18, 0.5,
           up.x * S * 0.09 + _rd.x * S * 0.03, up.y * S * 0.09 + _rd.y * S * 0.03, up.z * S * 0.09 + _rd.z * S * 0.03, (Math.random() - 0.5) * 0.2,
-          7 + Math.random() * 4, s0, s0 * (3.2 + Math.random() * 1.6),
+          7 + Math.random() * 4, s0, s0 * (2.4 + Math.random() * 1.1),
           gr, gr * 0.97, gr * 0.93, 0.62 + Math.random() * 0.2, 0, 1.0);
       }
       // Gelegentlich ein paar Funken
@@ -1016,107 +1018,143 @@ export class Debris {
 }
 
 // ---------- Laserbolzen (Pool) ----------
-// Lange, dünne Strahlen wie in Star Wars: Squadrons (Improvements 5): weiß glühender Kern, farbiger Mantel und ein
-// weicher Leuchthof, an beiden Enden spitz zulaufend – keine runden Leuchtflecken mehr. Ein Jägerbolzen ist ~18 m lang
-// und im Kern nur ~0,3 m dick. Damit er auf Entfernung nicht unter ein Pixel schrumpft, verbreitert der Vertex-Shader
-// den Querschnitt mit dem Abstand auf eine Mindestbreite am Bildschirm (und dunkelt ihn dafür ab).
-// Geschütztürme und Zerstörer-Hauptgeschütze skalieren das Mesh (dicker und länger).
+// Wie in Star Wars: Squadrons (Improvements 5b, nach Einzelbildern von youtube.com/watch?v=mZ4J4LeMAIQ): scharfe, satt
+// gefärbte „Neonröhren“ mit schmalem, fast weißem Kern, engem Lichthof und leicht abgerundeten Enden. Eigene Schüsse
+// ziehen von den Flügelspitzen als lange Streifen zur Bildmitte, an der Kanone blitzt die Mündung weiß auf.
+// Gezeichnet wird ein Band, das immer zur Kamera zeigt: Kopf und Schwanz werden projiziert, die Breite wird am
+// Bildschirm gesetzt. Von hinten sieht der Bolzen dadurch nicht mehr wie eine leuchtende Kapsel aus (Improvements 5:
+// drei Zylinder). Ferne Bolzen behalten eine Mindestbreite und werden dafür dunkler. Der Ursprung des Mesh ist der
+// Kopf, der Schwanz liegt bei +Z (der Bolzen fliegt nach −Z). Nach dem Abschuss wächst die Länge aus der Mündung
+// heraus. Geschütztürme und Zerstörer-Hauptgeschütze skalieren das Mesh (x/y dicker, z länger).
+export const LASER_RES = { value: new THREE.Vector2(1280, 720) }; // Zeichenpuffer in Pixeln (setzt game.js)
 const BOLT_VERT = /* glsl */ `
-  uniform float halfLen, minPix;
-  varying float vFade, vEdge;
+  uniform float len, radius, minPix, maxPix, halo;
+  uniform vec2 uRes;
+  attribute float aEnd, aSide;
+  varying vec3 vQW;
+  varying float vLw, vDim;
   void main() {
-    // Achse entlang Z (Bolzen fliegt nach −Z). Spitz zulaufende Enden: Radius über die Länge abrunden.
-    float t = clamp(abs(position.z) / halfLen, 0.0, 1.0);
-    float taper = sqrt(max(0.0, 1.0 - pow(t, 6.0)));
-    vec3 p = vec3(position.xy * taper, position.z);
-    vec4 axis = modelViewMatrix * vec4(0.0, 0.0, position.z, 1.0);
-    float dist = max(1.0, -axis.z);
-    // Weltradius dieser Schicht (Mesh-Skalierung eingerechnet) und Mindestradius für ~minPix Pixel
-    float r = length(position.xy) * length(modelMatrix[0].xyz);
-    float minR = dist * minPix * 2.0 / (projectionMatrix[1][1] * 720.0);
-    float grow = r > 0.0 ? max(1.0, minR / r) : 1.0;
-    p.xy *= grow;
-    vFade = 1.0 / grow;
-    // Kante: Normale gegen Blickrichtung (Mitte hell, Rand weich)
-    vec3 nV = normalize(normalMatrix * vec3(normal.xy, 0.0));
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    vec3 vd = normalize(-mv.xyz);
-    // Von der Seite zählt die Radialnormale, genau von hinten/vorn (eigene Schüsse) die Achse: dann bleibt der Querschnitt hell
-    vec3 aV = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));
-    vEdge = max(abs(dot(nV, vd)), pow(abs(dot(aV, vd)), 3.0));
-    vEdge *= taper;
-    gl_Position = projectionMatrix * mv;
+    float sx = length(modelMatrix[0].xyz);
+    vec4 h = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    vec4 t = modelViewMatrix * vec4(0.0, 0.0, len, 1.0);
+    float zn = -0.6;
+    if (h.z > zn && t.z > zn) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    // ein Ende hinter der Kamera: auf die Nahebene ziehen
+    if (h.z > zn) h = mix(t, h, (t.z - zn) / (t.z - h.z));
+    if (t.z > zn) t = mix(h, t, (h.z - zn) / (h.z - t.z));
+    vec4 ch = projectionMatrix * h, ct = projectionMatrix * t;
+    vec2 hs = uRes * 0.5;
+    vec2 ph = ch.xy / ch.w * hs, pt = ct.xy / ct.w * hs;
+    vec2 ax = ph - pt;
+    float L = length(ax);
+    vec2 d = L > 1e-3 ? ax / L : vec2(0.0, 1.0);
+    vec2 n = vec2(-d.y, d.x);
+    float py = projectionMatrix[1][1] * hs.y;
+    float rH = min(radius * sx * py / max(-h.z, 0.1), maxPix * sx), rT = min(radius * sx * py / max(-t.z, 0.1), maxPix * sx);
+    float wH = max(rH, minPix), wT = max(rT, minPix);
+    bool head = aEnd > 0.5;
+    float w = head ? wH : wT;
+    vec4 c = head ? ch : ct;
+    c.xy += (n * aSide + d * (head ? 1.0 : -1.0)) * w * halo / hs * c.w;
+    float wm = 0.5 * (wH + wT);
+    vLw = L / wm;
+    // Bildschirmlineare Koordinaten (Teilen durch w im Fragment-Shader): längs in Radien ab Schwanz, quer in Radien
+    vQW = vec3(vec2(head ? vLw + halo : -halo, aSide * halo) * c.w, c.w);
+    vDim = (head ? rH : rT) / w;
+    gl_Position = c;
   }
 `;
 const BOLT_FRAG = /* glsl */ `
-  uniform vec3 color;
-  uniform float opacity, softness;
-  varying float vFade, vEdge;
+  uniform vec3 color, coreColor;
+  uniform float opacity, glow;
+  varying vec3 vQW;
+  varying float vLw, vDim;
   void main() {
-    float a = pow(vEdge, softness) * opacity * mix(1.0, vFade, 0.65);
-    gl_FragColor = vec4(color * a, 1.0);
+    vec2 q = vQW.xy / vQW.z;
+    float dx = q.x < 0.0 ? -q.x : max(q.x - vLw, 0.0);
+    float rr = length(vec2(dx, q.y));
+    float core = exp(-rr * rr * 14.0);
+    float body = 1.0 - smoothstep(0.55, 1.0, rr);
+    float hof = exp(-rr * rr * 0.9) * glow;
+    // zum Schwanz hin etwas schwächer
+    float along = clamp(q.x / max(vLw, 1e-3), 0.0, 1.0);
+    float fade = mix(0.5, 1.0, smoothstep(0.0, 0.45, along));
+    vec3 col = (coreColor * core + color * body + color * hof) * fade;
+    col *= mix(1.0, clamp(vDim, 0.0, 1.0), 0.55);
+    gl_FragColor = vec4(col * opacity, 1.0);
   }
 `;
-function boltMaterial(color, opacity, softness, halfLen, minPix) {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      color: { value: color },
-      opacity: { value: opacity },
-      softness: { value: softness },
-      halfLen: { value: halfLen },
-      minPix: { value: minPix },
-    },
-    vertexShader: BOLT_VERT,
-    fragmentShader: BOLT_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    toneMapped: false,
-  });
-}
-function boltGeometry(r, len) {
-  const geo = new THREE.CylinderGeometry(r, r, len, 12, 8, true);
-  geo.rotateX(Math.PI / 2);
+function boltGeometry() {
+  const geo = new THREE.BufferGeometry();
+  // 4 Ecken: Schwanz/Kopf × links/rechts
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+  geo.setAttribute('aEnd', new THREE.Float32BufferAttribute([0, 0, 1, 1], 1));
+  geo.setAttribute('aSide', new THREE.Float32BufferAttribute([-1, 1, -1, 1], 1));
+  geo.setIndex([0, 2, 1, 1, 2, 3]);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
   return geo;
 }
-
-export const BOLT = { coreR: 0.14, bodyR: 0.32, glowR: 0.95, coreLen: 16, bodyLen: 18, glowLen: 21 };
+export const BOLT = { len: 30, radius: 0.17, minPix: 1.1, maxPix: 9, halo: 2.6 };
 
 export class LaserPool {
   constructor(scene, color, max = 300) {
     this.items = [];
     const c = new THREE.Color(color);
-    // Kern fast weiß (leicht getönt), Mantel in Laserfarbe über der Bloom-Schwelle, Hof schwach
-    const coreCol = c.clone().lerp(new THREE.Color(1, 1, 1), 0.75).multiplyScalar(3.2);
-    const bodyCol = c.clone().multiplyScalar(2.4);
-    const glowCol = c.clone().multiplyScalar(0.9);
-    const coreGeo = boltGeometry(BOLT.coreR, BOLT.coreLen);
-    const bodyGeo = boltGeometry(BOLT.bodyR, BOLT.bodyLen);
-    const glowGeo = boltGeometry(BOLT.glowR, BOLT.glowLen);
-    const coreMat = boltMaterial(coreCol, 1.0, 0.6, BOLT.coreLen / 2, 0.9);
-    const bodyMat = boltMaterial(bodyCol, 0.95, 1.2, BOLT.bodyLen / 2, 1.6);
-    const glowMat = boltMaterial(glowCol, 0.35, 2.2, BOLT.glowLen / 2, 4.0);
+    // satter Mantel in Laserfarbe, Kern fast weiß (leicht getönt), schmaler Hof
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        color: { value: c.clone().multiplyScalar(2.2) },
+        coreColor: { value: c.clone().lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(2.6) },
+        opacity: { value: 1.0 },
+        glow: { value: 0.16 },
+        len: { value: BOLT.len },
+        radius: { value: BOLT.radius },
+        minPix: { value: BOLT.minPix },
+        maxPix: { value: BOLT.maxPix },
+        halo: { value: BOLT.halo },
+        uRes: LASER_RES,
+      },
+      vertexShader: BOLT_VERT,
+      fragmentShader: BOLT_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const geo = boltGeometry();
     for (let i = 0; i < max; i++) {
-      const m = new THREE.Mesh(bodyGeo, bodyMat);
-      m.add(new THREE.Mesh(glowGeo, glowMat));
-      m.add(new THREE.Mesh(coreGeo, coreMat));
-      for (const ch of [m, ...m.children]) ch.renderOrder = 3;
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = 3;
       m.visible = false;
       m.frustumCulled = false;
-      for (const ch of m.children) ch.frustumCulled = false;
       scene.add(m);
-      this.items.push({ mesh: m, vel: new THREE.Vector3(), prev: new THREE.Vector3(), life: 0, damage: 0, active: false, owner: null });
+      this.items.push({ mesh: m, vel: new THREE.Vector3(), prev: new THREE.Vector3(), life: 0, damage: 0, active: false, owner: null, speed: 0, run: 0, baseZ: 0 });
     }
     this.next = 0;
+    // Mündungsblitz: kurzer, weißer Leuchtpunkt an der Kanone (fliegt mit dem Schützen mit)
+    const fm = new THREE.SpriteMaterial({ map: glowTexture(), color: c.clone().lerp(new THREE.Color(1, 1, 1), 0.6).multiplyScalar(2.4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    this.flashes = [];
+    for (let i = 0; i < 8; i++) {
+      const s = new THREE.Sprite(fm);
+      s.visible = false;
+      s.renderOrder = 3;
+      scene.add(s);
+      this.flashes.push({ s, t: 0, vel: new THREE.Vector3() });
+    }
+    this.nextFlash = 0;
   }
 
-  fire(pos, dir, speed, life, damage, owner, baseVel) {
+  fire(pos, dir, speed, life, damage, owner, baseVel, flashSize = 0) {
     const it = this.items[this.next];
     this.next = (this.next + 1) % this.items.length;
     it.active = true;
     it.life = life;
     it.damage = damage;
     it.owner = owner;
+    it.speed = speed;
+    it.run = 0;
+    if (!it.baseZ) it.baseZ = it.mesh.scale.z;
+    it.mesh.scale.z = it.baseZ * 0.02;
     it.vel.copy(dir).multiplyScalar(speed);
     if (baseVel) it.vel.add(baseVel);
     it.mesh.position.copy(pos);
@@ -1124,6 +1162,17 @@ export class LaserPool {
     it.mesh.visible = true;
     _q.setFromUnitVectors(_fwd, dir);
     it.mesh.quaternion.copy(_q);
+    if (flashSize > 0) {
+      const f = this.flashes[this.nextFlash];
+      this.nextFlash = (this.nextFlash + 1) % this.flashes.length;
+      f.t = 0.07;
+      f.size = flashSize;
+      f.s.position.copy(pos);
+      f.s.scale.setScalar(flashSize);
+      f.s.visible = true;
+      if (baseVel) f.vel.copy(baseVel);
+      else f.vel.set(0, 0, 0);
+    }
     return it;
   }
 
@@ -1142,11 +1191,27 @@ export class LaserPool {
       }
       it.prev.copy(it.mesh.position);
       it.mesh.position.addScaledVector(it.vel, dt);
+      // Länge wächst aus der Mündung heraus (Schwanz bleibt anfangs an der Kanone)
+      if (it.run < 1) {
+        it.run = Math.min(1, it.run + (it.speed * dt) / (BOLT.len * it.baseZ));
+        it.mesh.scale.z = it.baseZ * Math.max(0.02, it.run);
+      }
+    }
+    for (const f of this.flashes) {
+      if (!f.s.visible) continue;
+      f.t -= dt;
+      if (f.t <= 0) {
+        f.s.visible = false;
+        continue;
+      }
+      f.s.position.addScaledVector(f.vel, dt);
+      f.s.scale.setScalar(f.size * (0.6 + 0.4 * (f.t / 0.07)));
     }
   }
 
   clear() {
     for (const it of this.items) this.kill(it);
+    for (const f of this.flashes) f.s.visible = false;
   }
 }
 

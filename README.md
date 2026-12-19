@@ -23,9 +23,11 @@ npm start          # baut das Spiel und startet http://localhost:8080
   (Blue 2–5, du bist Blue 1), zwischen Reihen geparkter Jäger. Alle Jäger **stehen auf ihrem Fahrwerk am Hallenboden**.
   Gib Schub (W): Dein Jäger hebt senkrecht ab, das **Fahrwerk fährt automatisch ein**, dann nimmt er Fahrt auf. Nimmst du in der
   Halle das Gas ganz weg (S), während du knapp über dem Boden (unter 6 m) schwebst, **fährt das Fahrwerk wieder aus** und der Jäger
-  setzt sanft auf. Du fliegst durch die Halle, dann durch den achteckigen
-  **Startkorridor** und zuletzt durch das knisternde **Blitz-Kraftfeld** in der mittleren Steuerbordbucht ins All (die Startbuchten liegen
-  **seitlich** im Rumpf wie in `templates/Carrier.jpg`: drei leuchtende Achtecke je Flanke). Das Kraftfeld schaltet beim Anflug mit Brummen ab, die Staffel folgt versetzt und wirbelt am Ausgang Staub auf. Ist die Startbahn wieder
+  setzt sanft auf. Du fliegst durch die Halle, dann durch den langen, schmalen, achteckigen
+  **Startkorridor** (54 × 38 m, gut vier Jägerspannweiten breit, wie in `templates/Jet_Starting_2.mp4`) und zuletzt durch das knisternde
+  **Blitz-Kraftfeld** in der mittleren Steuerbordbucht ins All (die Startbuchten liegen
+  **seitlich** im Rumpf wie in `templates/Carrier.jpg`: drei leuchtende Achtecke je Flanke; in der offenen Bucht sitzt ein zurückgesetztes
+  Schott mit der kleineren Kraftfeld-Öffnung). Das Kraftfeld schaltet beim Anflug mit Brummen ab, die Staffel folgt versetzt und wirbelt am Ausgang Staub auf. Ist die Startbahn wieder
   frei, schaltet sich das Kraftfeld nach 3 s wieder ein. Du bist der Staffelführer:
   - **G** – Staffel greift dein erfasstes Ziel an (ohne Ziel: freie Jagd auf alle Gegner)
   - **H** – Formation / Deckung: die Staffel fliegt bei dir und bekämpft, wer dich angreift (Startbefehl)
@@ -43,7 +45,11 @@ npm start          # baut das Spiel und startet http://localhost:8080
   Staffel **Red** (5 Jäger, danach Nachschub aus einer Reserve von 6). Red jagt selbstständig Feindjäger.
   Beide Träger lassen sich zum Aufmunitionieren anfliegen. Ein zerstörter Träger bleibt als dunkles Wrack stehen –
   sein Hangar ist verloren. Neue Jäger starten aus einem intakten Träger, gibt es keinen mehr, bei der Station.
-- **Waffen:** Laser (unbegrenzt, können überhitzen; lange, dünne Strahlen mit weißem Kern wie in *Star Wars: Squadrons*) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
+- **Waffen:** Laser (unbegrenzt, können überhitzen) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen. Die Laser sehen aus wie in
+  *Star Wars: Squadrons* (nach Einzelbildern aus youtube.com/watch?v=mZ4J4LeMAIQ): scharfe, satt gefärbte Streifen mit schmalem,
+  hellem Kern und engem Lichthof, 30 m lang, an den Enden abgerundet. Eigene Schüsse ziehen von den Flügelspitzen zur Bildmitte,
+  an der Kanone blitzt die Mündung kurz auf. Gezeichnet wird ein Band, das immer zur Kamera zeigt, daher wirkt ein Bolzen auch von
+  hinten nicht wie eine Kugel (`LaserPool` in `src/effects.js`).
 - **Aufmunitionieren:** Fliege zurück in den Hangar eines intakten Trägers – durch die mittlere Bucht an der Steuerbordflanke
   (von außen sieht man den beleuchteten Korridor, das Kraftfeld öffnet sich beim Anflug; bei wenig Raketen oder Rumpf zeigt das HUD
   den Weg). **Lande** dort (Gas ganz weg knapp über dem Boden): Nur ein Jäger, der auf dem Fahrwerk steht, wird aufmunitioniert
@@ -54,8 +60,9 @@ npm start          # baut das Spiel und startet http://localhost:8080
      **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
   2. **Reaktor:** Fliege in den Hangar. Dort sind nur Raketen einsetzbar. Zwei Raketentreffer auf den Reaktorkern
      zerstören ihn – verlasse den Hangar rechtzeitig! Schon der erste Treffer löst Explosionen im Hangar aus.
-     Danach reißen nach und nach immer mehr Explosionen über den noch intakten Rumpf (Triebwerke leuchten weiter blau,
-     schwarzer Rauch steigt auf). Erst danach sinkt der Zerstörer langsam, bleibt im All weitgehend gerade, taucht
+     Danach reißen nach und nach immer mehr Explosionen über den noch intakten Rumpf (Triebwerke leuchten weiter blau). Wie in
+     `templates/Destroyer_Destroyed.mp4` bleibt der Rumpf dabei ganz: Es fliegen nur wenige kleine Trümmer, an den Explosionsstellen
+     bleiben Brandherde mit Glut, aus denen dunkle Rauchsäulen aufsteigen. Erst danach sinkt der Zerstörer langsam, bleibt im All weitgehend gerade, taucht
      in die Atmosphäre ein, glüht dort rot auf und bricht **erst dort** in Bug und Heck auseinander. Beide Teile verglühen.
   - Zusätzlich lässt sich das **Hangarsystem** (Leitstrahl-Anlage an der Hangaröffnung) zerstören – dann starten
     dort keine Jäger mehr. Alle Teilsysteme lassen sich mit T als Ziel erfassen.
@@ -64,6 +71,8 @@ npm start          # baut das Spiel und startet http://localhost:8080
   Zerstörer gefallen, müssen noch die restlichen Jäger abgeschossen werden (Anzeige *FEINDJÄGER*). Du hast 3 Leben.
 - **Zusammenstöße und Schadensmodell:** Jäger, die an einen Rumpf oder an einen anderen Jäger stoßen, nehmen Schaden – auch
   in der eigenen Halle und im Korridor (sanftes Aufsetzen und Streifen unter 7 m/s bleiben folgenlos, der gerade Start schadet nicht).
+  Hallenwände, Decke, Schrägen, Korridorwände, das Schott der Startbucht und die geparkten Jäger haben eigene Kollisionsquader
+  (`colliders` in `src/models/hangar.js`).
   Getroffen wird die Zone, die anstößt: Nase, Rumpf, Heck (weniger Höchsttempo) oder eines der vier Flügelviertel. Stößt ein Flügel mit
   **35 m/s oder mehr** an oder ist seine Struktur verbraucht, **bricht er ab** und trudelt als Trümmerteil davon: seine Kanone und sein
   Triebwerk fehlen, der Jäger wird langsamer und zieht zur beschädigten Seite. Fehlen beide Flügel einer Seite, ist er kaum noch steuerbar,
@@ -188,6 +197,9 @@ Alles wird im Browser gespeichert (localStorage).
     Fensterbändern und Gewächshausfenstern, kräftigen dunklen Fugen und Konturen; Andockkapseln mit Schiffen an
     Gitterarmen an den Ringen 3 und 5. Diese beiden Andockringe stehen still (Ausleger, Kapseln und Schiffe haben
     Kollisionsquader), die übrigen vier Ringe rotieren gegenläufig (`DOCK_STATIC` in `station.js`).
+- **Hangar nach `templates/Jet_Starting_2.mp4`** (Improvements 6c): schmaler, langer Korridor mit dicht gestaffelten Spanten und
+  Lampenpaaren unter der Decke, Stirnwand der Halle mit Stützen, Querträger mit Lampen, Rohrleitungen und Leitstand-Fenstern über dem
+  Portal, heller, matter Stahlboden, neutralere Farben und mehr Hell-Dunkel-Kontrast.
 - **Hangar** (`src/models/hangar.js`, Improvements 6b): Der polierte Stahlboden zeigt ein **echtes Spiegelbild** der Halle –
   Wände, Lampen, Fachwerk, geparkte Jäger, dein Jäger und die Flügelmänner. Dafür wird die Szene, solange du in einer Halle
   bist, ein zweites Mal aus einer am Boden gespiegelten Kamera in halber Auflösung gezeichnet und im Bodenshader leicht
@@ -202,7 +214,10 @@ Alles wird im Browser gespeichert (localStorage).
   Rauschebene, weichere Ränder), damit dichter Rauch aus der Nähe nicht mehr „schuppig“ aus einzelnen Beulen besteht.
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
 - **Bildaufbereitung:** HDR-Puffer mit 4× Kantenglättung (MSAA), Bloom in halber Auflösung, ACES-Tonemapping und ein
-  leichtes Grading (Vignette, Kontrast).
+  leichtes Grading (Vignette, Kontrast). Der Bloom-Hellpass verwirft ungültige Pixel (NaN/unendlich) und kappt extreme Helligkeit:
+  Ein einziges NaN-Pixel hatte der Weichzeichner sonst über das ganze Bild verschmiert. Auf Direct3D-Grafikkarten war der Bildschirm
+  dann beim Start aus dem Hangar und beim Schießen schwarz (Ursache: `pow()` mit minimal negativer Basis in den Lichtkegeln und Lasern,
+  behoben in Improvements 6c).
 - **Performance:** Alle Shader werden beim Laden übersetzt, auch die der später eintreffenden Schiffe, der Feindjäger und
   aller Effekt-Pools. Die Zahl der Punktlichter bleibt konstant: Die Hangarlichter der Zerstörer sind Marker, an die das
   Spiel zwei feste Lichter setzt. Jede Änderung der Lichtzahl ließ three.js früher alle beleuchteten Shader neu übersetzen,

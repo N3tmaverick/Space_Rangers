@@ -224,6 +224,7 @@ export const CONFIG = {
       dieTime: 11, // Sekunden Explosionen, bevor das Wrack zu sinken beginnt
       chainInterval: [0.12, 0.28],
       chainReach: 2200,
+      chainFireMax: 16, // höchstens so viele bleibende Brandherde aus der Kettenreaktion (Improvements 6c)
       listAngle: 0.14,
       listRate: 0.008,
       pitch: 0.05,

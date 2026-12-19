@@ -14,7 +14,7 @@ import { buildCarrier } from './models/carrier.js';
 import { maskSun, buildPlayerShip, GEAR_HEIGHT } from './models/fighter.js';
 import { buildDestroyer } from './models/destroyer.js';
 import { buildStation } from './models/station.js';
-import { Particles, LaserPool, Debris, Dust, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS, fireProxy } from './effects.js';
+import { Particles, LaserPool, LASER_RES, Debris, Dust, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS, fireProxy } from './effects.js';
 
 // Abschluss-Grading im linearen HDR-Bild: weiche Vignette, leicht angehobener Kontrast, kühle Tiefen
 const GradeShader = {
@@ -114,6 +114,15 @@ export class Game {
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.28, 0.92);
+    // Schutz (Improvements 6c): Ein einziges NaN- oder Inf-Pixel im HDR-Puffer wurde vom Bloom-Weichzeichner über das
+    // ganze Bild verschmiert. Der Bildschirm war dann schwarz, im Hangar und beim Schießen auf echter Grafikkarte.
+    // Der Hellpass verwirft deshalb ungültige Werte und kappt extreme Helligkeit.
+    const hp = this.bloom.materialHighPassFilter;
+    hp.fragmentShader = hp.fragmentShader.replace(
+      'vec4 texel = texture2D( tDiffuse, vUv );',
+      'vec4 texel = texture2D( tDiffuse, vUv );\n\t\t\tif ( any( isnan( texel ) ) || any( isinf( texel ) ) ) texel = vec4( 0.0 );\n\t\t\ttexel = clamp( texel, 0.0, 64.0 );'
+    );
+    hp.needsUpdate = true;
     // Bloom in halber Auflösung: weicherer Lichthof und deutlich weniger Füllrate
     const bloomSize = this.bloom.setSize.bind(this.bloom);
     this.bloom.setSize = (w, h) => bloomSize(Math.max(1, Math.round(w * 0.5)), Math.max(1, Math.round(h * 0.5)));
@@ -613,7 +622,7 @@ export class Game {
     }
     const dir = aim.clone().sub(muzzle).normalize();
     // Waffenenergie erhöht den Schaden
-    this.playerLasers.fire(muzzle, dir, L.speed, L.life, L.damage * p.weaponMul, 'player', p.vel);
+    this.playerLasers.fire(muzzle, dir, L.speed, L.life, L.damage * p.weaponMul, 'player', p.vel, 1.5);
     this.audio.laser(false);
   }
 
@@ -739,12 +748,12 @@ export class Game {
   }
 
   fireEnemyLaser(pos, dir, dmg) {
-    this.enemyLasers.fire(pos, dir, 420, 1.6, dmg, 'enemy');
+    this.enemyLasers.fire(pos, dir, 420, 1.6, dmg, 'enemy', null, 1.6);
     this.audio.laser(true, pos.distanceTo(this.camera.position));
   }
 
   fireTurretLaser(pos, dir, dmg) {
-    this.turretLasers.fire(pos, dir, 420, 2.0, dmg, 'turret');
+    this.turretLasers.fire(pos, dir, 420, 2.0, dmg, 'turret', null, 4);
     this.audio.laser(true, pos.distanceTo(this.camera.position) * 0.8);
   }
 
@@ -1322,17 +1331,21 @@ export class Game {
   }
 
   // Explosion am Rumpf eines sterbenden Zerstörers mit Trümmern, die ins All fliegen
-  wreckBlast(c, p, size, nDebris) {
+  wreckBlast(c, p, size, nDebris, small = false) {
     this.effects.explosion(p, Math.min(size, 5));
     this.effects.flash(p, Math.max(22, size * 14), 0xffe6b0, 0x3a2418, 1.7);
     this.effects.flash(p, Math.max(12, size * 7), 0xff4a14, 0x2a1408, 1.05);
     this.audio.explosion(Math.min(4.2, 1.2 + size * 0.35), p.distanceTo(this.camera.position) * 0.5);
-    if (nDebris > 0) this.debris.spawn(p, c.vel || null, nDebris, 8, 30 + size * 8, 70 + size * 18);
+    if (nDebris > 0) {
+      if (small) this.debris.spawn(p, c.vel || null, nDebris, 4, 10 + size * 2, 30 + size * 6);
+      else this.debris.spawn(p, c.vel || null, nDebris, 8, 30 + size * 8, 70 + size * 18);
+    }
     const up = downDir(p, _v2).multiplyScalar(-1);
     up.x += (Math.random() - 0.5) * 0.4;
     up.z += (Math.random() - 0.5) * 0.4;
-    this.dust.puff(p, up.multiplyScalar(16 + Math.random() * 22), 70 + size * 18, 8, 0x121418, 0.72);
-    this.dust.puff(p, up.clone().multiplyScalar(6), 36 + size * 8, 5.5, 0x3a3028, 0.4);
+    const k = small ? 0.6 : 1; // Kettenreaktion: kleinere Rauchballen, die Säulen kommen von den Brandherden
+    this.dust.puff(p, up.multiplyScalar(16 + Math.random() * 22), (70 + size * 18) * k, 8, 0x121418, 0.72);
+    this.dust.puff(p, up.clone().multiplyScalar(6), (36 + size * 8) * k, 5.5, 0x3a3028, 0.4);
   }
 
   // Erster Treffer auf den Reaktor: Folgeexplosionen im Hangar
@@ -2350,6 +2363,8 @@ export class Game {
     this.bloom.enabled = !!this.settings.bloom;
     this.adaptQuality(performance.now());
     this.updateHangarReflection();
+    // Laserbänder setzen ihre Breite in Pixeln des HDR-Puffers
+    LASER_RES.value.set(this.composer.renderTarget1.width, this.composer.renderTarget1.height);
     // Immer über den Composer: gleiche Shader-Varianten wie bei der Vorab-Übersetzung (kein Nachübersetzen)
     this.composer.render();
   }

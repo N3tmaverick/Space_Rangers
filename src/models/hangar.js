@@ -11,11 +11,18 @@ import { buildPlayerShip, GEAR_HEIGHT } from './fighter.js';
 
 // Hüllquader von Halle und Korridor (Rumpfaussparung, inHangar-Box, Hallenboden y0).
 // Die Halle (x0…xHall) ist höher als der Korridor (xHall…x1); beide liegen in einer Linie entlang +X.
-// Der Korridor deckt sich mit der mittleren Steuerbord-Startbucht (Mitte z = −50, y = −4, Breite 68 wie die Buchten der Vorlage).
+// Der Korridor mündet in die mittlere Steuerbord-Startbucht (Mitte z = −50, y = −4). Improvements 6c/5b: Er ist so schmal
+// wie in templates/Jet_Starting_2.mp4 (34 × 24 Einheiten = 54 × 38 m, gut vier Jägerspannweiten) statt so breit wie die
+// Bucht (68 × 32 = 109 × 51 m). In der Bucht (BAY_OPEN, Rahmen 68 × 32 wie die übrigen Buchten der Vorlage) sitzt
+// ein zurückgesetztes Schott mit dem Kraftfeld in Korridorgröße.
 export const HALL = { x0: -52, x1: 100, y0: -20, y1: 18, z0: -92, z1: -8 };
 export const HALL_MAIN = { x0: HALL.x0, x1: 22, y0: HALL.y0, y1: HALL.y1, z0: HALL.z0, z1: HALL.z1 };
-export const CORRIDOR = { x0: 22, x1: HALL.x1, y0: HALL.y0, y1: 12, z0: -84, z1: -16 };
+export const CORRIDOR = { x0: 22, x1: HALL.x1, y0: HALL.y0, y1: 4, z0: -67, z1: -33 };
 export const DOOR = { x: 74, y0: CORRIDOR.y0, y1: CORRIDOR.y1, z0: CORRIDOR.z0, z1: CORRIDOR.z1 };
+// Offene Startbucht in der Außenhaut (Aussparung der Rumpfschalen vor dem Schott)
+export const BAY_OPEN = { x0: DOOR.x + 0.6, x1: HALL.x1, y0: -20, y1: 12, z0: -84, z1: -16 };
+// Rand des Kraftfelds zur Korridorwand (z, y)
+const FF_MZ = 2.5, FF_MY = 2;
 
 // ---------- Texturen ----------
 function canvasTex(w, h, draw, srgb = true) {
@@ -326,6 +333,11 @@ function noSun(mat) {
 // Decke, Dunst in der Tiefe und für Boden/Bodenlinien eine Spiegelung des Lampenrasters (analytischer
 // Strahl gegen die Deckenebene, unscharf mit wachsender Laufweite, Fresnel-gewichtet). Keine Zusatzlichter,
 // keine Zusatz-Renderdurchgänge. Ergebnis bleibt außer bei echten Lampen unter der Bloom-Schwelle.
+// Korridor-Maße, die Geometrie und Spiegelung teilen: Höhen der Wand-Lichtstreifen über der Mitte und z-Abstand der
+// Leuchten in den oberen Schrägen (auf der Schräge in 70 % ihrer Höhe)
+const C_HY = (CORRIDOR.y1 - CORRIDOR.y0) / 2, C_HZ = (CORRIDOR.z1 - CORRIDOR.z0) / 2;
+const CW_Y = [C_HY * 0.44, C_HY * 0.12, -C_HY * 0.25];
+const CH_LZ = C_HZ - C_HZ * 0.38 * 0.3 - 0.3;
 const HALL_GLSL = (() => {
   const zc = (HALL.z0 + HALL.z1) / 2;
   const f = (v) => v.toFixed(3);
@@ -365,7 +377,7 @@ const HALL_GLSL = (() => {
         return clamp(a + 0.7 * b + 0.5 * c, 0.0, 1.0);
       }
       float dr = abs(fract((P.x - H_XH - 8.0) / 6.0 + 0.5) - 0.5) * 6.0;
-      return 0.6 * exp(-dr * dr / 3.0);
+      return 0.32 + 0.5 * exp(-dr * dr / 3.0);
     }
     // Spiegelung für eine waagrechte Fläche: Strahl gegen Decke, Spanten, Längswände und Stirnseite
     vec3 hFloorRefl(vec3 P, vec3 vd) {
@@ -373,7 +385,7 @@ const HALL_GLSL = (() => {
       bool corr = P.x > H_XH;
       float L = 0.0;
       // Deckenlampen (nur nahe und steile Blicke treffen die Decke innerhalb der Halle)
-      float yL = corr ? H_CY1 - 0.3 : H_Y1 - 0.6;
+      float yL = corr ? H_CY1 - 2.85 : H_Y1 - 0.6;
       float t = (yL - P.y) / R.y;
       vec3 H = P + R * t;
       float bl = 0.12 + t * 0.04;
@@ -405,14 +417,14 @@ const HALL_GLSL = (() => {
       } else {
         float fx = abs(fract((H.x - H_XH - 3.0) / 4.25 + 0.5) - 0.5) * 4.25;
         float dz = abs(H.z - H_ZC);
-        L += hBand(fx, 1.0, bl * 2.6) * (hBand(abs(dz - 6.0), 0.5, bl) + 0.8 * hBand(abs(dz - 13.0), 0.6, bl)) * step(H.x, H_DX - 2.0) / (1.0 + bl * 2.2);
+        L += hBand(fx, 1.0, bl * 2.6) * (hBand(abs(dz - 6.0), 0.5, bl) + 0.8 * hBand(abs(dz - ${f(CH_LZ)}), 0.6, bl)) * step(H.x, H_DX - 2.0) / (1.0 + bl * 2.2);
         // blaue Strichleisten an den Korridorwänden
         if (abs(R.z) > 0.02) {
           float te = (H_ZC + sign(R.z) * (H_CHZ - 0.8) - P.z) / R.z;
           vec3 E = P + R * te;
           float b = 0.06 + te * 0.025;
           float fx2 = abs(fract((E.x - H_XH - 3.2) / 3.8 + 0.5) - 0.5) * 3.8;
-          float ys = hBand(abs(E.y - H_YC - 7.0), 0.22, b) + hBand(abs(E.y - H_YC - 2.0), 0.22, b) + hBand(abs(E.y - H_YC + 4.0), 0.22, b);
+          float ys = hBand(abs(E.y - H_YC - ${f(CW_Y[0])}), 0.22, b) + hBand(abs(E.y - H_YC - ${f(CW_Y[1])}), 0.22, b) + hBand(abs(E.y - H_YC - ${f(CW_Y[2])}), 0.22, b);
           L += 0.8 * ys * hBand(fx2, 1.2, b) * step(E.x, H_DX) / (1.0 + b * 2.5);
         }
       }
@@ -425,8 +437,8 @@ const HALL_GLSL = (() => {
         float te = (xe - P.x) / R.x;
         vec3 E = P + R * te;
         float be = 0.3 + te * 0.04;
-        float hw = corr ? 29.0 : 34.0;
-        float ht = corr ? H_CY1 - 3.5 : H_CY1;
+        float hw = corr ? H_CHZ - ${f(FF_MZ)} : H_CHZ;
+        float ht = corr ? H_CY1 - ${f(FF_MY)} : H_CY1;
         float inside = hBand(abs(E.z - H_ZC), hw, be) * hBand(E.y, ht, be);
         vec3 pc = corr ? vec3(0.25, 0.55, 0.95) * (0.25 + 0.75 * uField) : vec3(0.4, 0.48, 0.6);
         col += pc * inside / (1.0 + be * 0.5);
@@ -470,13 +482,15 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
           vec3 vd = V / max(dist, 1e-3);
           // Kontakt-Verdunkelung: unten an Wänden/Aufbauten, Boden an den Längswänden, dunklere Deckenzone
           float hb = vHP.y - H_Y0;
-          float occ = mix(0.55, 1.0, smoothstep(0.0, 3.5, hb)) * mix(0.8, 1.0, smoothstep(H_Y1 - 1.0, H_Y1 - 9.0, vHP.y));
-          float edge = mix(0.72, 1.0, 1.0 - smoothstep(26.0, 41.0, abs(vHP.z - H_ZC)));
           // Flächenschattierung wie unter einem hellen Lampenhimmel: Oberseiten hell, Flanken dunkler,
           // Unterseiten dunkel; zur Startposition (−X) gewandte Flächen etwas heller → plastische Kästen
           vec3 hn = normalize(vHN) * (gl_FrontFacing ? 1.0 : -1.0);
+          // Kontakt-Verdunkelung nur für Wandfüße und Aufbauten, nicht für den Boden selbst (Improvements 6c:
+          // der Boden war nur halb so hell wie in der Vorlage)
+          float occ = mix(mix(0.55, 1.0, smoothstep(0.0, 3.5, hb)), 1.0, step(0.9, hn.y) * step(hb, 0.25)) * mix(0.8, 1.0, smoothstep(H_Y1 - 1.0, H_Y1 - 9.0, vHP.y));
+          float edge = mix(0.8, 1.0, 1.0 - smoothstep(26.0, 41.0, abs(vHP.z - H_ZC)));
           float shade = clamp(0.72 + 0.28 * hn.y + 0.16 * max(-hn.x, 0.0) - 0.06 * max(hn.x, 0.0), 0.38, 1.0);
-          float pool = 0.64 + 0.62 * hLightField(vHP);
+          float pool = 0.52 + 0.8 * hLightField(vHP);
           outgoingLight *= mix(1.0, occ * shade * (hb < 0.25 ? edge : pool), uAO);
           if (uGloss > 0.0) {
             float c = clamp(-vd.y, 0.0, 1.0);
@@ -495,7 +509,7 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
                 + (texture2D(uRefl, ruv + st).rgb + texture2D(uRefl, ruv - st).rgb) * 0.2
                 + (texture2D(uRefl, ruv + vec2(-st.x, 2.6 * st.y)).rgb + texture2D(uRefl, ruv - vec2(-st.x, 2.6 * st.y)).rgb) * 0.15;
               // etwas Grundhelligkeit (gestreutes Hallenlicht): polierter Stahl, kein schwarzer Spiegel
-              refl = refl * vec3(0.8, 0.86, 0.94) + vec3(0.06, 0.07, 0.085);
+              refl = refl * vec3(0.82, 0.85, 0.88) + vec3(0.07, 0.075, 0.08);
             } else {
               refl = hFloorRefl(vHP, vd);
             }
@@ -504,7 +518,7 @@ function hallShade(mat, U, { gloss = 0, ao = 1, haze = 1 } = {}) {
           }
           // Dunst in der Tiefe: kühles, helles Graublau
           float hz = (1.0 - exp(-max(dist - 18.0, 0.0) * 0.01)) * 0.34 * uHaze;
-          outgoingLight = mix(outgoingLight, vec3(0.27, 0.32, 0.4), hz);
+          outgoingLight = mix(outgoingLight, vec3(0.29, 0.31, 0.35), hz);
         }
         #include <opaque_fragment>`,
       );
@@ -582,15 +596,15 @@ export function buildHangar() {
     return hallShade(m, HU, opt);
   };
   const LAMP = { ao: 0, haze: 0.45 };
-  const wall = basic(0.58, 0.63, 0.75, wallTexture());
-  const ceil = basic(0.3, 0.33, 0.4, wallTexture());
-  const floorMat = basic(0.46, 0.49, 0.56, floorTexture(), { gloss: 1.5 });
+  const wall = basic(0.46, 0.485, 0.53, wallTexture());
+  const ceil = basic(0.26, 0.28, 0.32, wallTexture());
+  const floorMat = basic(0.68, 0.69, 0.72, floorTexture(), { gloss: 0.85 });
   const grate = basic(0.36, 0.38, 0.42, grateTexture(), { gloss: 0.9 });
-  const steel = basic(0.3, 0.33, 0.39);
+  const steel = basic(0.3, 0.32, 0.36);
   const darkSteel = basic(0.08, 0.09, 0.115);
-  const midSteel = basic(0.22, 0.24, 0.29);
+  const midSteel = basic(0.22, 0.235, 0.26);
   const yellow = basic(0.44, 0.31, 0.1);
-  const frameMat = basic(0.5, 0.54, 0.64, beamTexture());
+  const frameMat = basic(0.5, 0.53, 0.58, beamTexture());
   const lineMat = basic(0.5, 0.35, 0.1, null, { gloss: 1.0 });
   const hazard = basic(0.72, 0.72, 0.74, hazardTexture());
   const hazardFloor = basic(0.62, 0.62, 0.65, hazardTexture(), { gloss: 1.0 });
@@ -599,7 +613,7 @@ export function buildHangar() {
   const guide = basic(0.2, 0.55, 0.85, null, LAMP);
   const emitter = basic(0.28, 0.7, 0.9, null, LAMP);
   const white = basic(0.5, 0.55, 0.6, null, { gloss: 1.0 });
-  const pipeMat = basic(0.34, 0.37, 0.44);
+  const pipeMat = basic(0.34, 0.36, 0.4);
 
   const buckets = new Map();
   const put = (mat, geo) => {
@@ -702,6 +716,39 @@ export function buildHangar() {
     geo.rotateY(Math.PI / 2);
     geo.translate(xH, 0, 0);
     put(wall, geo);
+  }
+  // Gliederung der Stirnwand (Improvements 6c): seit der Korridor schmal ist, blieb um den Durchgang eine große,
+  // gleichförmige Wand. Wie in der Vorlage: Stützen mit Ocker-Kante, ein Querträger mit Lampen über dem Portal,
+  // ein beleuchtetes Fensterband (Leitstand) darüber und dunkle Felder zwischen den Stützen.
+  {
+    const xw = xH - 0.2;
+    const pz = [hz + 5, hz + 14, hz + 24];
+    for (const s of [-1, 1]) {
+      for (const [k, d] of pz.entries()) {
+        const z = zc + s * d;
+        box(steel, [xw - 2.2, y0, z - 1.4], [xw, y1, z + 1.4], 9);
+        box(darkSteel, [xw - 2.6, y0, z - 0.5], [xw - 2.2, y1, z + 0.5]);
+        if (k !== 1) box(yellow, [xw - 2.3, y0 + 2, z - s * 1.45 - 0.08], [xw - 0.3, y0 + 9, z - s * 1.45 + 0.08]);
+        box(lamp, [xw - 2.5, y0 + 10, z - 0.25], [xw - 2.3, y0 + 15, z + 0.25]);
+      }
+      // dunkle Rücksprünge zwischen den Stützen
+      for (let k = 0; k < pz.length - 1; k++) {
+        const za = zc + s * (pz[k] + 1.4), zb = zc + s * (pz[k + 1] - 1.4);
+        box(darkSteel, [xw - 0.6, y0 + 3, Math.min(za, zb)], [xw, C.y1 + 4, Math.max(za, zb)]);
+        // Leitungen quer durch das dunkle Feld (wie die Rohrbündel der Vorlage)
+        for (const yy of [y0 + 6, y0 + 9.5, y0 + 13]) box(pipeMat, [xw - 1.3, yy - 0.3, Math.min(za, zb)], [xw - 0.7, yy + 0.3, Math.max(za, zb)]);
+        box(darkSteel, [xw - 0.9, C.y1 + 4, Math.min(za, zb)], [xw, C.y1 + 5, Math.max(za, zb)]);
+      }
+    }
+    // Querträger über dem Portal mit Lampenreihe
+    box(frameMat, [xw - 3, C.y1 + 5, zc - hz - 26], [xw, C.y1 + 7, zc + hz + 26], 9);
+    box(yellow, [xw - 3.05, C.y1 + 4.85, zc - hz - 26], [xw - 2.9, C.y1 + 5.1, zc + hz + 26]);
+    for (let z = zc - hz - 22; z <= zc + hz + 22; z += 5.5) box(lamp, [xw - 3.1, C.y1 + 4.6, z - 0.9], [xw - 2.6, C.y1 + 4.85, z + 0.9]);
+    // Leitstand: Fensterband mit Sprossen über dem Querträger
+    const yw0 = C.y1 + 8.5, yw1 = Math.min(y1 - 3, C.y1 + 11.5);
+    box(darkSteel, [xw - 1.2, yw0 - 0.6, zc - 14], [xw, yw1 + 0.6, zc + 14]);
+    box(lampBlue, [xw - 1.25, yw0, zc - 13.4], [xw - 1.15, yw1, zc + 13.4]);
+    for (let z = zc - 13.4; z <= zc + 13.5; z += 3.35) box(darkSteel, [xw - 1.5, yw0, z - 0.18], [xw - 1.1, yw1, z + 0.18]);
   }
   // Portalrahmen um den Durchgang (ragt in die Halle) mit gelber Kante und Warnstreifen in den oberen Ecken
   poly(frameMat, xH - 2.6, xH + 0.2, corrOct, 3.4, -1.7, 5, true);
@@ -997,9 +1044,9 @@ export function buildHangar() {
     // gelbe Querstreben: kurze Stangen aus der Seitenwand
     for (const s of [-1, 1]) {
       const zw = s < 0 ? C.z0 : C.z1;
-      for (const y of [yc - 6, yc - 1.5, yc + 3]) {
-        box(midSteel, [x - 2.2, y - 0.25, Math.min(zw, zw - s * 4)], [x + 2.2, y + 0.25, Math.max(zw, zw - s * 4)]);
-        box(yellow, [x - 2.2, y - 0.3, Math.min(zw - s * 4, zw - s * 3.4)], [x + 2.2, y + 0.3, Math.max(zw - s * 4, zw - s * 3.4)]);
+      for (const y of [yc - hy * 0.38, yc - hy * 0.09, yc + hy * 0.19]) {
+        box(midSteel, [x - 2.2, y - 0.2, Math.min(zw, zw - s * 2)], [x + 2.2, y + 0.2, Math.max(zw, zw - s * 2)]);
+        box(yellow, [x - 2.2, y - 0.22, Math.min(zw - s * 2, zw - s * 1.6)], [x + 2.2, y + 0.22, Math.max(zw - s * 2, zw - s * 1.6)]);
       }
     }
   });
@@ -1011,8 +1058,11 @@ export function buildHangar() {
     put(midSteel, geo);
   }
   for (let x = xH + 3; x < xOut - 3; x += 4.25) {
-    for (const dz of [-6, 6]) box(lamp, [x - 1, C.y1 - 0.5, zc + dz - 0.5], [x + 1, C.y1 - 0.1, zc + dz + 0.5]);
-    for (const dz of [-13, 13]) {
+    for (const dz of [-6, 6]) {
+      box(darkSteel, [x - 1.6, C.y1 - 2.6, zc + dz - 0.8], [x + 1.6, C.y1, zc + dz + 0.8]);
+      box(lamp, [x - 1.4, C.y1 - 2.85, zc + dz - 0.55], [x + 1.4, C.y1 - 2.6, zc + dz + 0.55]);
+    }
+    for (const dz of [-CH_LZ, CH_LZ]) {
       const geo = boxGeo(2, 0.35, 1);
       geo.rotateX(dz > 0 ? -0.65 : 0.65);
       geo.translate(x, C.y1 - cyC * 0.7, zc + dz);
@@ -1023,19 +1073,20 @@ export function buildHangar() {
   for (let x = xH + 2; x < xOut - 3; x += 3.8) {
     for (const s of [-1, 1]) {
       const zw = s < 0 ? C.z0 + 0.8 : C.z1 - 0.8;
-      for (const y of [yc + 7, yc + 2, yc - 4]) box(lampBlue, [x, y - 0.22, zw - 0.25], [x + 2.4, y + 0.22, zw + 0.25]);
+      for (const y of CW_Y.map((d) => yc + d)) box(lampBlue, [x, y - 0.22, zw - 0.25], [x + 2.4, y + 0.22, zw + 0.25]);
     }
   }
-  for (const dz of [-14, -9, -3, 3, 9, 14]) {
+  const fk = (hz - czC) / 21.08; // flacher Boden jetzt schmaler als beim alten, 68 breiten Korridor
+  for (const dz of [-14, -9, -3, 3, 9, 14].map((d) => d * fk)) {
     for (let x = xH + 1; x < xOut - 4; x += 6.5 + Math.abs(dz) * 0.1) box(white, [x, C.y0, zc + dz - 0.1], [x + 3.2, C.y0 + 0.07, zc + dz + 0.1]);
   }
-  for (const x of ribs) for (const s of [-1, 1]) box(lamp, [x + 1.1, yc + 5.6, zc + s * (hz - 0.9) - 0.3], [x + 3.4, yc + 6, zc + s * (hz - 0.9) + 0.3]);
+  for (const x of ribs) for (const s of [-1, 1]) box(lamp, [x + 1.1, yc + hy * 0.35, zc + s * (hz - 0.9) - 0.3], [x + 3.4, yc + hy * 0.35 + 0.4, zc + s * (hz - 0.9) + 0.3]);
   // Modellierte Wanddetails im Korridor: unteres Band zwischen den Spanten (unter den gelben Streben)
   for (const s of [-1, 1]) {
     const zw = s < 0 ? C.z0 : C.z1;
     for (const x of ribs) {
       if (x + 6 > xOut - 3) continue;
-      greeble(x + 0.95, x + 5.05, C.y0 + cyC + 0.3, yc - 6.5, zw, s, 0.5);
+      greeble(x + 0.95, x + 5.05, C.y0 + cyC + 0.3, yc - hy * 0.42, zw, s, 0.5);
     }
   }
   // Gelber Träger oben in der Mitte (Kran-/Trägerbalken der Vorlage) samt Laufkatze
@@ -1045,14 +1096,14 @@ export function buildHangar() {
   box(darkSteel, [xH + 20, C.y1 - 5.8, zc - 1.6], [xH + 24, C.y1 - 3.4, zc + 1.6]);
   // Boden: Linien in Flugrichtung, Gitter, Schwelle und Haltelinie vor dem Feld
   box(grate, [xH, C.y0, zc - 2.2], [xOut, C.y0 + 0.08, zc + 2.2], 2.6);
-  for (const dz of [-6, 6, -17, 17]) box(lineMat, [xH, C.y0, zc + dz - 0.12], [xOut - 2, C.y0 + 0.09, zc + dz + 0.12]);
-  for (const dz of [-11, 11]) box(grate, [xH, C.y0, zc + dz - 0.7], [xOut, C.y0 + 0.07, zc + dz + 0.7], 2.6);
+  for (const dz of [-6, 6, -17, 17].map((d) => d * fk)) box(lineMat, [xH, C.y0, zc + dz - 0.12], [xOut - 2, C.y0 + 0.09, zc + dz + 0.12]);
+  for (const dz of [-11, 11].map((d) => d * fk)) box(grate, [xH, C.y0, zc + dz - 0.7], [xOut, C.y0 + 0.07, zc + dz + 0.7], 2.6);
   for (let x = xH + 3; x < xOut - 6; x += 10) box(lineMat, [x, C.y0, zc - 0.18], [x + 5, C.y0 + 0.1, zc + 0.18]);
   for (let x = xH + 2; x < xOut; x += 9) box(guide, [x, C.y0 + 0.08, zc - 0.45], [x + 2.2, C.y0 + 0.16, zc + 0.45]);
   box(lineMat, [DOOR.x - 6, C.y0, C.z0 + czC], [DOOR.x - 5.7, C.y0 + 0.1, C.z1 - czC]);
   box(hazardFloor, [DOOR.x - 8, C.y0, C.z0 + czC], [DOOR.x - 7.2, C.y0 + 0.08, C.z1 - czC], 1.0);
   // Stirnwand um das Schild (Schild ist kleiner als der Korridor) mit heller Feldkante
-  const ffPts = octPts(C.z0 + 5, C.z1 - 5, C.y0 + 3.5, C.y1 - 3.5, czC, cyC);
+  const ffPts = octPts(C.z0 + FF_MZ, C.z1 - FF_MZ, C.y0 + FF_MY, C.y1 - FF_MY, czC, cyC);
   {
     const sh = new THREE.Shape();
     corrOct.forEach(([z, y], i) => (i ? sh.lineTo(-z, y) : sh.moveTo(-z, y)));
@@ -1071,6 +1122,28 @@ export function buildHangar() {
   poly(darkSteel, DOOR.x - 2.4, DOOR.x - 0.6, ffPts, 1.6, -0.5, 0, true);
   poly(emitter, DOOR.x - 1.0, DOOR.x - 0.3, ffPts, 0.7, 0.2, 0, true);
   poly(steel, DOOR.x - 1.8, DOOR.x + 1.2, corrOct, 1.8, 0.9, 0, true);
+  // Schott in der offenen Außenbucht (Improvements 6c/5b): füllt den großen Buchtrahmen der Außenhaut bis auf die
+  // Korridoröffnung mit dem Kraftfeld, leicht zurückgesetzt, mit dunkler Laibung und Warnstreifen um das Feld
+  const B = BAY_OPEN;
+  const bayPts = octPts(B.z0 - 0.5, B.z1 + 0.5, B.y0 - 0.5, B.y1 + 0.5, ((B.z1 - B.z0) / 2 + 0.5) * 0.38, ((B.y1 - B.y0) / 2 + 0.5) * 0.38);
+  {
+    const sh = new THREE.Shape();
+    bayPts.forEach(([z, y], i) => (i ? sh.lineTo(-z, y) : sh.moveTo(-z, y)));
+    sh.closePath();
+    const hole = new THREE.Path();
+    corrOct.forEach(([z, y], i) => (i ? hole.lineTo(-z, y) : hole.moveTo(-z, y)));
+    hole.closePath();
+    sh.holes.push(hole);
+    const geo = new THREE.ShapeGeometry(sh);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 14, uv.getY(i) / 14);
+    geo.rotateY(Math.PI / 2);
+    geo.translate(DOOR.x + 1.25, 0, 0);
+    put(frameMat, geo);
+  }
+  poly(darkSteel, DOOR.x + 1.25, DOOR.x + 3.8, bayPts, 0.6, -0.3, 0, true);
+  poly(yellow, DOOR.x + 1.2, DOOR.x + 1.5, corrOct, 0.5, -1.6, 0, true);
+  poly(hazard, DOOR.x + 1.2, DOOR.x + 1.45, corrOct, 1.4, -2.8, 1.6, true);
 
   // Geschlossene Innenhaut, von innen sichtbar. Die dünnen Kästen allein verschwinden
   // hinter dem Rumpf bzw. werden vom Nahclip geschluckt; diese Flächen füllen den Blick.
@@ -1145,7 +1218,7 @@ export function buildHangar() {
     for (const dz of [-17, -4, 4, 17]) for (let x = xIn + 6; x < xH - 3; x += 5.5) cone(x, yBot - 2.5, zc + dz, 1.5, 5.5, 17, 1);
     for (const x of frames) for (let z = z0 + hc + 3; z < z1 - hc - 2; z += 6) if (Math.abs(z - zc) > 22) cone(x, y1 - 3.5, z, 1.1, 4.2, 13, 0.7);
     // Korridor: schmalere Kegel unter den Deckenlampen
-    for (let x = xH + 3; x < DOOR.x - 4; x += 8.5) for (const dz of [-6, 6]) cone(x, C.y1 - 0.5, zc + dz, 1.0, 4.0, 16, 0.75);
+    for (let x = xH + 3; x < DOOR.x - 4; x += 8.5) for (const dz of [-6, 6]) cone(x, C.y1 - 2.9, zc + dz, 1.0, 4.0, 14, 0.75);
     const cg = mergeGeometries(cones, false);
     const coneMat = new THREE.ShaderMaterial({
       vertexShader: /* glsl */ `
@@ -1163,10 +1236,12 @@ export function buildHangar() {
       fragmentShader: /* glsl */ `
         varying float vStr, vT, vFace, vDist;
         void main() {
-          float fall = pow(1.0 - vT, 1.6) * smoothstep(0.0, 0.12, vT);
+          // max(): vT wird durch die Interpolation minimal > 1 – pow() einer negativen Zahl ist auf Direct3D NaN,
+          // und der Bloom verschmierte das NaN über das ganze Bild (schwarzer Bildschirm beim Start, Improvements 6c)
+          float fall = pow(max(1.0 - vT, 0.0), 1.6) * smoothstep(0.0, 0.12, vT);
           float nearF = smoothstep(6.0, 26.0, vDist);
           float farF = 1.0 - smoothstep(160.0, 260.0, vDist);
-          float a = 0.11 * vStr * fall * vFace * vFace * nearF * farF;
+          float a = 0.06 * vStr * fall * vFace * vFace * nearF * farF;
           gl_FragColor = vec4(vec3(0.75, 0.83, 1.0) * a, 1.0);
         }`,
       transparent: true,
@@ -1346,10 +1421,10 @@ export function buildHangar() {
 
   // ----- Blitz-Kraftfeld in der Startbucht (Y/Z-Ebene) -----
   const ffMat = forceFieldMaterial();
-  ffMat.uniforms.size.value.set((C.z1 - C.z0 - 10) * 1.6, (C.y1 - C.y0 - 7) * 1.6);
-  ffMat.uniforms.cham.value.set(1 - czC / (hz - 5), 1 - cyC / (hy - 3.5));
+  ffMat.uniforms.size.value.set((C.z1 - C.z0 - 2 * FF_MZ) * 1.6, (C.y1 - C.y0 - 2 * FF_MY) * 1.6);
+  ffMat.uniforms.cham.value.set(1 - czC / (hz - FF_MZ), 1 - cyC / (hy - FF_MY));
   const ffShape = new THREE.Shape();
-  octPts(C.z0 + 5, C.z1 - 5, C.y0 + 3.5, C.y1 - 3.5, czC, cyC).forEach(([z, y], i) => (i ? ffShape.lineTo(z - zc, y - yc) : ffShape.moveTo(z - zc, y - yc)));
+  octPts(C.z0 + FF_MZ, C.z1 - FF_MZ, C.y0 + FF_MY, C.y1 - FF_MY, czC, cyC).forEach(([z, y], i) => (i ? ffShape.lineTo(z - zc, y - yc) : ffShape.moveTo(z - zc, y - yc)));
   ffShape.closePath();
   const ff = new THREE.Mesh(new THREE.ShapeGeometry(ffShape), ffMat);
   // Shape liegt in XY; X der Form ist die Schiff-Z-Achse, Y bleibt Y. Drehen, damit die Fläche nach +X zeigt.
@@ -1358,7 +1433,7 @@ export function buildHangar() {
   // ~1e10, überläuft den HDR-Puffer (Inf) und Bloom macht daraus ein schwarzes bzw. weißes Bild.
   {
     const uv = ff.geometry.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (2 * hz - 10) + 0.5, uv.getY(i) / (2 * hy - 7) + 0.5);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (2 * hz - 2 * FF_MZ) + 0.5, uv.getY(i) / (2 * hy - 2 * FF_MY) + 0.5);
     uv.needsUpdate = true;
   }
   ff.position.set(DOOR.x, yc, zc);
@@ -1430,7 +1505,41 @@ export function buildHangar() {
     },
   };
 
+  // Kollisionsquader in Träger-Koordinaten (Improvements 5b): Hallenwände, Decke, obere Schrägen, Stirnwand, Korridor-
+  // hülle samt Schrägen, Außenschott und geparkte Jäger. Die Rumpfschalen sind im ganzen Hallenquader ausgespart,
+  // ohne diese Quader flog man durch Wände und über dem Korridor in den Rumpf. Den Boden fängt die Landelogik ab.
+  const colliders = [];
+  {
+    const cb = (a, b) => colliders.push([a, b]);
+    const e = 0.3;
+    cb([x0 - 4, y0 - 3, z0 - 4], [xH, y1 + 4, z0 + e]);
+    cb([x0 - 4, y0 - 3, z1 - e], [xH, y1 + 4, z1 + 4]);
+    cb([x0 - 4, y0 - 3, z0], [x0 + 1.4, y1 + 4, z1]);
+    cb([x0, y1 - e, z0], [xH, y1 + 4, z1]);
+    // Ecke (za, ya) mit Schräge der Breite cz und Höhe cy, Innenrichtung sz/sy: drei Stufen
+    const corner = (xa, xb, za, ya, cz, cy, sz, sy) => {
+      for (const [fz, fy] of [[0.25, 0.75], [0.5, 0.5], [0.75, 0.25]]) {
+        const zb = za + sz * cz * fz, yb = ya + sy * cy * fy;
+        cb([xa, Math.min(ya, yb), Math.min(za, zb)], [xb, Math.max(ya, yb), Math.max(za, zb)]);
+      }
+    };
+    corner(x0, xH, z0, y1, hc * 1.3, hc, 1, -1);
+    corner(x0, xH, z1, y1, hc * 1.3, hc, -1, -1);
+    const xs = xH - e, xe = DOOR.x + 3.8;
+    cb([xs, y0 - 3, z0 - 4], [xe, y1 + 4, C.z0 + e]);
+    cb([xs, y0 - 3, C.z1 - e], [xe, y1 + 4, z1 + 4]);
+    cb([xs, C.y1 - e, C.z0], [xe, y1 + 4, C.z1]);
+    corner(xs, xe, C.z0, C.y1, czC, cyC, 1, -1);
+    corner(xs, xe, C.z1, C.y1, czC, cyC, -1, -1);
+    corner(xs, xe, C.z0, C.y0, czC, cyC, 1, 1);
+    corner(xs, xe, C.z1, C.y0, czC, cyC, -1, 1);
+    // geparkte Jäger (Nase +X): 12,5 m lang und breit, mit Fahrwerk ~5,3 m hoch
+    const L = 12.5 * sc, Hh = 5.3 * sc;
+    for (const [x, z] of parked) cb([x - L * 0.55, y0, z - L * 0.5], [x + L * 0.45, y0 + Hh, z + L * 0.5]);
+  }
+
   g.userData = {
+    colliders,
     parkedCount: parked.length,
     floorY: y0,
     reflection,

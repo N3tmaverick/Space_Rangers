@@ -1,8 +1,0 @@
-Offene Punkte aus Improvements_5.md (abgearbeitet am 19.12.2026, Bericht dort unter „Umsetzungsbericht“).
-
-Fre folgende Verbesserungen am Spiel durch:
-
-1. (war 1) Die Laser sehen aktuell aus wie Kugeln. Sie sollen so aussehen (auch von der Dicke), wie in folgendem Video: https://www.youtube.com/watch?v=mZ4J4LeMAIQ
-   **Stand:** In Improvements_5 wurden die Kugeln durch lange, dünne Strahlen ersetzt (src/effects.js, LaserPool: Kern 16 m × Ø 0,28 m, Mantel Ø 0,64 m, Hof Ø 1,9 m, spitz auslaufend, Mindestbreite auf dem Bildschirm). Nach Sichtung durch den Nutzer: sieht **nicht annähernd** wie im Video aus – Punkt gilt als nicht erfüllt. Nächster Schritt: Video Bild für Bild auswerten (Länge, Dicke, Farbe, Leuchten, Geschwindigkeit, Kadenz, Mündungsblitz, Einschlag) und Spielbilder aus gleicher Perspektive direkt daneben vergleichen.
-2. (war 2) Der Start aus dem Hangar soll aussehen wie in Jet_Starting_2 unter Templates. Man soll also aus dem Hangar erst durch einen Korridor und dann durch ein Schild nach draußen fliegen. Versuche das zu 90% zu erreichen. Auch der Hanger sollte so realisitsch wie im Video wirken - also mehrere andere Jäger.
-   **Stand:** Ablauf Halle → Korridor → Blitz-Kraftfeld → All umgesetzt und geprüft; Halle mit Reihen geparkter Jäger, Galerien, Lampenreihen. Optisch ca. 75 %. Es fehlen: Dunst/Volumenlicht in der Halle, Normal-/Bump-Maps und eine feinere, weniger gekachelte Wandtextur, mehr Licht- und Tiefenvariation (Schatten, Kontrast hell/dunkel), weichere Kante des Kraftfelds, detailliertere geparkte Jäger. Außerdem haben Hallenwände und geparkte Jäger keine Kollision, und über dem Korridor (y 12…18) fehlt ein Rumpf-Collider.
