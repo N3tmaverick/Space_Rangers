@@ -1149,12 +1149,19 @@ export function buildDestroyer() {
     const xs = z < ZT ? 14 : 24;
     for (const x of [-xs, xs]) B.box('hangarDark', [x - 2.2, y, z - 3], [x + 2.2, y + 3.2, z + 3]);
   }
-  const hl = new THREE.PointLight(0xff6a30, 5, 220, 1.2);
-  hl.position.set(0, FL + 14, (ZT + HZ1) / 2);
-  g.add(hl);
-  const hl2 = new THREE.PointLight(0xff6a30, 3.5, 120, 1.2);
-  hl2.position.set(0, FL + 9, ZF + 20);
-  g.add(hl2);
+  // Hangarlicht: nur Markierungen. Das Spiel hält eine feste Zahl Punktlichter in der Szene und setzt sie an die
+  // Marker des nächsten Zerstörers – sonst ändert jeder eintreffende Zerstörer die Lichtzahl, und three.js übersetzt
+  // alle beleuchteten Shader neu (das waren die großen Ruckler im Gefecht, Improvements 6).
+  const lightMarker = (intensity, distance, x, y, z) => {
+    const m = new THREE.Object3D();
+    m.position.set(x, y, z);
+    m.userData.lightSpec = { color: 0xff6a30, intensity, distance, decay: 1.2 };
+    m.userData.level = 1;
+    g.add(m);
+    return m;
+  };
+  lightMarker(5, 220, 0, FL + 14, (ZT + HZ1) / 2);
+  lightMarker(3.5, 120, 0, FL + 9, ZF + 20);
 
   // Kraftfeld im Tor, wie am Ausgang der eigenen Träger (blaues Wabenfeld)
   const mouthZ = ZF - 0.2;

@@ -1460,9 +1460,10 @@ export function buildCarrier() {
 
   g.userData.colliders = colliders;
   g.userData.hangar = { min: new THREE.Vector3(...cavity[0]), max: new THREE.Vector3(...cavity[1]) };
-  // Start im Korridor, schwebend, Nase zur Steuerbordbucht (+X). Anführer vorn, Flügelmänner versetzt dahinter.
+  // Start in der Halle auf dem Fahrwerk am Boden (Improvements 6), Nase zum Korridor (+X).
+  // Anführer vorn in der Mittelbahn, Flügelmänner versetzt dahinter.
   const dir = () => new THREE.Vector3(1, 0, 0);
-  const gy = HANGAR.y0 + (GEAR_HEIGHT + 8) / CONFIG.scale.carrier;
+  const gy = HANGAR.y0 + GEAR_HEIGHT / CONFIG.scale.carrier;
   const zc = (HANGAR.z0 + HANGAR.z1) / 2;
   const spawns = [
     [-20, gy, zc],

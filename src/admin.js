@@ -30,6 +30,8 @@ export class AdminPanel {
 
     this.bindSetting('opt-invert', 'invertPitch', 'checkbox');
     this.bindSetting('opt-bloom', 'bloom', 'checkbox');
+    this.bindSetting('opt-msaa', 'msaa', 'checkbox');
+    this.bindSetting('opt-autores', 'autoRes', 'checkbox');
     this.bindSetting('opt-sens', 'sensitivity', 'range');
     this.bindSetting('opt-deadzone', 'deadzone', 'range');
     this.bindSetting('opt-vol-master', 'volumeMaster', 'range');

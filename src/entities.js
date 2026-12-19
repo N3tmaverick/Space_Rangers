@@ -2,11 +2,12 @@
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { buildMissile, glowSprite, glowTexture } from './models.js';
+import { buildMissile, glowSprite } from './models.js';
 import { buildDestroyerTurret } from './models/destroyer.js';
 import { buildPlayerShip, GEAR_HEIGHT } from './models/fighter.js';
 import { buildEnemyFighter } from './models/enemyFighter.js';
 import { atmoAltitude, downDir } from './planet.js';
+import { fireProxy, adoptFireProxies } from './effects.js';
 
 const FWD = new THREE.Vector3(0, 0, -1);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -388,6 +389,8 @@ export class Player {
     // (Weltkoordinate, vom Spiel je Bild gesetzt, null außerhalb des eigenen Hangars)
     this.onGround = false;
     this.groundY = null;
+    this.liftT = 1; // 0..1 Fortschritt des senkrechten Abhebens (1 = frei fliegend)
+    this.landing = false;
     this.lastDamage = -99;
     this.groundHit = 0;
     if (this.dmg) this.dmg.repair();
@@ -552,11 +555,15 @@ export class Player {
       tYaw += dm.yawBias;
     }
     const G = CONFIG.taxi;
-    if (this.onGround) {
-      // Auf dem Fahrwerk: nur lenken (Bugrad), kein Rollen; Nase hoch erst ab Abhebegeschwindigkeit
+    // Landeanflug in der Halle: Gas ganz weg und knapp über dem Boden → Fahrwerk aus, sanft aufsetzen
+    const gasOff = this.throttle < 0.01 && input.value('throttleUp') < 0.3 && input.value('boost') < 0.3;
+    const hgt = this.groundY !== null ? this.mesh.position.y - this.groundY : Infinity;
+    this.landing = !this.onGround && this.groundY !== null && gasOff && hgt < G.gearHeight;
+    if (this.onGround || this.liftT < 1) {
+      // Auf dem Fahrwerk bzw. beim senkrechten Abheben: auf der Stelle drehen (Gieren), kein Rollen/Nicken
       tYaw *= G.steer;
       tRoll = 0;
-      if (tPitch < 0 || this.speed < G.liftoffSpeed) tPitch = 0;
+      tPitch = 0;
     } else if (this.groundY !== null) {
       // In der Halle in der Luft: Nase nur gedämpft heben, unter der Hallendecke sanft abfangen
       tPitch *= G.hangarPitch;
@@ -593,8 +600,9 @@ export class Player {
       }
       if (braking) target = 0;
       let acc = (this.boosting ? P.accel * 1.8 : P.accel) * (braking ? 1.5 : 1);
-      // Auf dem Fahrwerk zieht der Jäger langsamer an (Anrollen wie in der Startvorlage)
-      if (this.onGround && this.speed < target) acc = Math.min(acc, CONFIG.taxi.accel * (this.boosting ? 1.6 : 1));
+      // Am Boden steht der Jäger; beim senkrechten Abheben nimmt er erst langsam Fahrt auf (wie in der Startvorlage)
+      if (this.onGround) target = 0;
+      else if (this.liftT < 1) target = Math.min(target, G.liftCreep + (P.maxSpeed - G.liftCreep) * this.liftT * this.liftT);
       if (this.speed < target) this.speed = Math.min(target, this.speed + acc * dt);
       else this.speed = Math.max(target, this.speed - acc * dt);
     }
@@ -610,33 +618,50 @@ export class Player {
         else this.moveDir.normalize();
       } else this.moveDir.copy(fwd);
     }
-    // Am Boden: waagerecht rollen (Nase nur um die Hochachse gedreht)
-    if (this.onGround) {
-      if (tPitch > 0.05 || this.speed >= G.autoLiftSpeed) {
-        // Abheben: Fahrwerk verlässt den Boden, beim selbsttätigen Abheben hebt sich die Nase leicht
-        this.onGround = false;
-        if (tPitch <= 0.05) this.mesh.quaternion.multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), 0.03));
-      } else {
-        fwd.y = 0;
-        if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
-        fwd.normalize();
-        this.mesh.quaternion.setFromUnitVectors(FWD, fwd);
-        this.moveDir.copy(fwd);
-        this.angVel.x = 0;
-        this.angVel.z = 0;
-      }
+    // Am Boden und beim Abheben: waagerecht (Nase nur um die Hochachse gedreht)
+    if (this.onGround && !gasOff) {
+      // Gas am Boden: senkrecht abheben, das Fahrwerk fährt dabei selbsttätig ein
+      this.onGround = false;
+      this.liftT = 0;
+    }
+    if (this.onGround || this.liftT < 1 || this.landing) {
+      fwd.y = 0;
+      if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+      fwd.normalize();
+      _q1.setFromUnitVectors(FWD, fwd);
+      // Beim Landen weich in die Waagerechte, sonst sofort
+      if (this.landing && !this.onGround) this.mesh.quaternion.slerp(_q1, 1 - Math.exp(-3 * dt));
+      else this.mesh.quaternion.copy(_q1);
+      this.moveDir.copy(this.landing && !this.onGround ? this.forward(_v1) : fwd);
+      this.angVel.x = 0;
+      this.angVel.z = 0;
     }
     this.vel.copy(this.moveDir).multiplyScalar(this.speed);
+    if (this.groundY !== null && !this.onGround) {
+      if (this.liftT < 1) {
+        // Senkrechter Steigflug auf Schwebehöhe
+        this.liftT = Math.min(1, this.liftT + dt / G.liftTime);
+        const want = this.groundY + G.hoverHeight;
+        this.vel.y += Math.max(0, Math.min(G.liftRate, (want - this.mesh.position.y) * 2.5));
+      } else if (this.landing) {
+        // Sinkflug zum Boden, langsam genug für ein weiches Aufsetzen
+        this.vel.y = Math.min(this.vel.y, -G.sinkRate * Math.min(1, 0.35 + hgt / 3));
+      }
+    }
+    if (this.groundY === null) this.liftT = 1;
     const yPrev = this.mesh.position.y;
     this.mesh.position.addScaledVector(this.vel, dt);
     if (this.groundY !== null && this.mesh.position.y < this.groundY) {
-      // Hallenboden: nicht tiefer als das Fahrwerk; langsam aufgesetzt → wieder rollen
+      // Hallenboden: nicht tiefer als das Fahrwerk; langsam aufgesetzt → steht wieder
       this.mesh.position.y = this.groundY;
       if (this.vel.y < 0) {
         this.groundHit = Math.max(this.groundHit, -this.vel.y);
         this.vel.y = 0;
       }
-      if (!this.onGround && this.speed < G.liftoffSpeed) this.onGround = true;
+      if (!this.onGround && this.landing && this.speed < G.liftoffSpeed) {
+        this.onGround = true;
+        this.speed = Math.min(this.speed, 4);
+      }
     }
     // Hallendecke: von unten fest begrenzt (kein Steigflug ins Tor-Oberteil); wer hoch durchs Tor
     // hereinkommt, wird sanft abgesenkt statt zu springen
@@ -657,8 +682,9 @@ export class Player {
     if (ud0.setSun) ud0.setSun(ud0.sun.value + ((this.inHangar ? 0.15 : 1) - ud0.sun.value) * Math.min(1, 4 * dt));
     // Fahrwerk: im eigenen Hangar knapp über dem Boden ausgefahren, sonst eingefahren
     if (ud0.setGear) {
-      const want = this.groundY !== null && (this.onGround || this.mesh.position.y - this.groundY < G.gearHeight) ? 1 : 0;
-      const step = 1.4 * dt;
+      // Fahrwerk: am Boden und im Landeanflug (Gas weg, knapp über dem Boden) aus, bei Gas automatisch ein
+      const want = this.groundY !== null && (this.onGround || this.landing) ? 1 : 0;
+      const step = (want ? 1.6 : 1.2) * dt;
       ud0.gear += Math.max(-step, Math.min(step, want - ud0.gear));
       ud0.setGear(ud0.gear);
     }
@@ -1127,6 +1153,8 @@ export class Wingman extends AIShip {
     this.launchDir = launchDir.clone();
     this.mesh.quaternion.setFromUnitVectors(FWD, dir);
     this.mode = 'docked';
+    // Steht auf dem Fahrwerk am Boden; beim Start erst senkrecht auf Schwebehöhe (Improvements 6)
+    this.liftY = pos.y + CONFIG.taxi.hoverHeight + 1.5;
     this.dmg.repair();
     this.speed = 0;
     this.vel.set(0, 0, 0);
@@ -1236,7 +1264,11 @@ export class Wingman extends AIShip {
       // Durch den Korridor fliegen (nicht rollen): Nase auf den Ausgang, Flügel in Kampfstellung
       desired.copy(this.launchDir);
       speed = W.speed;
-      this.speed = Math.min(this.speed + CONFIG.taxi.wingAccel * 1.35 * dt, W.speed);
+      // Erst senkrecht abheben, dann beschleunigen
+      const climb = this.liftY !== undefined ? this.liftY - this.pos.y : 0;
+      if (climb > 0.05) this.pos.y += Math.min(climb, Math.max(1.2, climb * 2.5) * dt);
+      if (climb < 1.5) this.speed = Math.min(this.speed + CONFIG.taxi.wingAccel * 1.35 * dt, W.speed);
+      else this.speed = Math.min(this.speed + 3 * dt, CONFIG.taxi.liftCreep);
       const ud = this.mesh.userData;
       if (ud.setGear && ud.gear > 0) {
         ud.gear = Math.max(0, ud.gear - 1.8 * dt);
@@ -1691,13 +1723,12 @@ export class Cruiser {
       this.deathSmoke = [];
       const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
       for (let i = 0; i < 8; i++) {
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: glowTexture(), color: 0x1a1c20, transparent: true, opacity: 0.5, depthWrite: false,
-        }));
-        sp.scale.setScalar((70 + Math.random() * 90) / this.group.scale.x);
+        // Rauchquelle (unsichtbar, HullFires stößt die eigentlichen Rauchwolken aus)
+        const sp = fireProxy((70 + Math.random() * 90) / this.group.scale.x, true);
+        sp.material.opacity = 0.5;
         sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
         sp.position.y += (12 + Math.random() * 20) / this.group.scale.x;
-        sp.userData.rise = 0.4 + Math.random() * 1.2;
+        sp.userData.rise = 0; // Rauch steigt in HullFires auf, die Quelle bleibt am Rumpf
         sp.userData.smoke = true;
         this.group.add(sp);
         this.deathSmoke.push(sp);
@@ -1826,7 +1857,7 @@ Cruiser.prototype.becomeWreck = function (game) {
   this.engineGlows = [];
   this.engineLights = [];
   this.group.traverse((o) => {
-    if (o.isPointLight) this.engineLights.push(o);
+    if (o.userData.lightSpec) this.engineLights.push(o);
     if (o.isSprite && o.material && o.material.blending === THREE.AdditiveBlending) this.engineGlows.push(o);
     if (o.isMesh && o.material) this.materials.add(o.material);
   });
@@ -1834,7 +1865,7 @@ Cruiser.prototype.becomeWreck = function (game) {
   this.fires = [];
   const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
   for (let i = 0; i < 9; i++) {
-    const sp = glowSprite(0xff7a2a, 55 + Math.random() * 70);
+    const sp = fireProxy(55 + Math.random() * 70);
     sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
     this.group.add(sp);
     this.fires.push(sp);
@@ -1842,13 +1873,10 @@ Cruiser.prototype.becomeWreck = function (game) {
   // Dunkle Rauchsäulen, die mit dem Wrack sinken (die aus der Explosionsphase bleiben)
   this.smokes = this.deathSmoke ? this.deathSmoke.slice() : [];
   for (let i = 0; i < 12; i++) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: 0x16181c, transparent: true, opacity: 0.55, depthWrite: false,
-    }));
-    const sz = (90 + Math.random() * 110) / this.group.scale.x;
-    sp.scale.setScalar(sz);
+    const sp = fireProxy((90 + Math.random() * 110) / this.group.scale.x, true);
+    sp.material.opacity = 0.55;
     sp.position.copy(this.randomHullPoint(new THREE.Vector3()).applyMatrix4(inv));
-    sp.userData.rise = 0.6 + Math.random() * 1.4;
+    sp.userData.rise = 0;
     sp.userData.smoke = true;
     this.group.add(sp);
     this.smokes.push(sp);
@@ -1892,7 +1920,7 @@ Cruiser.prototype.updateWreck = function (dt, game) {
     const sc = this.group.scale.x;
     for (const sp of this.smokes) {
       if (!sp.parent) continue;
-      sp.position.y += (sp.userData.rise || 1) * dt * (16 / sc);
+      sp.position.y += (sp.userData.rise ?? 1) * dt * (16 / sc);
       sp.scale.setScalar(Math.min(240 / sc, sp.scale.x * (1 + 0.08 * dt)));
       sp.material.opacity = 0.28 + Math.random() * 0.38;
     }
@@ -1930,10 +1958,7 @@ Cruiser.prototype.updateWreck = function (dt, game) {
       if (sp.userData.baseOp == null) sp.userData.baseOp = sp.material.opacity || 0.85;
       sp.material.opacity = sp.userData.baseOp * dim;
     }
-    for (const l of this.engineLights || []) {
-      if (l.userData.baseI == null) l.userData.baseI = l.intensity;
-      l.intensity = l.userData.baseI * dim;
-    }
+    for (const l of this.engineLights || []) l.userData.level = dim;
     if (Math.random() < dt * (6 + this.heat * 10)) {
       const p = this.randomHullPoint(new THREE.Vector3());
       game.effects.explosion(p, 1 + this.heat * 1.5);
@@ -2001,7 +2026,7 @@ Cruiser.prototype.updateSinking = function (dt, game, aa) {
     const p = this.randomHullPoint(new THREE.Vector3());
     game.wreckBlast(this, p, 3 + Math.random() * 4, 2 + Math.floor(Math.random() * 5));
     if (this.fires.length < 18 && !this.bow) {
-      const sp = glowSprite(0xff7a2a, 40 + Math.random() * 50);
+      const sp = fireProxy(40 + Math.random() * 50);
       sp.position.copy(this.group.worldToLocal(p.clone()));
       this.group.add(sp);
       this.fires.push(sp);
@@ -2042,6 +2067,7 @@ Cruiser.prototype.breakApart = function (game) {
     else this.fires.push(o);
   });
   this.scene.add(bow);
+  adoptFireProxies(bow);
   this.bow = bow;
   // Schnittebenen im Modellraum: Heck behält z ≥ cutZ, Bug z ≤ cutZ
   this.cutLocalStern = new THREE.Plane(new THREE.Vector3(0, 0, 1), -R.cutZ);
@@ -2369,7 +2395,7 @@ export class Carrier {
     if (!this.alive) return;
     this.hp -= n;
     if (at && this.fires.length < 16 && Math.random() < 0.25) {
-      const sp = glowSprite(0xff7a2a, (25 + Math.random() * 30) / this.group.scale.x);
+      const sp = fireProxy((25 + Math.random() * 30) / this.group.scale.x);
       sp.position.copy(this.group.worldToLocal(at.clone()));
       this.group.add(sp);
       this.fires.push(sp);
@@ -2418,7 +2444,7 @@ export class Carrier {
     this.group.userData.baysDark = true;
     for (const f of this.group.userData.bayFields || []) f.visible = false;
     this.group.traverse((o) => {
-      if (o.isPointLight) o.visible = false;
+      if (o.userData.lightSpec) o.userData.level = 0;
       if (o.isMesh && o.material) {
         for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
           if (m.isMeshStandardMaterial) {
@@ -2474,7 +2500,7 @@ export class Station {
     this.hp -= n;
     // Brandherde an Trefferstellen
     if (at && this.fires.length < 14 && Math.random() < 0.04) {
-      const sp = glowSprite(0xff7a2a, 25 + Math.random() * 25);
+      const sp = fireProxy(25 + Math.random() * 25);
       sp.position.copy(this.group.worldToLocal(at.clone()));
       this.group.add(sp);
       this.fires.push(sp);

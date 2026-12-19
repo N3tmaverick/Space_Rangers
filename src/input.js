@@ -95,6 +95,8 @@ export const DEFAULT_SETTINGS = {
   volumeMusic: 0.5,
   volumeVoice: 0.9,
   bloom: true,
+  msaa: true, // Kantenglättung (wirkt nach Neuladen)
+  autoRes: true, // Auflösung automatisch an die Bildrate anpassen
 };
 
 function clone(o) {

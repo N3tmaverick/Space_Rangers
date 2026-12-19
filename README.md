@@ -20,7 +20,10 @@ npm start          # baut das Spiel und startet http://localhost:8080
 ## Spielprinzip
 
 - Du startest in der **Hangarhalle** des eigenen Trägers (wie in `templates/Jet_Starting_2.mp4`), zusammen mit **vier Flügelmännern**
-  (Blue 2–5, du bist Blue 1), zwischen Reihen geparkter Jäger. Gib Schub (W) – du fliegst durch die Halle, dann durch den achteckigen
+  (Blue 2–5, du bist Blue 1), zwischen Reihen geparkter Jäger. Alle Jäger **stehen auf ihrem Fahrwerk am Hallenboden**.
+  Gib Schub (W): Dein Jäger hebt senkrecht ab, das **Fahrwerk fährt automatisch ein**, dann nimmt er Fahrt auf. Nimmst du in der
+  Halle das Gas ganz weg (S), während du knapp über dem Boden (unter 6 m) schwebst, **fährt das Fahrwerk wieder aus** und der Jäger
+  setzt sanft auf. Du fliegst durch die Halle, dann durch den achteckigen
   **Startkorridor** und zuletzt durch das knisternde **Blitz-Kraftfeld** in der mittleren Steuerbordbucht ins All (die Startbuchten liegen
   **seitlich** im Rumpf wie in `templates/Carrier.jpg`: drei leuchtende Achtecke je Flanke). Das Kraftfeld schaltet beim Anflug mit Brummen ab, die Staffel folgt versetzt und wirbelt am Ausgang Staub auf. Ist die Startbahn wieder
   frei, schaltet sich das Kraftfeld nach 3 s wieder ein. Du bist der Staffelführer:
@@ -43,7 +46,9 @@ npm start          # baut das Spiel und startet http://localhost:8080
 - **Waffen:** Laser (unbegrenzt, können überhitzen; lange, dünne Strahlen mit weißem Kern wie in *Star Wars: Squadrons*) und **Raketen (max. 10)**, die das erfasste Ziel verfolgen.
 - **Aufmunitionieren:** Fliege zurück in den Hangar eines intakten Trägers – durch die mittlere Bucht an der Steuerbordflanke
   (von außen sieht man den beleuchteten Korridor, das Kraftfeld öffnet sich beim Anflug; bei wenig Raketen oder Rumpf zeigt das HUD
-  den Weg). Dort werden Raketen auf 10 aufgefüllt, Schild und Rumpf repariert.
+  den Weg). **Lande** dort (Gas ganz weg knapp über dem Boden): Nur ein Jäger, der auf dem Fahrwerk steht, wird aufmunitioniert
+  (Raketen auf 10, Täuschkörper auf 6). Schild und Rumpf werden im Hangar repariert. Das HUD zeigt an, wenn du zum
+  Aufmunitionieren noch landen musst.
 - **Zerstörer vernichten – zwei Wege:**
   1. **Brücke:** Schieße zuerst die beiden **Schildgeneratoren** (Kuppeln neben der Brücke) ab; danach ist die
      **Brücke** angreifbar. Fällt die Brücke, ist der Zerstörer verloren.
@@ -136,7 +141,8 @@ Lautstärke im Admin-Bereich unter *Funksprüche* (0 = aus, die Untertitel bleib
 
 Alle Tasten und Gamepad-Tasten/-Achsen sind im **Admin-Bereich** (Hauptmenü oder Pause) frei belegbar:
 auf eine Belegung klicken und die neue Taste drücken bzw. Gamepad-Taste/Stick bewegen. Rechtsklick löscht eine Belegung.
-Dort gibt es außerdem Empfindlichkeit, Invertierung, Totzone, Lautstärken und Grafikeinstellungen.
+Dort gibt es außerdem Empfindlichkeit, Invertierung, Totzone, Lautstärken und Grafikeinstellungen
+(Bloom, Kantenglättung, automatische Auflösung).
 Alles wird im Browser gespeichert (localStorage).
 
 ## Grafik
@@ -183,6 +189,13 @@ Alles wird im Browser gespeichert (localStorage).
     Gitterarmen an den Ringen 3 und 5. Diese beiden Andockringe stehen still (Ausleger, Kapseln und Schiffe haben
     Kollisionsquader), die übrigen vier Ringe rotieren gegenläufig (`DOCK_STATIC` in `station.js`).
 - Umgebungsreflexionen, prozeduraler Nebel-Himmel, mehrlagiges Sternenfeld.
+- **Bildaufbereitung:** HDR-Puffer mit 4× Kantenglättung (MSAA), Bloom in halber Auflösung, ACES-Tonemapping und ein
+  leichtes Grading (Vignette, Kontrast).
+- **Performance:** Alle Shader werden beim Laden übersetzt, auch die der später eintreffenden Schiffe, der Feindjäger und
+  aller Effekt-Pools. Die Zahl der Punktlichter bleibt konstant: Die Hangarlichter der Zerstörer sind Marker, an die das
+  Spiel zwei feste Lichter setzt. Jede Änderung der Lichtzahl ließ three.js früher alle beleuchteten Shader neu übersetzen,
+  daher kamen die Ruckler im Gefecht. Die **automatische Anpassung** schaltet bei weniger als ~45 Bildern/s zuerst die
+  Kantenglättung ab und senkt dann die Renderauflösung (bis 55 %). Läuft es wieder flüssig, steigt die Auflösung zurück.
 - **Boost:** Beim Boost (Shift) ziehen die Sterne zu Streifen und das Bild verschwimmt zum Rand hin
   (radiale Bewegungsunschärfe). Die Bildmitte bleibt scharf.
 

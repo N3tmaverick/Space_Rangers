@@ -328,7 +328,11 @@ export class UI {
     let status = '';
     let statusCls = '';
     if (game.playerInOwnHangar && p.alive) {
-      status = 'HANGAR · ' + (game.playerHangar ? game.playerHangar.name : 'Träger').toUpperCase() + (p.hull < CONFIG.player.hullMax && p.speed >= 6 ? ' – Raketen aufgefüllt · zum Reparieren anhalten' : ' – Raketen & Rumpf werden aufgefüllt');
+      const needAmmo = p.missiles < CONFIG.missile.max || p.countermeasures < CONFIG.countermeasure.max;
+      status = 'HANGAR · ' + (game.playerHangar ? game.playerHangar.name : 'Träger').toUpperCase() +
+        (!p.onGround && needAmmo ? ' – zum Aufmunitionieren landen (Gas ganz weg)'
+          : p.hull < CONFIG.player.hullMax && p.speed >= 6 ? ' – zum Reparieren anhalten'
+          : p.onGround ? ' – gelandet · aufmunitioniert' : ' – Gas ganz weg zum Landen');
       statusCls = 'good';
     } else if (game.enemyHangar) {
       status = 'FEINDLICHER HANGAR · Schilde, dann die Brücke!';

@@ -113,7 +113,7 @@
       Leertaste Laser · F Rakete · T Zielwechsel · V Kamera · Esc Pause<br>
       <b>Energie:</b> 1 Antrieb · 2 Waffen · 3 Schilde · 4 ausgeglichen · <b>5 / 6</b> Schild vorn / hinten bündeln · <b>X</b> Täuschkörper gegen Lenkraketen · <b>Shift + C</b> Drift-Kurve<br>
       <b>Gamepad:</b> Linker Stick steuern · Rechter Stick Schub · LB/RB Rollen · RT Laser · X Rakete · Y Ziel · A Boost · LT Bremsen · B Kamera · L3/Select/R3 Energie · Steuerkreuz → Täuschkörper · Start Pause<br>
-      Start: Mit W durch Halle und Startkorridor – das Blitz-Kraftfeld am Ausgang schaltet ab. Anstoßen beschädigt den Jäger, Flügel brechen bei schnellem Aufprall ab. Raketen (max. 10) werden im Hangar des eigenen Trägers wieder aufgefüllt.
+      Start: Dein Jäger steht auf dem Fahrwerk – mit W hebt er ab (Fahrwerk fährt ein) und fliegt durch Halle und Startkorridor, das Blitz-Kraftfeld am Ausgang schaltet ab. Anstoßen beschädigt den Jäger, Flügel brechen bei schnellem Aufprall ab. Raketen (max. 10) werden im Hangar des eigenen Trägers aufgefüllt – dazu Gas ganz weg und knapp über dem Boden landen (Fahrwerk fährt aus).
     </div>
     <div id="pad-status-menu" class="pad-status"></div>
   </div>
@@ -163,6 +163,8 @@
         <label>Funksprüche (englische Sprachausgabe, 0 = aus) <span id="opt-vol-voice-val"></span><input type="range" id="opt-vol-voice" min="0" max="1" step="0.05"></label>
         <h3>Grafik</h3>
         <label><input type="checkbox" id="opt-bloom"> Leuchteffekte (Bloom)</label>
+        <label><input type="checkbox" id="opt-msaa"> Kantenglättung (wirkt nach Neuladen der Seite)</label>
+        <label><input type="checkbox" id="opt-autores"> Auflösung automatisch anpassen (flüssiger bei schwacher Grafik)</label>
         <div class="buttons">
           <button id="btn-admin-reset">Standard wiederherstellen</button>
           <button id="btn-admin-back" class="primary">Zurück</button>
@@ -171,6 +173,6 @@
     </div>
   </div>
 
-  <script defer src="dist/space-rangers.js?v=impr5"></script>
+  <script defer src="dist/space-rangers.js?v=impr6"></script>
 </body>
 </html>

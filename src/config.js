@@ -129,14 +129,18 @@ export const CONFIG = {
     repairDelay: 2.5, // s Ruhe im Hangar nach dem letzten Stoß, bevor repariert wird
     repairStep: 1.2, // s je wiederhergestelltem Flügel im Hangar
   },
-  // Start aus dem Hangar wie in templates/Jet_Starting.mp4: Jäger stehen auf dem Fahrwerk, rollen mit Schub an
-  // und heben ab; das Kraftfeld am Ausgang schaltet ab, sobald ein eigener Jäger startet oder anfliegt.
+  // Start aus dem Hangar wie in templates/Jet_Starting_2.mp4 (Improvements 6): Jäger stehen auf dem Fahrwerk am Boden.
+  // Gas → senkrecht auf Schwebehöhe abheben, Fahrwerk fährt dabei ein, dann Fahrt aufnehmen. Gas ganz weg knapp über dem
+  // Boden → Fahrwerk fährt aus, der Jäger sinkt und setzt auf. Aufmunitioniert wird nur am Boden.
   taxi: {
-    liftoffSpeed: 30, // ab hier lässt sich die Nase hochziehen (m/s)
-    accel: 20, // Beschleunigung beim Rollen auf dem Fahrwerk (m/s²)
-    autoLiftSpeed: 55, // ab hier hebt der Jäger von selbst ab
-    steer: 0.55, // Lenkung am Boden (Anteil der Gierrate)
-    gearHeight: 6, // so hoch über dem Boden bleibt das Fahrwerk ausgefahren (m)
+    liftoffSpeed: 30, // bis zu diesem Tempo kann der Jäger aufsetzen (m/s)
+    steer: 0.55, // Drehen auf der Stelle am Boden (Anteil der Gierrate)
+    gearHeight: 6, // unter dieser Höhe über dem Boden fährt das Fahrwerk bei Gas 0 aus und der Jäger landet (m)
+    hoverHeight: 4.5, // Schwebehöhe nach dem senkrechten Abheben (m über Fahrwerkshöhe)
+    liftTime: 1.5, // Dauer des Abhebens (s), währenddessen wenig Vorwärtsfahrt
+    liftRate: 5, // höchste Steigrate beim Abheben (m/s)
+    liftCreep: 4, // Vorwärtstempo zu Beginn des Abhebens (m/s)
+    sinkRate: 3, // Sinkrate beim Landen (m/s) – unter der Schwelle für Bodenschaden
     wingAccel: 26, // Beschleunigung der Flügelmänner beim Anrollen (m/s²)
     wingStagger: 0.9, // Abstand zwischen den Starts der Flügelmänner (s)
     rollTrigger: 6, // ab diesem Tempo des Anführers rollen die Flügelmänner los (m/s)

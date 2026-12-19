@@ -8,12 +8,33 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG } from './config.js';
-import { buildCockpit, glowSprite } from './models.js';
+import { buildCockpit, buildMissile } from './models.js';
+import { buildEnemyFighter } from './models/enemyFighter.js';
 import { buildCarrier } from './models/carrier.js';
-import { maskSun } from './models/fighter.js';
+import { maskSun, buildPlayerShip, GEAR_HEIGHT } from './models/fighter.js';
 import { buildDestroyer } from './models/destroyer.js';
 import { buildStation } from './models/station.js';
-import { Particles, LaserPool, Debris, Dust, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS } from './effects.js';
+import { Particles, LaserPool, Debris, Dust, buildSpace, SpeedLines, ZoomBlurShader, SUN_POS, fireProxy } from './effects.js';
+
+// Abschluss-Grading im linearen HDR-Bild: weiche Vignette, leicht angehobener Kontrast, kühle Tiefen
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, contrast: { value: 1.06 } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float vignette, contrast; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 d = vUv - 0.5;
+      float v = 1.0 - vignette * smoothstep(0.25, 0.75, dot(d, d) * 2.2);
+      vec3 col = c.rgb * v;
+      // Kontrast um einen mittleren Grauwert (linear ~0,18), Lichter bleiben erhalten
+      col = max(vec3(0.0), 0.18 * pow(col / 0.18, vec3(contrast)));
+      col *= vec3(0.98, 1.0, 1.03);
+      gl_FragColor = vec4(col, c.a);
+    }`,
+};
 import { Player, EnemyFighter, Wingman, Station, Cruiser, Carrier, Missile, Wreck, segmentSphere, hullAimPoint, wingContacts, zoneFromNormal, WING_NAMES } from './entities.js';
 import { PlanetView, atmoAltitude, downDir } from './planet.js';
 import { Radio } from './radio.js';
@@ -25,6 +46,11 @@ const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
 const ARENA_RADIUS = CONFIG.arenaRadius;
+
+// Vorwärtsrichtung eines Jägers (Spieler: forward(), KI: fwd)
+function shipForwardYaw(s, out) {
+  return s.forward ? s.forward(out) : out.copy(s.fwd || out.set(0, 0, -1));
+}
 
 // Großes Schiff gleichmäßig skalieren (Lichtreichweiten mitziehen)
 function scaleShip(g, s) {
@@ -59,6 +85,11 @@ export class Game {
       return edge * dpr > 1440 ? 1440 / edge : dpr;
     };
     this._fitRatio = fitRatio;
+    // Auflösungsfaktor der automatischen Anpassung (1 = volle Auflösung, sinkt bei zu langsamen Bildern)
+    this.resScale = 1;
+    this.frameMs = 16.7;
+    this.slowFor = 0;
+    this.fastFor = 0;
     this.renderer.setPixelRatio(fitRatio());
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setClearColor(0x02030a, 1);
@@ -77,14 +108,26 @@ export class Game {
     this.scene.environmentIntensity = 0.22;
     pmrem.dispose();
 
-    this.composer = new EffectComposer(this.renderer);
+    // HDR-Puffer mit Kantenglättung (4× MSAA, WebGL2). Ohne sie flimmern die feinen Kanten von Spanten,
+    // Rumpfplatten und Linien (Improvements 6). Bei schwacher Grafik schaltet die automatische Anpassung sie ab.
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: settings.msaa === false ? 0 : 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.28, 0.92);
+    // Bloom in halber Auflösung: weicherer Lichthof und deutlich weniger Füllrate
+    const bloomSize = this.bloom.setSize.bind(this.bloom);
+    this.bloom.setSize = (w, h) => bloomSize(Math.max(1, Math.round(w * 0.5)), Math.max(1, Math.round(h * 0.5)));
     this.composer.addPass(this.bloom);
+    // Filmischer Abschluss: leichte Vignette und etwas mehr Kontrast in den Mitteltönen (vor dem Tonemapping)
+    this.grade = new ShaderPass(GradeShader);
+    this.composer.addPass(this.grade);
     // Boost: radiale Bewegungsunschärfe – die Sterne um einen herum verschwimmen
     this.zoomBlur = new ShaderPass(ZoomBlurShader);
     this.composer.addPass(this.zoomBlur);
     this.composer.addPass(new OutputPass());
+    // Mit eigenem Puffer übernimmt der Composer weder Größe noch Pixeldichte vom Renderer
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(window.innerWidth, window.innerHeight);
     this.speedLines = new SpeedLines(this.scene);
     this.boostFx = 0;
 
@@ -117,7 +160,37 @@ export class Game {
     this.renderer.localClippingEnabled = true;
     this.cockpitClip = [0, 1, 2, 3, 4, 5].map(() => new THREE.Plane());
     this.applyCockpitClip();
-    this.player.mesh.add(this.cockpitLight);
+    // Feste Lichtzahl (Improvements 6): Cockpitlicht hängt an der Szene und folgt dem Jäger. Hinge es am Jäger,
+    // würde es mit ihm unsichtbar (Abschuss, Menü) – jede Änderung der Lichtzahl übersetzt alle Shader neu.
+    this.cockpitLightLocal = this.cockpitLight.position.clone();
+    this.scene.add(this.cockpitLight);
+    // Zwei Punktlichter für die Hangars der Zerstörer: werden je Bild an die Marker des nächsten Zerstörers gesetzt
+    // Weiche Kontaktschatten unter Spieler und Flügelmännern im Hangar (wie unter den geparkten Jägern)
+    {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const x = c.getContext('2d');
+      const gr = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+      gr.addColorStop(0, 'rgba(0,0,0,0.85)');
+      gr.addColorStop(0.5, 'rgba(0,0,0,0.45)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = gr;
+      x.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c);
+      const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+      this.groundShadows = [0, 1, 2, 3, 4, 5].map(() => {
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, color: 0x000000, opacity: 0 }));
+        m.renderOrder = 3;
+        m.visible = false;
+        this.scene.add(m);
+        return m;
+      });
+    }
+    this.hangarLights = [0, 1].map(() => {
+      const l = new THREE.PointLight(0xff6a30, 0, 100, 1.2);
+      this.scene.add(l);
+      return l;
+    });
     this.cockpitTimer = 0;
     this.carrierGroup = null;
     this.carriers = [];
@@ -144,9 +217,57 @@ export class Game {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this._fitRatio());
+    const pr = this._fitRatio() * this.resScale;
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
+  }
+
+  // Automatische Anpassung (Improvements 6): misst den echten Bildabstand. Bleibt er länger über ~22 ms (< 45 Bilder/s),
+  // fällt zuerst die Kantenglättung weg, danach sinkt die Renderauflösung schrittweise (bis 55 %); läuft es wieder
+  // flüssig, steigt die Auflösung langsam zurück. Abschaltbar im Admin-Bereich.
+  adaptQuality(now) {
+    const last = this._lastFrameAt;
+    this._lastFrameAt = now;
+    if (last === undefined) return;
+    const d = now - last;
+    if (d > 120) return; // Tab im Hintergrund, Pause des Browsers
+    this.frameMs += (d - this.frameMs) * 0.05;
+    if (this.settings.autoRes === false) {
+      if (this.resScale !== 1) {
+        this.resScale = 1;
+        this.onResize();
+      }
+      return;
+    }
+    const sec = d / 1000;
+    if (this.frameMs > 22) {
+      this.slowFor += sec;
+      this.fastFor = 0;
+    } else if (this.frameMs < 17.6) {
+      this.fastFor += sec;
+      this.slowFor = 0;
+    } else {
+      this.slowFor = Math.max(0, this.slowFor - sec);
+      this.fastFor = Math.max(0, this.fastFor - sec);
+    }
+    if (this.slowFor > 1.5) {
+      this.slowFor = 0;
+      if (this.composer.renderTarget1.samples > 0) {
+        // Zuerst die Kantenglättung (kostet auf schwachen Grafikchips am meisten), dann die Auflösung
+        this.composer.renderTarget1.samples = this.composer.renderTarget2.samples = 0;
+        this.composer.renderTarget1.dispose();
+        this.composer.renderTarget2.dispose();
+      } else if (this.resScale > 0.56) {
+        this.resScale = Math.max(0.55, this.resScale * 0.87);
+        this.onResize();
+      }
+    } else if (this.fastFor > 5 && this.resScale < 1) {
+      this.fastFor = 0;
+      this.resScale = Math.min(1, this.resScale * 1.08);
+      this.onResize();
+    }
   }
 
   // ---------- Welt ----------
@@ -164,6 +285,8 @@ export class Game {
       c.removeBow();
     }
     this.debris.clear();
+    if (this.effects.clear) this.effects.clear();
+    if (this.effects.hullFires) this.effects.hullFires.clear();
     this.clearWingPieces();
     this.dust.clear();
     for (const f of this.fighters) f.dispose();
@@ -236,19 +359,36 @@ export class Game {
     this.pristine = true;
   }
 
-  // Shader der später eintreffenden Schiffe vorab übersetzen (kein Ruckler beim Austritt aus dem Subraum)
+  // Alle Shader beim Laden übersetzen (Improvements 6): auch die der später eintreffenden Schiffe und aller
+  // versteckten Pools (Laser, Trümmer, Rauch, Feuer, Cockpit). compile() übersetzt sonst nur Sichtbares – der Rest
+  // wurde erst mitten im Gefecht beim ersten Erscheinen übersetzt und ließ das Spiel kurz hängen.
+  // Übersetzt wird für das Ziel, in das die Szene wirklich gezeichnet wird (HDR-Puffer des Composers).
   precompile() {
     const groups = this.incoming.map((it) => it.obj.group);
+    // Muster der erst im Gefecht erzeugten Schiffe (Feindjäger, Flügelmänner, Raketen) mit übersetzen
+    if (!this._probes) this._probes = [buildEnemyFighter(), buildPlayerShip('wing'), buildMissile()];
+    groups.push(...this._probes);
     for (const g of groups) this.scene.add(g);
+    const hidden = [];
+    this.scene.traverse((o) => {
+      if (!o.visible) {
+        hidden.push(o);
+        o.visible = true;
+      }
+    });
+    const r = this.renderer;
+    const prev = r.getRenderTarget();
     try {
-      this.renderer.compile(this.scene, this.camera);
+      r.setRenderTarget(this.composer.renderTarget1);
+      r.compile(this.scene, this.camera);
     } catch (e) {
       console.warn('Vorab-Übersetzung der Shader fehlgeschlagen', e);
     }
+    r.setRenderTarget(prev);
+    for (const o of hidden) o.visible = false;
     for (const g of groups) this.scene.remove(g);
   }
 
-  // Name der Leitstelle im Funk
   controlName() {
     const k = this.carriers.find((c) => c.alive && c.arrived);
     if (k) return k.radioName + ' Control';
@@ -347,7 +487,7 @@ export class Game {
     this.endTimer = 0;
     this.pendingEnd = null;
     this.time = 0;
-    this.hud.message('Staffel Blue: Gib Schub (' + this.hud.bindingHint('throttleUp') + ') – du fliegst durch die Halle, den Startkorridor und das Kraftfeld in der seitlichen Bucht ins All, deine 4 Flügelmänner folgen. Vorsicht: Anstoßen beschädigt den Jäger, schnell angestoßene Flügel brechen ab.', 7);
+    this.hud.message('Staffel Blue: Gib Schub (' + this.hud.bindingHint('throttleUp') + ') – dein Jäger hebt ab und fährt das Fahrwerk ein, du fliegst durch die Halle, den Startkorridor und das Kraftfeld in der seitlichen Bucht ins All, deine 4 Flügelmänner folgen. Vorsicht: Anstoßen beschädigt den Jäger, schnell angestoßene Flügel brechen ab.', 7);
     this.hud.message('Feindliche Zerstörer werden aus dem Subraum erwartet: Schütze Träger und Raumstation und vernichte Zerstörer und Jäger!', 8);
     this.radio.say('Bastion Control', 'Blue Squadron, this is Bastion Control. You are cleared for launch. Enemy destroyers are expected out of subspace any moment.', { prio: 2, cls: 'control', mood: 'control' });
   }
@@ -361,15 +501,16 @@ export class Game {
       this.player.spawnAt(pos, dir);
       this.playerInOwnHangar = true;
       this.playerHangar = home;
-      // Schwebend im seitlichen Startkorridor, Flügel in Kampfstellung, Triebwerke im Leerlauf
-      this.player.onGround = false;
+      // Auf dem Fahrwerk am Hallenboden, Flügel eingeklappt, Triebwerke im Leerlauf (Gas → senkrecht abheben)
+      this.player.onGround = true;
       this.player.groundY = home.groundY();
+      this.player.mesh.position.y = this.player.groundY;
       this.player.inHangar = true;
-      ud.foil = 1;
-      ud.setFoil(1);
-      ud.gear = 0;
-      ud.setGear(0);
-      if (ud.setThrust) ud.setThrust(0.15);
+      ud.foil = 0;
+      ud.setFoil(0);
+      ud.gear = 1;
+      ud.setGear(1);
+      if (ud.setThrust) ud.setThrust(0);
     } else {
       const st = this.station;
       const base = st ? st.center.clone() : new THREE.Vector3();
@@ -1035,7 +1176,7 @@ export class Game {
   addFires(c, s, n) {
     const inv = new THREE.Matrix4().copy(c.group.matrixWorld).invert();
     for (let i = 0; i < n; i++) {
-      const sp = glowSprite(0xff7a2a, (20 + Math.random() * 30) / c.group.scale.x);
+      const sp = fireProxy((20 + Math.random() * 30) / c.group.scale.x);
       const p = s.worldPos.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(s.radius * 1.2));
       sp.position.copy(p.applyMatrix4(inv));
       c.group.add(sp);
@@ -1162,7 +1303,7 @@ export class Game {
           m.transparent = transparent;
           m.needsUpdate = true;
         }
-        for (const target of [null, this.composer.renderTarget1]) {
+        for (const target of [this.composer.renderTarget1]) {
           r.setRenderTarget(target);
           r.compileAsync(probe, this.camera, this.scene).catch(() => {});
         }
@@ -1176,8 +1317,8 @@ export class Game {
   // Explosion am Rumpf eines sterbenden Zerstörers mit Trümmern, die ins All fliegen
   wreckBlast(c, p, size, nDebris) {
     this.effects.explosion(p, Math.min(size, 5));
-    this.effects.flash(p, Math.max(22, size * 14), 0xffe6b0, 0xff6a22, 1.7);
-    this.effects.flash(p, Math.max(12, size * 7), 0xff4a14, 0xff2a08, 1.05);
+    this.effects.flash(p, Math.max(22, size * 14), 0xffe6b0, 0x3a2418, 1.7);
+    this.effects.flash(p, Math.max(12, size * 7), 0xff4a14, 0x2a1408, 1.05);
     this.audio.explosion(Math.min(4.2, 1.2 + size * 0.35), p.distanceTo(this.camera.position) * 0.5);
     if (nDebris > 0) this.debris.spawn(p, c.vel || null, nDebris, 8, 30 + size * 8, 70 + size * 18);
     const up = downDir(p, _v2).multiplyScalar(-1);
@@ -1417,7 +1558,7 @@ export class Game {
     } else if (this.state === 'menu') {
       this.time += dt;
       this.updateMenuCamera(dt);
-      this.effects.update(dt);
+      this.effects.update(dt, this.camera);
     } else if (this.state === 'paused') {
       if (this.input.pressed('pause') && !this.hud.adminOpen()) this.hud.resume();
     }
@@ -1531,7 +1672,7 @@ export class Game {
     }
 
     // Staffel rollt los, sobald der Anführer anrollt (oder den Hangar verlässt) – versetzt nacheinander
-    if (!this.squadLaunched && p.alive && (!this.playerInOwnHangar || p.speed > CONFIG.taxi.rollTrigger)) {
+    if (!this.squadLaunched && p.alive && (!this.playerInOwnHangar || !p.onGround)) {
       this.squadLaunched = true;
       const docked = this.wingmen.filter((w) => w.alive && w.squad === 'Blue' && w.mode === 'docked');
       docked.forEach((w, i) => w.launch(0.8 + i * CONFIG.taxi.wingStagger));
@@ -1600,7 +1741,7 @@ export class Game {
 
     this.checkVictory();
     this.radio.update(dt);
-    this.effects.update(dt);
+    this.effects.update(dt, this.camera);
     this.debris.update(dt);
     this.updateWingPieces(dt);
     this.dust.update(dt);
@@ -1692,15 +1833,17 @@ export class Game {
 
   serviceInHangar(dt, entered) {
     const p = this.player;
-    if (p.missiles < CONFIG.missile.max) {
+    // Aufmunitionieren nur, wenn der Jäger auf dem Fahrwerk am Hallenboden steht (Improvements 6)
+    const needAmmo = p.missiles < CONFIG.missile.max || p.countermeasures < CONFIG.countermeasure.max;
+    if (p.onGround && needAmmo) {
       p.missiles = CONFIG.missile.max;
+      p.countermeasures = CONFIG.countermeasure.max;
       this.audio.refill();
-      this.hud.message('Hangar: Raketen aufmunitioniert (' + CONFIG.missile.max + '/' + CONFIG.missile.max + ')', 2.5, 'good');
+      this.hud.message('Hangar: Raketen und Täuschkörper aufmunitioniert (' + CONFIG.missile.max + '/' + CONFIG.missile.max + ')', 2.5, 'good');
     } else if (entered && this.time > 3) {
-      this.hud.message('Im Hangar des Trägers – Schiff wird gewartet', 2);
+      this.hud.message(needAmmo ? 'Im Hangar – Gas ganz weg und knapp über dem Boden landen, um aufzumunitionieren' : 'Im Hangar des Trägers – Schiff wird gewartet', 3);
     }
     p.shield = p.maxShield;
-    if (p.countermeasures < CONFIG.countermeasure.max) p.countermeasures = CONFIG.countermeasure.max;
     // Reparatur erst nach kurzer Ruhe nach dem letzten Stoß: Rumpf und fehlende Flügel (einer nach dem anderen)
     const D = CONFIG.damage;
     if (this.time - p.dmg.lastImpact > D.repairDelay && p.speed < 6) {
@@ -2110,7 +2253,72 @@ export class Game {
     for (const c of this.cruisers) c.reactor.update(dt, this.time);
   }
 
+  // Feste Punktlichter an die aktuellen Stellen setzen (Zahl der Lichter bleibt immer gleich)
+  updateLightPool() {
+    const p = this.player;
+    this.cockpitLight.position.copy(this.cockpitLightLocal).applyMatrix4(p.mesh.matrixWorld);
+    if (!p.mesh.visible || this.state !== 'playing') this.cockpitLight.intensity = 0;
+    let best = null;
+    let bd = Infinity;
+    const cam = this.camera.position;
+    for (const c of this.cruisers) {
+      if (!c.group.parent) continue;
+      const d = c.center.distanceToSquared(cam);
+      if (d < bd) {
+        bd = d;
+        best = c;
+      }
+    }
+    let marks = [];
+    if (best) {
+      if (!best.lightMarks) {
+        best.lightMarks = [];
+        best.group.traverse((o) => o.userData.lightSpec && best.lightMarks.push(o));
+      }
+      marks = best.lightMarks;
+    }
+    this.hangarLights.forEach((l, i) => {
+      const m = marks[i];
+      if (!m || bd > 6000 * 6000) {
+        l.intensity = 0;
+        return;
+      }
+      const sp = m.userData.lightSpec;
+      m.getWorldPosition(l.position);
+      l.color.setHex(sp.color);
+      l.distance = sp.distance * best.group.scale.x;
+      l.decay = sp.decay;
+      l.intensity = sp.intensity * (m.userData.level ?? 1);
+    });
+  }
+
+  // Kontaktschatten: unter jedem eigenen Jäger in einer Trägerhalle, schwächer und größer mit der Höhe
+  updateGroundShadows() {
+    const ships = [this.player, ...this.wingmen];
+    let n = 0;
+    for (const sh of ships) {
+      if (n >= this.groundShadows.length) break;
+      if (!sh.alive || !sh.mesh.visible || this.state !== 'playing') continue;
+      const k = this.carriers.find((c) => c.arrived && c.alive && c.inHangar(sh.pos));
+      if (!k) continue;
+      const floor = k.groundY() - GEAR_HEIGHT;
+      const h = Math.max(0, sh.pos.y - k.groundY());
+      if (h > 14) continue;
+      const m = this.groundShadows[n++];
+      m.visible = true;
+      m.position.set(sh.pos.x, floor + 0.08, sh.pos.z);
+      const f = shipForwardYaw(sh, _v1);
+      m.rotation.y = Math.atan2(-f.x, -f.z);
+      const grow = 1 + h * 0.06;
+      m.scale.set(11 * grow, 1, 11.5 * grow);
+      m.material.opacity = 0.75 * Math.max(0, 1 - h / 14);
+    }
+    for (; n < this.groundShadows.length; n++) this.groundShadows[n].visible = false;
+  }
+
   render() {
+    this.updateLightPool();
+    this.updateGroundShadows();
     this.sky.position.copy(this.camera.position);
     this.planet.update(this.camera, this.time);
     const blur = this.state === 'playing' ? this.boostFx * 0.11 : 0;
@@ -2118,7 +2326,8 @@ export class Game {
     this.zoomBlur.enabled = blur > 0.002;
     if (this.state !== 'playing') this.speedLines.hide();
     this.bloom.enabled = !!this.settings.bloom;
-    if (this.settings.bloom || this.zoomBlur.enabled) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    this.adaptQuality(performance.now());
+    // Immer über den Composer: gleiche Shader-Varianten wie bei der Vorab-Übersetzung (kein Nachübersetzen)
+    this.composer.render();
   }
 }
